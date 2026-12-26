@@ -6,7 +6,17 @@ import { connect } from "node:net"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Page } from "@playwright/test"
-import { composer, expect, harness, type ModelServer, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
+import {
+  composer,
+  expect,
+  harness,
+  type ModelServer,
+  newSession,
+  openProject,
+  questionTakesAnswer,
+  sendPrompt,
+  waitForReply,
+} from "../helpers"
 
 // What the browser-research specs share: a fake web on 127.0.0.1, the desktop app's real browser agent running in
 // Electron under a virtual display, a stand-in for the desktop's research browsers, and reads of the engine's own API.
@@ -53,6 +63,8 @@ export async function startWeb() {
     /** The site's address on 127.0.0.1, which the browser treats as this computer's. */
     local: (site: string, at = "/") => `http://127.0.0.1:${port}/${site}${at}`,
     hits: () => [...hits],
+    /** Forgets the requests so far, so a test counts only its own. */
+    reset: () => void hits.splice(0),
     close: () => close(server),
   }
 }
@@ -80,7 +92,8 @@ const SITES: Record<string, (at: string, query: URLSearchParams) => string | und
         <input id="user" name="user" placeholder="User name"><input id="pw" name="pw" type="password" placeholder="Password">
         <button id="go" type="submit">Continue</button></form></main>`,
       )
-    if (at === "/order") return html("Order placed", "<main><h1>Order placed</h1><p>Order 1001 is on its way.</p></main>")
+    if (at === "/order")
+      return html("Order placed", "<main><h1>Order placed</h1><p>Order 1001 is on its way.</p></main>")
     if (at === "/after") return html("Signed in", "<main><h1>Welcome back</h1><p>Your account page.</p></main>")
     if (at === "/session") return html("Signed in", "<main><h1>Signed in</h1></main>")
     if (at === "/authorize")
@@ -234,6 +247,28 @@ export async function startDesktop() {
       since = 0,
     ): Promise<{ contextId: string; url: string; title: string; tabs: number; shown: boolean; closed: boolean }[]> =>
       control(`/activity?since=${since}`),
+    /** A command from Preview's own tools (picking, errors) in the stand-in window. */
+    inspect: (input: Record<string, unknown>) => control("/inspect", input),
+    /** What the desktop told those tools, from index `since` on. */
+    inspected: (
+      since = 0,
+    ): Promise<{ contextId: string; type: string; target?: { label: string; width: number; secret: boolean } }[]> =>
+      control(`/inspected?since=${since}`),
+    /** What Inspect reads of a tab: its console and its requests. */
+    logs: (contextId: string, tabId?: string) => control("/logs", { contextId, tabId }),
+    /** Developer tools on the page the Preview shows, as the app's own menu opens them. */
+    devtools: (open: boolean) => control("/devtools", { open }),
+    /** Ends that page's process, as a crash does. */
+    crash: () => control("/crash", {}),
+    /** The app's look, which its pages are told as the person's own. */
+    dark: (on: boolean) => control("/dark", { on }),
+    /** Where the view of that page is in the window, and a picture of it as it is drawn. */
+    view: (): Promise<{ bounds?: { x: number; y: number; width: number; height: number }; picture?: string }> =>
+      control("/view"),
+    /** Pointer and key input to the page the Preview shows, as the user's own. */
+    input: (events: Record<string, unknown>[]) => control("/input", events),
+    /** The value of a script run in the page the Preview shows. */
+    page: async <T>(script: string) => ((await control("/page", { script })) as { value: T }).value,
     stop: async () => {
       const exited = new Promise((resolve) => child.once("exit", resolve))
       await control("/quit", {}).catch(() => undefined)
@@ -274,23 +309,32 @@ export async function installPreload(page: Page, desktop: Desktop) {
   await page.exposeFunction("__brPreviewCommand", (input: Record<string, unknown>) => desktop.preview(input))
   await page.exposeFunction("__brPreviewEvents", (since: number) => desktop.events(since))
   await page.exposeFunction("__brActivity", (since: number) => desktop.activity(since))
+  await page.exposeFunction("__brInspect", (input: Record<string, unknown>) => desktop.inspect(input))
+  await page.exposeFunction("__brInspected", (since: number) => desktop.inspected(since))
+  await page.exposeFunction("__brLogs", (contextId: string, tabId?: string) => desktop.logs(contextId, tabId))
   await page.addInitScript(() => {
     type Listener = (event: unknown) => void
     const bridge = window as unknown as {
       __brPreviewCommand: (input: unknown) => Promise<unknown>
       __brPreviewEvents: (since: number) => Promise<unknown[]>
       __brActivity: (since: number) => Promise<unknown[]>
+      __brInspect: (input: unknown) => Promise<unknown>
+      __brInspected: (since: number) => Promise<unknown[]>
+      __brLogs: (contextId: string, tabId?: string) => Promise<unknown>
     }
     const state = {
       on: false,
       seen: 0,
       seenActivity: 0,
+      seenInspected: 0,
+      inspecting: false,
       listeners: new Set<Listener>(),
       activity: new Set<Listener>(),
+      inspected: new Set<Listener>(),
       links: [] as string[],
       commands: [] as unknown[],
     }
-    const poll = async () => {
+    const read = async () => {
       if (!state.on) return
       const events = await bridge.__brPreviewEvents(state.seen)
       state.seen += events.length
@@ -299,12 +343,33 @@ export async function installPreload(page: Page, desktop: Desktop) {
       state.seenActivity += activity.length
       activity.forEach((event) => state.activity.forEach((listener) => listener(event)))
     }
+    // One at a time, so no event is told twice.
+    const line = { last: Promise.resolve(), waiting: 0 }
+    const poll = () => {
+      line.waiting++
+      line.last = line.last
+        .then(read)
+        .catch(() => undefined)
+        .finally(() => line.waiting--)
+      return line.last
+    }
+    // One at a time too: a pick told twice would be added to the message twice.
+    const pollInspected = async () => {
+      if (!state.on || state.inspecting) return
+      state.inspecting = true
+      const inspected = await bridge.__brInspected(state.seenInspected).catch(() => [])
+      state.seenInspected += inspected.length
+      state.inspecting = false
+      inspected.forEach((event) => state.inspected.forEach((listener) => listener(event)))
+    }
     // The desktop's IPC delivers page events at once; polling often keeps this stand-in close to that.
-    setInterval(() => void poll().catch(() => undefined), 50)
+    setInterval(() => (line.waiting ? undefined : void poll()), 50)
+    setInterval(() => void pollInspected(), 50)
     const api = {
       runBrowserAgent: (input: unknown) => {
         state.commands.push(JSON.parse(JSON.stringify(input)))
-        return bridge.__brPreviewCommand(input)
+        // The desktop sends a page's events before the answer to the command that made them.
+        return bridge.__brPreviewCommand(input).then((report) => poll().then(() => report))
       },
       onBrowserAgentPageEvent: (listener: Listener) => {
         state.listeners.add(listener)
@@ -314,6 +379,12 @@ export async function installPreload(page: Page, desktop: Desktop) {
         state.activity.add(listener)
         return () => state.activity.delete(listener)
       },
+      previewInspect: (input: unknown) => bridge.__brInspect(input),
+      onPreviewInspect: (listener: Listener) => {
+        state.inspected.add(listener)
+        return () => state.inspected.delete(listener)
+      },
+      readBrowserAgentLogs: (contextId: string, tabId?: string) => bridge.__brLogs(contextId, tabId),
       onZoomFactorChanged: () => () => undefined,
       openLink: (url: string) => {
         state.links.push(url)
@@ -336,12 +407,20 @@ export async function installPreload(page: Page, desktop: Desktop) {
   return {
     enable: async () => {
       // Events from before now belong to earlier tests' browsers.
-      const seen = [(await desktop.events()).length, (await desktop.activity()).length]
+      const seen = [
+        (await desktop.events()).length,
+        (await desktop.activity()).length,
+        (await desktop.inspected()).length,
+      ]
       await page.evaluate((count) => {
-        const state = (window as unknown as { __brDesktop: { on: boolean; seen: number; seenActivity: number } })
-          .__brDesktop
+        const state = (
+          window as unknown as {
+            __brDesktop: { on: boolean; seen: number; seenActivity: number; seenInspected: number }
+          }
+        ).__brDesktop
         state.seen = count[0]
         state.seenActivity = count[1]
+        state.seenInspected = count[2]
         state.on = true
       }, seen)
     },
@@ -540,6 +619,18 @@ export function permissionDock(page: Page, pattern: string | RegExp) {
     .filter({ has: page.locator('[data-slot="permission-patterns"]').filter({ hasText: pattern }) })
 }
 
+/**
+ * The question about `pattern`, in either design. The new one asks to open a site in a sentence of its own, which names
+ * the site and nothing else.
+ */
+function askedAbout(page: Page, pattern: string) {
+  const exactly = new RegExp(`^\\s*${pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`)
+  const sentence = page.locator('[data-slot="permission-open"] strong').filter({ hasText: exactly })
+  return permissionDock(page, exactly).or(
+    page.locator('[data-component="dock-prompt"][data-kind="permission"]').filter({ has: sentence }),
+  )
+}
+
 export type Ask = {
   id: string
   sessionID: string
@@ -553,11 +644,12 @@ export type Ask = {
  * answers it from the dock, and waits until it is gone. Returns the engine's ask.
  */
 export async function answerAsk(page: Page, directory: string, pattern: string, answer: "once" | "deny") {
-  const dock = permissionDock(page, new RegExp(`^\\s*${pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`))
+  const dock = askedAbout(page, pattern)
   await expect(dock).toBeVisible()
   const pending = await engineJSON<Ask[]>("/permission", { directory })
   const ask = pending.find((item) => item.patterns.length === 1 && item.patterns[0] === pattern)
   expect(ask, `the engine's pending ask for ${pattern}`).toBeDefined()
+  await questionTakesAnswer(page)
   await dock.getByRole("button", { name: answer === "once" ? "Allow once" : "Deny", exact: true }).click()
   await expect
     .poll(async () => (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.id === ask!.id))
@@ -568,10 +660,14 @@ export async function answerAsk(page: Page, directory: string, pattern: string, 
 /** Waits for the engine to ask `permission` in `directory`, then answers that ask from its dock. Returns the ask. */
 export async function answerAskOf(page: Page, directory: string, permission: string, answer: "once" | "deny") {
   await expect
-    .poll(async () => (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.permission === permission), {
-      message: `the engine asks ${permission}`,
-      timeout: 60_000,
-    })
+    .poll(
+      async () =>
+        (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.permission === permission),
+      {
+        message: `the engine asks ${permission}`,
+        timeout: 60_000,
+      },
+    )
     .toBe(true)
   const ask = (await engineJSON<Ask[]>("/permission", { directory })).find((item) => item.permission === permission)!
   return answerAsk(page, directory, ask.patterns[0], answer)
@@ -586,7 +682,10 @@ export const QUOTE_2 =
 
 /** The research lead's provider turns after an approved plan: search, read both pages, two notes, the report. */
 export function researchTurns(web: Web, subquestions: readonly string[], match?: string) {
-  const call = (name: string, input: Record<string, unknown>) => ({ tools: [{ name, input }], ...(match ? { match } : {}) })
+  const call = (name: string, input: Record<string, unknown>) => ({
+    tools: [{ name, input }],
+    ...(match ? { match } : {}),
+  })
   return [
     call("research_search", { query: "heat pump heating bills cold climate field study" }),
     call("research_read", { url: web.url("article") }),
@@ -602,8 +701,16 @@ export function researchTurns(web: Web, subquestions: readonly string[], match?:
       title: "Heat pump savings in cold climates",
       answer: "Field trials found heating bills fell by 30 to 45 percent [N2]; one study followed 412 homes [N1].",
       sections: [
-        { heading: "What the studies measured", body: "One study followed 412 homes through two winters [N1].", subquestion: subquestions[0] },
-        { heading: "How large the savings were", body: "Bills fell by 30 to 45 percent [N2].", subquestion: subquestions[1] },
+        {
+          heading: "What the studies measured",
+          body: "One study followed 412 homes through two winters [N1].",
+          subquestion: subquestions[0],
+        },
+        {
+          heading: "How large the savings were",
+          body: "Bills fell by 30 to 45 percent [N2].",
+          subquestion: subquestions[1],
+        },
       ],
       open_questions: ["How much less do poorly insulated homes save?"],
     }),
@@ -611,7 +718,16 @@ export function researchTurns(web: Web, subquestions: readonly string[], match?:
 }
 
 export type ResearchDetail = {
-  run: { id: string; session_id: string; question: string; depth: string; scope: string; status: string; searches: number; plan?: { subquestions: string[]; format?: string; depth?: string } }
+  run: {
+    id: string
+    session_id: string
+    question: string
+    depth: string
+    scope: string
+    status: string
+    searches: number
+    plan?: { subquestions: string[]; format?: string; depth?: string }
+  }
   sources: { id: string; url: string; title: string; status: string }[]
   notes: { id: string; source: string; claim: string; quote: string; support?: string; verdict?: string }[]
   report?: string
@@ -630,12 +746,17 @@ export function researchDetail(directory: string, runID: string) {
   return engineJSON<ResearchDetail>(`/memory/research/${runID}`, { directory })
 }
 
-/** Picks a mode from the composer's mode menu, as a user does. */
+/** Picks a mode from the composer's mode menu, the Speed chip's in the new design, as a user does. */
 export async function pickMode(page: Page, label: string) {
   await page.locator('[data-action="prompt-execution-mode"]').filter({ visible: true }).first().click()
-  const menu = page.locator('[data-component="prompt-mode-menu"]')
-  await expect(menu).toBeVisible()
-  await menu.getByRole("button", { name: new RegExp(`^${label}`) }).click()
+  // Buttons in today's menu, radio rows in the new design's.
+  const row = page
+    .locator('[data-component="prompt-mode-menu"]')
+    .getByRole("button", { name: new RegExp(`^${label}`) })
+    .or(page.getByRole("menuitemradio", { name: new RegExp(`^${label}`) }))
+  await row.click()
+  // The menu has closed: another one has rows of these names too.
+  await expect(row).toHaveCount(0)
 }
 
 /** Types into the composer, whatever its placeholder, sends with Enter and waits for the message in the transcript. */
@@ -644,7 +765,11 @@ export async function sendResearch(page: Page, text: string) {
   await page.keyboard.type(text)
   await page.keyboard.press("Enter")
   await expect(
-    page.getByRole("region", { name: "scrollable content" }).locator('[data-component="user-message"]').filter({ hasText: text }).last(),
+    page
+      .getByRole("region", { name: "scrollable content" })
+      .locator('[data-component="user-message"]')
+      .filter({ hasText: text })
+      .last(),
   ).toBeVisible()
 }
 
@@ -686,12 +811,16 @@ export async function serve(
   port: number,
   host: string,
   answer: (path: string, agent: string) => string,
+  status: (path: string) => number = () => 200,
 ) {
   const hits: { path: string; agent: string }[] = []
   const server = createServer((request, response) => {
     const agent = String(request.headers["user-agent"] ?? "")
     hits.push({ path: request.url ?? "/", agent })
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "access-control-allow-origin": "*" })
+    response.writeHead(status(request.url ?? "/"), {
+      "content-type": "text/html; charset=utf-8",
+      "access-control-allow-origin": "*",
+    })
     response.end(answer(request.url ?? "/", agent))
   })
   await listen(server, port, host)

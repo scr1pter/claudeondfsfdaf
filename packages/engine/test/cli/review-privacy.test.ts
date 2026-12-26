@@ -430,7 +430,9 @@ describe("vector review: the user config's review block (VS-23d)", () => {
       expect(warnings(run.err())).toEqual([
         `Warning: ${REVIEW_CONFIG_PATH}: "zdrAttested" is ignored: "zdrAttested" is read only from the global config.`,
       ])
-      expect(run.resolved.map((input) => input.route)).toEqual([{ privacy: "zdr", attested: ["models.invalid"] }])
+      expect(run.resolved.map((input) => input.route)).toEqual([
+        { privacy: "zdr", attested: ["models.invalid"], unpinned: true },
+      ])
     }),
   )
 
@@ -455,7 +457,7 @@ describe("vector review: the user config's review block (VS-23d)", () => {
         run.deps,
       ).pipe(withGlobal({ review: { privacy: "zdr", zdrAttested: ["lmstudio"] } }))
       expect(run.calls[0]!.config).toMatchObject({ privacy: "zdr", zdrAttested: ["lmstudio"] })
-      expect(run.resolved[0]!.route).toEqual({ privacy: "zdr", attested: ["lmstudio"] })
+      expect(run.resolved[0]!.route).toEqual({ privacy: "zdr", attested: ["lmstudio"], unpinned: true })
     }),
   )
 

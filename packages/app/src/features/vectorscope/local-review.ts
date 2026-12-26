@@ -2,6 +2,8 @@ import { Option, Schema } from "effect"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { ReviewRun } from "@vectordevai/schema/review-run"
 import { decodeLocalRun, type DecodedRun } from "@vectordevai/core/review/local-result"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
+import { readPolicy, type PolicyClient } from "@/features/zdr/zdr-hold"
 import { pathKey } from "@/utils/path-key"
 
 export interface LocalReviewAPI {
@@ -46,7 +48,7 @@ const valid = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown): S[
 }
 
 export function localReviewTransport(
-  client: Pick<VectorClient, "session" | "review">,
+  client: Pick<VectorClient, "session" | "review"> & PolicyClient,
   source: Pick<LocalReviewScope, "parentID" | "directory" | "projectID">,
 ): LocalReviewAPI {
   const params = { sessionID: source.parentID, directory: source.directory }
@@ -83,6 +85,7 @@ export function localReviewTransport(
     },
     start: async (request, signal) => {
       await placement(signal)
+      if ((await readPolicy(client, source.directory)) === "unknown") throw new LocalReviewRefusal(ZDR_UNKNOWN)
       return answer(await client.review.start({ ...params, reviewRunStart: request }, { signal, throwOnError: false }))
     },
     get: async (runID, signal) => {
@@ -156,6 +159,8 @@ export function localReviewController(input: {
   let revision = 0
   let disposed = false
   let observation: AbortController | undefined
+  // Runs receive() put at the front that no page of the engine's list has held yet.
+  const added = new Set<string>()
   const emit = (patch: Partial<LocalReviewState>) => {
     if (disposed) return
     state = { ...state, ...patch }
@@ -190,8 +195,14 @@ export function localReviewController(input: {
     const terminal = !["running", "unknown"].includes(value.run.status)
     // Receiving a different history entry must not discard an unresolved POST.
     if (state.intent?.requestID === value.run.request.requestID && terminal) keep(undefined)
+    const { artifact, ...run } = value.run
+    const summary = { ...run, hasResult: !!artifact }
+    const listed = state.runs.some((item) => item.runID === run.runID)
+    if (!listed) added.add(run.runID)
     emit({
       current: value,
+      // A review started here is newer than the list the engine last sent.
+      runs: listed ? state.runs.map((item) => (item.runID === run.runID ? summary : item)) : [summary, ...state.runs],
       ...(state.intent?.requestID === value.run.request.requestID
         ? { intent: terminal ? undefined : state.intent, uncertain: false }
         : {}),
@@ -205,9 +216,12 @@ export function localReviewController(input: {
       if (page.runs.some((run) => run.parentID !== scope.parentID))
         throw new LocalReviewRefusal("The engine returned another conversation's review history.")
       if (!operation.current()) return
-      const runs = more ? [...state.runs, ...page.runs] : page.runs
+      // A run this page holds takes its place there, not the one receive() gave it.
+      const moved = new Set(page.runs.map((run) => run.runID).filter((id) => added.has(id)))
+      const runs = more ? [...state.runs.filter((run) => !moved.has(run.runID)), ...page.runs] : page.runs
       if (new Set(runs.map((run) => run.runID)).size !== runs.length || (more && page.next === state.next))
         throw new LocalReviewRefusal("The review discovery cursor did not advance safely.")
+      moved.forEach((id) => added.delete(id))
       emit({ runs, next: page.next, discovered: true })
       const target = await scope.api.verify(operation.signal).catch(() => undefined)
       if (!operation.current()) return
@@ -286,13 +300,7 @@ export function localReviewController(input: {
         summary.request,
         summary.runID,
       )
-      if (operation.current()) {
-        receive(result)
-        const { artifact, ...summary } = result.run
-        emit({
-          runs: state.runs.map((run) => (run.runID === result.run.runID ? { ...summary, hasResult: !!artifact } : run)),
-        })
-      }
+      if (operation.current()) receive(result)
     } catch (cause) {
       // An answer that could not be verified never leaves a result on screen; a lost connection keeps the last one.
       if (operation.current())

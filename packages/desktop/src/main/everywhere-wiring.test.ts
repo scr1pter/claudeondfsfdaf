@@ -1641,6 +1641,53 @@ test("a project the engine refuses is held; a trusted, malformed or failed check
   }
 })
 
+// ZDR-2: the runner asks this computer's own engine, for the setting and for the job's session.
+test("a job's reply goes to the service only when the engine says zero data retention does not hold it", async () => {
+  const folders = await folderFixture()
+  const metadata = { "vector.zdr": { at: 1 } }
+  const cases = [
+    { name: "on", zdr: answer({ enabled: true }), session: {}, reply: false },
+    { name: "off", zdr: answer({ enabled: false }), session: {}, reply: true },
+    { name: "started under it", zdr: answer({ enabled: false }), session: { metadata }, reply: false },
+    { name: "not known", zdr: answer({}, 500), session: {}, reply: false },
+  ]
+  try {
+    for (const item of cases) {
+      const held = holdingEngine()
+      const env = computer(on(folders.project), {
+        engine: { "GET /global/zdr": item.zdr, "GET /session/ses_everywhere1": answer({ id: "ses_everywhere1", ...item.session }) },
+        safeWorktree: WORKTREE,
+        runnerEngine: (directory) => ({
+          ...held.engine(directory),
+          async *events(_signal, ready) {
+            ready()
+            for (const type of ["busy", "idle"])
+              yield { type: "session.status", properties: { sessionID: "ses_everywhere1", status: { type } } }
+          },
+        }),
+      })
+      try {
+        await env.link.setEnabled(true)
+        env.begin()
+        await until(() => env.service.of("pending").length === 1)
+        env.relay.offer(signed(createJobId(Date.now())))
+        await until(() => env.service.of("settle").length === 1)
+        const summary = env.service.of("settle")[0]?.body?.summary
+        expect({ name: item.name, summary }).toEqual({
+          name: item.name,
+          summary: item.reply ? "Fixed retry handling." : expect.stringMatching(/^Zero data retention keeps this job's reply/),
+        })
+        const zdr = env.config.calls.find((call) => call.path === "/global/zdr")
+        expect(zdr?.headers.get("authorization")).toBe(`Basic ${btoa("vector:owner-secret")}`)
+      } finally {
+        env.stop()
+      }
+    }
+  } finally {
+    await folders.cleanup()
+  }
+})
+
 test("bash is allowed only on the engine's offline-v1 with no company lock on a key with rules, and pending says so", async () => {
   const folders = await folderFixture()
   const permission = { "*": "allow", bash: { "rm *": "deny" } }

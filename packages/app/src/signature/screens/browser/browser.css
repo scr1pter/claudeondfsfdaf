@@ -1,0 +1,1549 @@
+/*
+ * The Browser beside the chat (U20, board Browser A): one flat surface with hairlines, a lighter field and a card.
+ * The surface is the stage's own; the line, the field and the card stand above it as far as the board's own tokens
+ * (`bPanel`, `bLine`, `bField`, `bCard`) do, and are as neutral. The shell's tokens give the rest.
+ */
+html[data-shell="signature"] [data-vxs-browser],
+html[data-shell="signature"] [data-vxs-browser-film],
+html[data-shell="signature"] [data-vxs-browser-servers] {
+  --vxs-browser-panel: var(--vxs-main);
+  --vxs-browser-line: #2d2839;
+  --vxs-browser-field: #262130;
+  --vxs-browser-card: #1e1a27;
+  --vxs-browser-card-line: #2f2a3b;
+  --vxs-browser-play: #3c374a;
+  --vxs-browser-off: #8a8a8a;
+}
+
+html[data-shell="signature"] [data-vxs-browser],
+html[data-shell="signature"] [data-vxs-browser] *,
+html[data-shell="signature"] [data-vxs-browser-film],
+html[data-shell="signature"] [data-vxs-browser-film] *,
+html[data-shell="signature"] [data-vxs-browser-servers],
+html[data-shell="signature"] [data-vxs-browser-servers] * {
+  text-rendering: auto;
+}
+
+/* The pane's rows are the panel's top rows (BLEND 6.A): today's strip comes back with any other pane, and when this one
+   could not be drawn. */
+html[data-shell="signature"]
+  [data-vector-review-panel][data-vxs-pane="preview"]
+  [data-vxs-part="panel-strip"]:has(~ [data-vxs-part="panel-body"] > [data-vxs-browser]) {
+  display: none;
+}
+
+/* The panel's own fill and edge, over vector-premium.css's (see panel-host.css). */
+@layer base {
+  html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"][data-vxs-pane="preview"] {
+    border-left-color: var(--vxs-browser-line, #2d2839) !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-browser] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--vxs-browser-panel);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--vxs-text);
+  /* Also the name the page's errors go by (features/preview-inspect). */
+  container: vxsbrowser vector-browser / inline-size;
+  --vx-surface: var(--vxs-browser-panel);
+  --vx-control: var(--vxs-row-hover);
+  --vx-line: var(--vxs-hairline);
+  --vx-line-strong: var(--vxs-hairline-strong);
+  --vx-text: var(--vxs-text);
+  --vx-text-muted: var(--vxs-text-2);
+  --vx-purple: var(--vxs-accent-text);
+  --vx-red: var(--vxs-failed);
+}
+
+/* The buttons features/preview-inspect draws in its strip, its list and its notice keep the look they have there. */
+html[data-shell="signature"]
+  [data-vxs-browser]
+  button:where(:not([data-action^="preview-"], [data-component="preview-notice"] *)),
+html[data-shell="signature"] [data-vxs-browser-film] button,
+html[data-shell="signature"] [data-vxs-browser-servers] button {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-browser] button:focus-visible,
+html[data-shell="signature"] [data-vxs-browser] [data-slot="handle"]:focus-visible,
+html[data-shell="signature"] [data-vxs-browser-film] button:focus-visible,
+html[data-shell="signature"] [data-vxs-browser-servers] button:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-film]) [data-hover] {
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-film]) [data-hover]:not(:disabled):hover {
+  background-color: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-film]) [data-hover]:not(:disabled):active {
+  background-color: var(--vxs-row-pressed);
+}
+
+/* Row 1: the pages. */
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 39px;
+  padding: 0 12px;
+  box-shadow: inset 0 -1px 0 var(--vxs-browser-line);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [role="tablist"] {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 39px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] {
+  position: relative;
+  flex: none;
+  /* In a narrow panel one tab fills the row, with its close button in view. */
+  max-width: min(200px, 100%);
+  height: 28px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: min(200px, 100%);
+  height: 28px;
+  padding: 0 12px 0 8px;
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-several] [role="tab"] {
+  padding-right: 26px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-selected] [role="tab"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-selected][data-several] [role="tab"] {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser] [data-slot="using"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="glyph"] [data-slot="local"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] > [data-slot="close"] {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--vxs-text-2);
+  opacity: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-tabs"]
+  [data-slot="page"]:is(:hover, :focus-visible, :has(:focus-visible), [data-selected])
+  > [data-slot="close"] {
+  opacity: 1;
+}
+
+/* 24 px targets around the small buttons. */
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] > [data-slot="close"]::after,
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="send"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+
+/* The 12 the board leaves here. */
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] > [data-slot="gap"] {
+  flex: 1;
+  align-self: stretch;
+  min-width: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="tools"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-browser]
+  :is(
+    [data-slot="tool"],
+    [data-slot="add"],
+    [data-slot="back"],
+    [data-slot="loading"],
+    [data-slot="window"],
+    [data-slot="mode"]
+  ) {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-browser] [data-slot="add"] {
+  margin-left: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-browser] [data-slot="tool"][data-expanded][data-hover]:not(:disabled) {
+  background-color: var(--vxs-row-pressed);
+}
+
+/* Row 2: the address and who is using the page. */
+html[data-shell="signature"] [data-vxs-part="browser-controls"] {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 12px 0 14px;
+  box-shadow: inset 0 -1px 0 var(--vxs-browser-line);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"][data-line="drive"] {
+  box-shadow: inset 0 -2px 0 var(--vxs-drive-line);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"][data-line="control"] {
+  box-shadow: inset 0 -2px 0 var(--vxs-control-line);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-controls"]
+  > :is([data-slot="tool"], [data-slot="back"], [data-slot="loading"]) {
+  color: var(--vxs-text-row);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] > button:not(:disabled):hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] > button:disabled {
+  color: var(--vxs-browser-off);
+}
+
+/* The page's errors, drawn by features/preview-inspect, look as the buttons beside them. */
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] {
+  display: contents;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button {
+  flex: none;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button:not(:disabled):hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button:disabled {
+  color: var(--vxs-browser-off);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-browser] [data-slot="loading"] svg {
+  animation: vxs-browser-turn 900ms linear infinite;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 29px;
+  margin: 0 0 0 8px;
+  padding: 0 6px 0 12px;
+  border-radius: 8px;
+  background: var(--vxs-browser-field);
+  transition: box-shadow var(--vxs-dur-select);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"]:is([data-blank], :has(input:focus)) {
+  box-shadow: 0 0 0 1.5px var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="lock"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="local"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(98, 196, 141, 0.12);
+  font-family: "SF Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="local"] > [aria-hidden] {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="field"] {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 29px;
+}
+
+/* Larger click targets: both rows and what stands in them grow with their 42 px controls. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [role="tablist"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-vxs-part="browser-tabs"]
+  [data-slot="page"]
+  > [data-slot="close"] {
+  top: 0;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-tabs"] [data-slot="page"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"],
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="browser-address"] [data-slot="field"] {
+  height: 42px;
+}
+
+/* The box draws its own ring; index.css adds a second one inside it while focus indicators are on. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-part="browser-address"] input:focus-visible {
+    outline: none !important;
+  }
+}
+
+/* At rest the field shows the host apart from the path; the input under it carries the whole address. */
+html[data-shell="signature"] [data-vxs-part="browser-address"] input {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 29px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  color: transparent;
+  caret-color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] input:focus {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] input:focus ~ [data-slot="shown"] {
+  visibility: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shown"] {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="path"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+/* "Open URL", while the field is written in (Browser-C board). */
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--vxs-text-3);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"]:has(input:focus) [data-slot="go"] {
+  display: grid;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="go"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"]:hover:not(:disabled) {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"][aria-pressed="false"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"] > [aria-hidden] {
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-running);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-address"]
+  [data-slot="shared"][aria-pressed="false"]
+  > [aria-hidden] {
+  border: 1.25px solid var(--vxs-needs);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="said"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-run"]
+  :is([data-slot="bordered"], [data-slot="plain"], [data-slot="primary"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="bordered"] {
+  border: 1px solid var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="plain"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="plain"]:hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="primary"] {
+  padding: 0 12px;
+  background: var(--vxs-text);
+  font-weight: 600;
+  color: var(--vxs-main);
+  transition: background-color var(--vxs-dur-select);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="primary"]:not(:disabled):hover {
+  background: #fff;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="needs"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="stop"] {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--vxs-text);
+}
+
+/* The page. The frame is drawn around it, never on it: the page is a native view over everything drawn here. */
+html[data-shell="signature"] [data-vxs-part="browser-page"] {
+  position: relative;
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"][data-driving] {
+  box-shadow: inset 0 0 0 1.5px var(--vxs-drive-outline);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="viewport"] {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--vxs-viewport);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="viewport"][data-blank] {
+  background: var(--vxs-browser-panel);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="blank"] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="wait"] {
+  display: grid;
+  gap: 6px;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="wait"] > :first-child {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--vxs-text-row);
+}
+
+/* Dev servers: the card on a blank page, and the popover. */
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="card"] {
+  box-sizing: border-box;
+  width: 400px;
+  max-width: 100%;
+  border: 1px solid var(--vxs-browser-card-line);
+  border-radius: 10px;
+  background: var(--vxs-browser-card);
+}
+
+html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers]) [data-slot="server"] {
+  display: flex;
+  align-items: center;
+  height: 51px;
+  padding: 0 11px 0 16px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="server"] {
+  height: 40px;
+  padding: 0 6px 0 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-slot="server"] > [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-slot="server"] > [data-slot="name"] {
+  min-width: 0;
+  margin-left: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-row);
+}
+
+html[data-shell="signature"] [data-slot="server"] > [data-slot="gap"] {
+  flex: 1;
+  min-width: 12px;
+}
+
+html[data-shell="signature"] [data-slot="server"] > [data-slot="starting"] {
+  flex: none;
+  margin-right: 10px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-slot="server"] > [data-slot="running"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-slot="server"] > [data-slot="port"] {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers]) [data-slot="play"] {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  margin-left: 14px;
+  border-radius: 6px;
+  background: var(--vxs-browser-play);
+  color: #fff;
+  transition: background-color var(--vxs-dur-select);
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-browser], [data-vxs-browser-servers])
+  [data-slot="play"]:not([aria-disabled="true"]):hover {
+  background: #474747;
+}
+
+html[data-shell="signature"] [data-slot="play"] > [data-slot="square"] {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="heading"] {
+  padding: 6px 8px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="none"] {
+  padding: 4px 8px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+/* The steps. */
+html[data-shell="signature"] [data-vxs-part="browser-steps"] {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  max-height: 60%;
+  background: var(--vxs-browser-panel);
+  box-shadow: inset 0 1px 0 var(--vxs-browser-line);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="handle"] {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="handle"] > span {
+  display: block;
+  height: 1px;
+  transition: background-color var(--vxs-dur-select);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="handle"]:is(:hover, :active) > span {
+  background: rgba(182, 159, 247, 0.6);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="toggle"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 12px;
+  text-align: left;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="toggle"]:focus-visible,
+html[data-shell="signature"] [data-vxs-part="browser-steps"] button[data-slot="row"]:focus-visible {
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="chevron"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-text-3);
+  transition: transform var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-slot="toggle"][aria-expanded="true"]
+  [data-slot="chevron"] {
+  transform: rotate(180deg);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="title"] {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="count"] {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="gap"] {
+  flex: 1;
+  min-width: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="latest"] {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] ol {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 6px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] li {
+  position: relative;
+  height: 36px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="row"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  text-align: left;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-running] [data-slot="row"] {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="number"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-running] [data-slot="number"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="thumb"] {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 48px;
+  height: 30px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 4px;
+  background: var(--vxs-viewport);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="thumb"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="label"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: pre;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="target"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="time"] {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+  transition: opacity 100ms;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="send"] {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+  opacity: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="send"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="time"] {
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="note"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="note"] [data-slot="number"] {
+  color: var(--vxs-text-2);
+}
+
+/* The screenshots over the stage. */
+html[data-shell="signature"] [data-vxs-browser-film] {
+  position: fixed;
+  z-index: 30;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(24, 20, 30, 0.96);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--vxs-text);
+  outline: none;
+  animation: vxs-browser-in var(--vxs-dur-pop-in) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="bar"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 12px 0 24px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="count"] {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="caption"] {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="gap"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="send"] {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="close"] {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="show"] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 0;
+  padding: 0 24px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="turn"] {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 16px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="turn"]:disabled {
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="frame"] {
+  flex: none;
+  box-sizing: border-box;
+  width: min(760px, 78%);
+  aspect-ratio: 16 / 10;
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  background: var(--vxs-viewport);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="strip"] {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-height: 136px;
+  padding: 16px 24px 22px;
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="strip"] > button {
+  box-sizing: border-box;
+  width: 64px;
+  height: 40px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 4px;
+  background: var(--vxs-viewport);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film] [data-slot="strip"] > button[aria-current="true"] {
+  border-color: transparent;
+  outline: 1.5px solid var(--vxs-focus);
+  outline-offset: 1px;
+}
+
+/* Over the page of the full view (board Browser B). */
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="bar"] {
+  gap: 10px;
+  padding-left: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="show"] {
+  gap: 12px;
+  padding: 0 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="turn"] {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="frame"] {
+  width: min(980px, 76%);
+  border-radius: 8px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="strip"] {
+  align-content: center;
+  box-sizing: border-box;
+  min-height: 76px;
+  padding: 0 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="strip"] > button[aria-current="true"] {
+  outline-offset: 2px;
+}
+
+/* The full view's dev servers and its More menu (board Browser B). */
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] [data-slot="heading"] {
+  padding: 6px 10px 4px;
+}
+
+html[data-shell="signature"] [data-slot="run-server"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="dot"][data-on] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="port"] {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="run-server"] > button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] > [role="separator"] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] > button[data-slot="all"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+}
+
+html[data-shell="signature"]
+  [data-vxs-browser-servers][data-run]
+  :is([data-slot="all"], [data-slot="run-server"] > button):not(:disabled, [aria-disabled="true"]):hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] button:is(:disabled, [aria-disabled="true"]) {
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"].vxs-browser-check {
+  gap: 10px;
+  height: auto;
+  min-height: 28px;
+  padding: 5px 10px;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"].vxs-browser-check [data-part="label"] {
+  white-space: normal;
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"] {
+  display: block;
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background-color 140ms;
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"]::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f4f3f7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: left 140ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"][data-on] {
+  border-color: transparent;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"][data-on]::after {
+  left: 15px;
+}
+
+html[data-shell="signature"] .vxs-browser-off {
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+/* Narrow panels give the address the room. The dots of both marks stay, and each has a title. */
+@container vxsbrowser (max-width: 360px) {
+  html[data-shell="signature"]
+    [data-vxs-part="browser-address"]
+    :is([data-slot="local"], [data-slot="shared"])
+    > :not([aria-hidden]) {
+    display: none;
+  }
+}
+
+@container vxsbrowser (max-width: 300px) {
+  html[data-shell="signature"] [data-vxs-browser] [data-slot="back"] {
+    display: none;
+  }
+}
+
+/* Motion. */
+html[data-shell="signature"] [data-vxs-browser] [data-slot="orbit"] {
+  transform-origin: 6px 6px;
+  animation: vxs-browser-turn 1.6s linear infinite;
+}
+
+html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers]) [data-slot="spin"] {
+  transform-origin: 7px 7px;
+  animation: vxs-browser-turn 900ms linear infinite;
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"]
+  :is([data-vxs-browser], [data-vxs-browser-servers])
+  :is([data-slot="orbit"], [data-slot="spin"], [data-slot="loading"] svg),
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-browser-film] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"]
+    :is([data-vxs-browser], [data-vxs-browser-servers])
+    :is([data-slot="orbit"], [data-slot="spin"], [data-slot="loading"] svg),
+  html[data-shell="signature"] [data-vxs-browser-film] {
+    animation: none;
+  }
+
+  html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-film]) * {
+    transition: none;
+  }
+}
+
+@keyframes vxs-browser-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vxs-browser-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/* The globe's rows are addresses in mono elsewhere; here it is a sentence. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]
+  [data-slot="basic-tool-tool-info"]
+  .vxs-browser-said.vxs-browser-said {
+  font: var(--vxs-type-tool-detail);
+}
+
+/* Several calls in a row: their first pictures under the row (boards Browser A and B). */
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="count"] {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0 24px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button {
+  flex: none;
+  box-sizing: border-box;
+  width: 96px;
+  height: 60px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+/* In the chat card over the page they are smaller (board Browser B). */
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="shots"]
+  button {
+  width: 72px;
+  height: 45px;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="shots"] {
+  margin-left: 22px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-vxs-part="browser-group"]
+  .tool-collapsible
+  > [data-slot="collapsible-content"] {
+  margin: 0;
+}
+
+/* The opened row: its calls, numbered and timed. In the card the times stand at the end (board Browser B). */
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="log"] {
+  margin: 0 0 0 24px;
+  padding: 8px 12px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  list-style: none;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] {
+  display: flex;
+  gap: 3ch;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] button[data-slot="line"]:hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] > [data-slot="n"] {
+  flex: none;
+  min-width: 1ch;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] > [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] > [data-slot="time"] {
+  flex: none;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="log"] {
+  margin: 0 0 0 22px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 17px;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="line"] {
+  gap: 8px;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="line"]
+  > :is([data-slot="n"], [data-slot="time"]) {
+  min-width: 10px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="line"]
+  > [data-slot="text"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-took-over"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-took-over"]::before,
+html[data-shell="signature"] [data-vxs-part="browser-took-over"]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
+}
+
+/* A browser call opened in the chat: its picture, then what the page answered. */
+html[data-shell="signature"] [data-vxs-part="browser-call"] {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-call"] img {
+  width: min(320px, 100%);
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-call"] pre {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

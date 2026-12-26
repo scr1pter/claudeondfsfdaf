@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { scanChangedSecrets, scanProjectSecrets } from "./secret-scanner"
+import { scanChangedSecrets } from "./secret-scanner"
 
 const roots: string[] = []
 
@@ -90,46 +90,13 @@ describe("workspace secret scanner", () => {
     ])
   })
 
-  test("scans deployable project files while skipping environment files and dependencies", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vector-secret-"))
-    roots.push(root)
-    await mkdir(join(root, "src"), { recursive: true })
-    await mkdir(join(root, "node_modules", "package"), { recursive: true })
-    await Promise.all([
-      writeFile(join(root, "src", "config.ts"), 'export const key = "sk_test_abcdefghijklmnopqrstuvwxyz"\n'),
-      writeFile(join(root, ".env"), "SECRET=ghp_abcdefghijklmnopqrstuvwxyz123456\n"),
-      writeFile(
-        join(root, "node_modules", "package", "fixture.ts"),
-        'const key = "ghp_abcdefghijklmnopqrstuvwxyz123456"\n',
-      ),
-    ])
-    expect(await scanProjectSecrets(root)).toEqual([{ file: "src/config.ts", line: 1, kind: "Stripe secret" }])
-  })
-
-  test("fails closed and reports when the project file limit truncates the scan", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vector-secret-"))
-    roots.push(root)
-    await Promise.all(
-      Array.from({ length: 2_001 }, (_, index) =>
-        writeFile(join(root, `${String(index).padStart(4, "0")}.txt`), "safe\n"),
-      ),
-    )
-    expect(await scanProjectSecrets(root)).toContainEqual({
-      file: ".",
-      line: 0,
-      kind: "secret scan incomplete: more than 2,000 files",
-    })
-  })
-
-  test("fails closed when a source file is too large to scan", async () => {
+  test("fails closed when a changed file is too large to scan", async () => {
     const root = await mkdtemp(join(tmpdir(), "vector-secret-"))
     roots.push(root)
     await writeFile(join(root, "large.ts"), "x".repeat(2 * 1024 * 1024 + 1))
-    expect(await scanProjectSecrets(root)).toContainEqual({
-      file: "large.ts",
-      line: 0,
-      kind: "secret scan incomplete: file exceeds 2 MB",
-    })
+    expect(await scanChangedSecrets(join(root, "source"), root, ["large.ts"])).toEqual([
+      { file: "large.ts", line: 0, kind: "secret scan incomplete: file exceeds 2 MB" },
+    ])
   })
 
   test("does not treat a large binary asset as unscanned source text", async () => {
@@ -139,18 +106,20 @@ describe("workspace secret scanner", () => {
     image.set(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
     await writeFile(join(root, "hero.png"), image)
 
-    expect(await scanProjectSecrets(root)).toEqual([])
+    expect(await scanChangedSecrets(join(root, "source"), root, ["hero.png"])).toEqual([])
   })
 
-  test("fails closed when a project directory cannot be enumerated", async () => {
+  test("a file below what the repository has as a file is new, and read", async () => {
     const root = await mkdtemp(join(tmpdir(), "vector-secret-"))
     roots.push(root)
-    const notDirectory = join(root, "project.txt")
-    await writeFile(notDirectory, "safe")
-
-    expect(await scanProjectSecrets(notDirectory)).toEqual([
-      { file: ".", line: 0, kind: "secret scan incomplete: directory could not be read" },
-    ])
+    await mkdir(join(root, "isolated", "thing"), { recursive: true })
+    await mkdir(join(root, "source"))
+    await writeFile(join(root, "source", "thing"), "a file")
+    await writeFile(join(root, "isolated", "thing", "in.txt"), "plain")
+    const scan = () => scanChangedSecrets(join(root, "source"), join(root, "isolated"), ["thing/in.txt"])
+    expect(await scan()).toEqual([])
+    await writeFile(join(root, "isolated", "thing", "in.txt"), "-----BEGIN PRIVATE KEY-----")
+    expect(await scan()).toHaveLength(1)
   })
 
   test("fails closed when changed-file metadata cannot be read", async () => {

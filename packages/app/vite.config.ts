@@ -30,6 +30,11 @@ const app: UserConfig = {
     allowedHosts: true,
     port: 3000,
   },
+  optimizeDeps: {
+    // Only workers import these (speech, the colours of code), and Vite does not look into workers before it starts:
+    // found later, on the first page that needs one, they made the dev server reload whatever was open.
+    include: ["@huggingface/transformers", "@vectordevai/session-ui > @shikijs/stream"],
+  },
   build: {
     target: "esnext",
     // Maps are made only for the private Sentry upload, which deletes them afterwards. A build without it ships no

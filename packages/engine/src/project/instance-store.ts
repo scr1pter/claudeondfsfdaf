@@ -7,6 +7,7 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { disposeInstance as runDisposers } from "@/effect/instance-registry"
 import { disposeInstanceConfirmed } from "@/effect/instance-registry"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Scope } from "effect"
 import { type InstanceContext } from "./instance-context"
 import { InstanceBootstrap } from "./bootstrap-service"
@@ -27,6 +28,13 @@ export interface Interface {
   readonly disposeAll: () => Effect.Effect<void>
   /** The instances that are loaded, once any still loading have finished. */
   readonly loaded: () => Effect.Effect<InstanceContext[]>
+  /**
+   * Marks every cached instance, or one folder's, as holding settings that have changed since. It never waits, so a
+   * caller can do it before it answers the request that changed them.
+   */
+  readonly outdate: (ctx?: InstanceContext) => Effect.Effect<void>
+  /** Whether outdate marked the folder's instance and it has not been disposed since. */
+  readonly outdated: (ctx: InstanceContext) => Effect.Effect<boolean>
   /** No existing caller may own this directory. The callback and its cleanup exclusively own the fresh instance. */
   readonly withFresh?: <A, E, R>(
     input: LoadInput,
@@ -41,6 +49,8 @@ export const use = serviceUse(Service)
 
 interface Entry {
   readonly deferred: Deferred.Deferred<InstanceContext>
+  /** How many settings changes the instance has not picked up. */
+  outdated?: number
 }
 
 interface Fresh {
@@ -94,6 +104,7 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
                     project: result.project,
                   })),
                 )
+          OpenFolders.add(ctx.directory)
           if (owner) {
             owner.context = ctx
             owned.add(ctx)
@@ -153,10 +164,17 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
         yield* emitDisposed({ directory: ctx.directory, project: ctx.project.id })
       })
 
-      const disposeEntry = Effect.fnUntraced(function* (directory: string, entry: Entry, ctx: InstanceContext) {
+      const disposeEntry = Effect.fnUntraced(function* (
+        directory: string,
+        entry: Entry,
+        ctx: InstanceContext,
+      ): Effect.fn.Return<boolean> {
         if (cache.get(directory) !== entry) return false
+        const outdated = entry.outdated
         yield* disposeContext(ctx)
         if (cache.get(directory) !== entry) return false
+        // Settings changed while it was being disposed, and state read again meanwhile may hold the earlier ones.
+        if (entry.outdated !== outdated) return yield* disposeEntry(directory, entry, ctx)
         cache.delete(directory)
         return true
       })
@@ -447,6 +465,17 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
         return contexts.flat()
       })
 
+      const outdate: Interface["outdate"] = (ctx) =>
+        Effect.sync(() => {
+          for (const [directory, entry] of cache) {
+            if (fresh.has(directory) || (ctx && ctx.directory !== directory)) continue
+            entry.outdated = (entry.outdated ?? 0) + 1
+          }
+        })
+
+      const outdated: Interface["outdated"] = (ctx) =>
+        Effect.sync(() => cache.get(ctx.directory)?.outdated !== undefined)
+
       const cachedDisposeAll = yield* Effect.cachedWithTTL(disposeAllOnce(), Duration.zero)
       const disposeAll = Effect.fn("InstanceStore.disposeAll")(function* () {
         return yield* cachedDisposeAll
@@ -468,6 +497,8 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
         disposeDirectory,
         disposeAll,
         loaded,
+        outdate,
+        outdated,
         withFresh,
         provide,
       })

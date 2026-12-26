@@ -39,6 +39,8 @@ const tick = () => (last = Math.max(Date.now(), last + 1))
 
 const sessions = new Map<string, Map<string, Entry>>()
 const writers = new Map<string, Writer>()
+// Files the user took a change out of in Vector, as each was left.
+const undone = new Map<string, Stamp>()
 
 function bump<K, V>(map: Map<K, V>, key: K, value: V, cap: number) {
   map.delete(key)
@@ -136,6 +138,21 @@ export function wrote(sessionID: string, file: string, stamp: Stamp | undefined,
 export const commit = Effect.fn("FileState.commit")(function* (i: { sessionID: string; file: string; title?: string }) {
   return wrote(i.sessionID, i.file, yield* stamp(i.file), i.title)
 })
+
+/** Notes that the user undid part of the file in Vector, which left it as `stamp` shows it; no stamp: they took it back. */
+export function userUndid(file: string, stamp?: Stamp) {
+  if (!stamp) {
+    undone.delete(FileLock.key(file))
+    return
+  }
+  bump(undone, FileLock.key(file), stamp, limits.writers)
+}
+
+/** The sessions that read or wrote the file, as far as this process knows. */
+export function readers(file: string) {
+  const key = FileLock.key(file)
+  return [...sessions].flatMap(([sessionID, files]) => (files.has(key) ? [sessionID] : []))
+}
 
 export function lastWriter(file: string) {
   return writers.get(FileLock.key(file))
@@ -250,10 +267,13 @@ export const verify = Effect.fn("FileState.verify")(function* (i: {
       message: `${i.file} has not been read in this conversation, so it was not changed. Read it first.`,
     })
   if (same(mine.stamp, i.now)) return
+  const taken = undone.get(FileLock.key(i.file))
   const by =
     other && !other.deleted
       ? `written by ${yield* who(other)}`
-      : "outside your edits (an editor, a formatter or a shell command)"
+      : taken && same(taken, i.now)
+        ? "by the user, who undid part of it in Vector (do not put that part back unless they ask)"
+        : "outside your edits (an editor, a formatter or a shell command)"
   return yield* new StaleError({
     reason: "changed",
     file: i.file,

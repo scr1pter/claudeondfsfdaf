@@ -15,6 +15,14 @@ const UpdatePayload = Schema.Struct({
   commands: Schema.optional(Project.Info.fields.commands),
 })
 
+export class ApiProjectGitInitError extends Schema.ErrorClass<ApiProjectGitInitError>("ProjectGitInitError")(
+  {
+    name: Schema.Literal("ProjectGitInitError"),
+    data: Schema.Struct({ message: Schema.String }),
+  },
+  { httpApiStatus: 400 },
+) {}
+
 export const ProjectApi = HttpApi.make("project")
   .add(
     HttpApiGroup.make("project")
@@ -42,6 +50,7 @@ export const ProjectApi = HttpApi.make("project")
         HttpApiEndpoint.post("initGit", `${root}/git/init`, {
           query: WorkspaceRoutingQuery,
           success: described(Project.Info, "Project information after git initialization"),
+          error: ApiProjectGitInitError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "project.initGit",

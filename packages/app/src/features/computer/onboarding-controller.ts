@@ -1,5 +1,7 @@
 import type { Computer } from "@vectordevai/schema/computer"
+import { Hands } from "@vectordevai/schema/hands"
 import type { dict } from "@/i18n/en"
+import { ComputerMainCopy } from "./main-copy"
 import { ComputerOnboarding } from "./onboarding-model"
 import { ComputerSendGate } from "./send-gate"
 
@@ -46,6 +48,14 @@ export function createComputerOnboarding(
   }
   const platform = (view = state): ComputerOnboarding.Platform =>
     view.backend === "local-windows" ? "windows" : "macos"
+  /**
+   * The key that the consent promises. On a Mac it works alongside the person at first, where Esc is theirs and only the
+   * Stop shortcut stops it.
+   */
+  const stopKey = (view = state) =>
+    platform(view) === "windows"
+      ? ComputerMainCopy.chord(Hands.STOP_KEY, "windows")
+      : ComputerMainCopy.chord(view.settings?.prefs.stopChord ?? Hands.STOP_CHORD.darwin, "macos")
   const blocked = (view = state): CopyKey | undefined => ComputerOnboarding.setupBlocked(view, computer.supported)
   const ready = (view = state) => ComputerOnboarding.setupReady(view, computer.supported)
 
@@ -108,6 +118,7 @@ export function createComputerOnboarding(
     },
     active: () => !disposed,
     platform,
+    stopKey,
     blocked,
     ready,
     subscribe(listener: (state: OnboardingState) => void) {

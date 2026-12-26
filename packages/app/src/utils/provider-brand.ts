@@ -211,12 +211,12 @@ function specWords(model: PickerModel, now: number) {
 /** Lower is better; undefined means no match. `term` must be trimmed and lower-cased.
     0: the name starts with it. 1: a word of the name does. 2: the name or id contains it.
     3: the provider name contains it, or (2+ characters) a spec word starts with it. */
-export function matchRank(model: PickerModel, term: string, now: number): number | undefined {
+export function matchRank(model: PickerModel, term: string, now: number, shown = model.name): number | undefined {
   if (!term) return 0
-  const name = model.name.toLowerCase()
+  const name = shown.toLowerCase()
   if (name.startsWith(term)) return 0
   if (name.split(WORD_BREAK).some((word) => word.startsWith(term))) return 1
-  if (name.includes(term) || model.id.toLowerCase().includes(term)) return 2
+  if ([name, model.name.toLowerCase(), model.id.toLowerCase()].some((text) => text.includes(term))) return 2
   if (brandProviderName(model.provider.id, model.provider.name).toLowerCase().includes(term)) return 3
   if (term.length >= 2 && specWords(model, now).some((word) => word.startsWith(term))) return 3
   return undefined
@@ -326,6 +326,8 @@ export function buildModelSections<T extends PickerModel>(input: {
   now: number
   popular?: readonly string[]
   fixed?: boolean
+  /** What the list calls a model, where the search has to find it by that too ("Auto (free)"). */
+  shown?: (model: PickerModel) => string
 }): PickerSection<T>[] {
   const term = (input.term ?? "").trim().toLowerCase()
   // Both copies of a free model are listed, Vector's first; each runs where its section says.
@@ -355,7 +357,9 @@ export function buildModelSections<T extends PickerModel>(input: {
   const taken = new Set(input.fixed ? recent.map(pickerModelKey) : [])
   const free = models.filter(
     (model) =>
-      providedByVector(model) && !taken.has(pickerModelKey(model)) && matchRank(model, term, input.now) !== undefined,
+      providedByVector(model) &&
+      !taken.has(pickerModelKey(model)) &&
+      matchRank(model, term, input.now, input.shown?.(model)) !== undefined,
   )
   if (free.length) {
     sections.push({
@@ -372,7 +376,7 @@ export function buildModelSections<T extends PickerModel>(input: {
   for (const model of models) {
     const key = pickerModelKey(model)
     if (taken.has(key)) continue
-    const rank = matchRank(model, term, input.now)
+    const rank = matchRank(model, term, input.now, input.shown?.(model))
     if (rank === undefined) continue
     taken.add(key)
     ranks.set(model, rank)
@@ -498,6 +502,8 @@ export function pickerKeyAction(
   navigation: { keys: readonly string[]; headers: ReadonlyMap<string, string> },
   active: string,
 ): PickerKeyAction | undefined {
+  // While an input method writes a word, the arrow keys choose among its candidates.
+  if (event.isComposing) return
   const keys = navigation.keys
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (keys.length === 0) return
@@ -506,7 +512,6 @@ export function pickerKeyAction(
     const delta = event.key === "ArrowDown" ? 1 : -1
     return { move: keys[(start + delta + keys.length) % keys.length] }
   }
-  if (event.isComposing) return
   const section = navigation.headers.get(active)
   if (section && (event.key === "Enter" || event.key === " ")) return { toggle: section }
   if (event.key === "Enter" && active) return { select: active }

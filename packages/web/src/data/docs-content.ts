@@ -283,7 +283,7 @@ export const subagentKinds = [
   ],
   [
     "How many",
-    `A small task gets no subagents; a big one gets one per independent part. Up to desktop 1.99.112, Vector set no cap on either kind: your computer and your provider's rate limits were the practical limits, and each one spends its own tokens. ${release113.since} at most 8 subagents run at once in a conversation, one request starts at most 32, and the subagents of one request share a $25 spend ceiling (4, 8 and $5 for guests). The main agent's launches past the at-once limit wait for a free slot; past the per-request count they are refused. Change the limits with budget.subagents or in Settings → Agents → Limits.`,
+    `A small task gets no subagents; a big one gets one per independent part. Up to desktop 1.99.112, Vector set no cap on either kind: your computer and your provider's rate limits were the practical limits, and each one spends its own tokens. ${release113.since} at most 8 subagents run at once in a conversation, one request starts at most 32, and the subagents of one request share a $25 spend ceiling. The main agent's launches past the at-once limit wait for a free slot; past the per-request count they are refused. Change the limits with budget.subagents or in Settings → Agents → Limits.`,
   ],
   [
     "While they run",
@@ -410,7 +410,7 @@ export const changelog = [
   [
     "August 2026",
     "Plugins that install themselves",
-    "Vector fetches whatever runtime a plugin needs, so Computer Use and other tools connect without a terminal detour.",
+    "Vector fetches whatever runtime a plugin needs, so desktop control and other tools connect without a terminal detour.",
   ],
   [
     "August 2026",
@@ -470,7 +470,7 @@ export const faqs = [
   },
   {
     question: "Is there a limit on how many subagents Vector runs?",
-    answer: `Up to desktop 1.99.112, no: Vector set no cap, though it starts subagents only for big tasks, so your computer and your provider's rate limits are the practical limits, and each subagent spends its own tokens. By default, subagents cannot start subagents of their own. ${release113.since} yes. At most 8 subagents run at once in a conversation and the rest wait for a free slot, one request starts at most 32, and the subagents of one request stop at a shared $25 spend ceiling at catalog prices (4, 8 and $5 for guests). Change them with budget.subagents in your user config or in Settings → Agents → Limits; a repository may only lower the counts. Subagents nest two levels at most.`,
+    answer: `Up to desktop 1.99.112, no: Vector set no cap, though it starts subagents only for big tasks, so your computer and your provider's rate limits are the practical limits, and each subagent spends its own tokens. By default, subagents cannot start subagents of their own. ${release113.since} yes. At most 8 subagents run at once in a conversation and the rest wait for a free slot, one request starts at most 32, and the subagents of one request stop at a shared $25 spend ceiling at catalog prices. Change them with budget.subagents in your user config or in Settings → Agents → Limits; a repository may only lower the counts. Subagents nest two levels at most.`,
   },
   {
     question: "Can I stop Vector from using subagents?",

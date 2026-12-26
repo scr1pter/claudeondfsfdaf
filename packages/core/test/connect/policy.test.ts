@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Connect } from "@vectordevai/schema/connect"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { AgentV2 } from "../../src/agent"
 import { ConnectPolicy } from "../../src/connect/policy"
 import { Wildcard } from "../../src/util/wildcard"
 import type { PermissionV1 } from "../../src/v1/permission"
@@ -739,6 +740,28 @@ describe("read rules a review must not get around", () => {
     const refusal = ConnectPolicy.readRefusal(block!)
     expect(refusal.code).toBe("read-rule")
     expect(refusal.message).toContain('".kube/*"')
+  })
+
+  test("a credential file by its name stays unread and stops no review, a person's own refusal of it does", () => {
+    const requester: Rule[] = [
+      { permission: "*", pattern: "*", action: "allow" },
+      ...AgentV2.readDefaults.map((rule) => ({ permission: "read", pattern: rule.resource, action: rule.effect })),
+    ]
+    for (const path of ["node_modules/aws-sdk/lib/credentials", "android/app/debug.keystore", "deploy/.netrc"]) {
+      const block = ConnectPolicy.readBlock(path, requester)!
+      expect([path, block.action, ConnectPolicy.leftUnread(block)]).toEqual([path, "ask", true])
+      // The reviewer carries the ask as a deny.
+      expect(ConnectPolicy.readPatterns(requester)).toContain(block.pattern)
+    }
+    expect(ConnectPolicy.leftUnread(ConnectPolicy.readBlock(".kube/config", requester)!)).toBe(false)
+    const refused = [...requester, ...rules("read", { "*.keystore": "deny" })]
+    expect(ConnectPolicy.leftUnread(ConnectPolicy.readBlock("debug.keystore", refused)!)).toBe(false)
+  })
+
+  test("a rule means the file in any case, as the engine's own reading does", () => {
+    expect(ConnectPolicy.evaluate("read", "config/.ENV", buildRules).action).toBe("ask")
+    expect(ConnectPolicy.diffReadBlock(["Nested/Server.KEY"], buildRules)?.action).toBe("ask")
+    expect(ConnectPolicy.evaluate("read", "README.md", buildRules).action).toBe("allow")
   })
 
   test("a user's own read rules join the patterns, including ones VectorScope would read anyway", () => {

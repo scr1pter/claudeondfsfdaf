@@ -32,7 +32,9 @@ export function pruneSessionKeys(input: {
     return input.used.get(key) ?? 0
   }
 
+  // Nothing counts as used right after a start. The keys are stored oldest first, so of equal ones the newest stay.
   return Array.from(keys)
+    .reverse()
     .sort((a, b) => score(b) - score(a))
     .slice(input.max)
 }

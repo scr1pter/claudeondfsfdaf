@@ -1,0 +1,865 @@
+/*
+ * Settings (U17): the frame, the navigation and the parts the pages are built from. Sizes are the Settings-General
+ * and Settings-More boards'. The legacy sheets set `* { text-rendering: geometricPrecision }`, which draws small text
+ * 1 px higher than the boards, so everything here goes back to the default (as header/header.css does).
+ */
+html[data-shell="signature"] [data-vxs-settings="root"],
+html[data-shell="signature"] [data-vxs-settings="root"] *,
+html[data-shell="signature"] [data-vxs-settings="select-menu"],
+html[data-shell="signature"] [data-vxs-settings="select-menu"] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-settings="root"] {
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  color: var(--vxs-text);
+  font-family: var(--vxs-font-ui);
+  container: vxs-settings / inline-size;
+}
+
+html[data-shell="signature"] [data-vxs-settings="root"][data-closing] {
+  visibility: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-settings="body"] {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  box-sizing: border-box;
+  padding-top: var(--vxs-cover-top, 0px);
+  background: var(--vxs-main);
+}
+
+html[data-shell="signature"] [data-vxs-settings="drag"] {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  pointer-events: none;
+  app-region: drag;
+}
+
+/* A question over the page has its buttons in those 44 px (frame/window-cover.css); the navigation's row still drags. */
+html[data-shell="signature"] [data-component="prompt-trust-banner"] ~ [data-vxs-stage] [data-vxs-settings="drag"] {
+  display: none;
+}
+
+html[data-shell="signature"]
+  [data-vxs-settings="content"]
+  :is(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    label,
+    summary,
+    [role="button"],
+    [role="switch"],
+    [role="slider"],
+    [tabindex]
+  ) {
+  app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs-settings="content"] {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  container: vxs-settings-page / inline-size;
+  outline: none;
+}
+
+/* Windows draws the window's own buttons in the first row, 44 px as the header everywhere else: no control may scroll
+   under them. A trust question over the page takes that row itself. */
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-settings="content"] {
+  margin-top: max(0px, calc(44px - var(--vxs-cover-top, 0px)));
+}
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-settings="page"] {
+  padding-top: 4px;
+}
+
+/* Navigation: the sidebar's material and edge (frame.css). Its width is set in nav.tsx. */
+html[data-shell="signature"] [data-vxs-settings="nav"] {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar-fill);
+  backdrop-filter: var(--vxs-sidebar-blur);
+  -webkit-backdrop-filter: var(--vxs-sidebar-blur);
+  box-shadow: inset -1px 0 0 var(--vxs-edge);
+  color: var(--vxs-text-row);
+}
+
+/* The inset frame with the window's material paints that material once, on the shell (window-material.css). */
+html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-vxs-settings="nav"]:not([data-over]) {
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="chrome"] {
+  flex: none;
+  height: 44px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 max(13px, var(--vxs-window-left, 0px));
+  app-region: drag;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="chrome"] > * {
+  app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs="cover-back"] {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs="cover-back"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="cover-back"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+/* The board's ring. Today's sheet draws one of its own round every button, with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs="cover-back"]:focus-visible {
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="person"] {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="avatar"],
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="ring"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="avatar"] {
+  display: grid;
+  place-items: center;
+  background: var(--vxs-avatar);
+  color: var(--vxs-avatar-text);
+  font: 500 11px/14px var(--vxs-font-ui);
+  object-fit: cover;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="ring"] {
+  border: 1px solid var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="who"] {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="name"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="place"] {
+  font: var(--vxs-type-meta);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"] {
+  position: relative;
+  flex: none;
+  height: 28px;
+  box-sizing: border-box;
+  margin: 8px 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  transition: border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"]:focus-within {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+/* Larger click targets: the box grows with its 42 px input, and the glyph stays in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-settings="nav"] [data-part="search"] {
+  height: 44px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-settings="nav"] [data-part="search-glyph"] {
+  top: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search-glyph"] {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"] input {
+  display: block;
+  width: 100%;
+  height: 26px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: var(--vxs-type-row);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"] input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"] input:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search-clear"] {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="list"] {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 12px), transparent 100%);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="group"] {
+  padding: 12px 10px 4px;
+  font: var(--vxs-type-section);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="rows"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-component="vxs-row"][data-selected] [data-slot="glyph"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-component="vxs-row"] [data-slot="meta"] {
+  color: var(--vxs-text-2);
+  letter-spacing: normal;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="empty"] {
+  padding: 12px 10px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="empty-title"] {
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="empty-hint"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="foot"] {
+  flex: none;
+  height: 41px;
+  box-sizing: border-box;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--vxs-hairline);
+  font: var(--vxs-type-meta);
+  color: var(--vxs-text-3);
+}
+
+/* Page: the title block and the 720 px column. */
+html[data-shell="signature"] [data-vxs-settings="page"] {
+  padding: 40px 32px 64px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="eyebrow"] {
+  margin-bottom: 4px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="title"] {
+  margin: 0;
+  font: 600 20px/28px var(--vxs-font-ui);
+  letter-spacing: -0.01em;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="subtitle"] {
+  max-width: 640px;
+  margin: 4px 0 0;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="server"] {
+  margin: 4px 0 0;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="sections"] {
+  margin-top: 8px;
+}
+
+/* Section. */
+html[data-shell="signature"] [data-vxs-settings="section"] + [data-vxs-settings="section"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"][data-untitled] {
+  padding-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 16px 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] > [data-part="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] [data-part="title"] {
+  margin: 0;
+  border-radius: 4px;
+  font: 600 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  outline: none;
+  transition: box-shadow 240ms var(--vxs-ease);
+}
+
+/* Search opened the page here: the heading is marked for a moment. */
+html[data-shell="signature"] [data-vxs-settings="section"][data-found] > [data-part="head"] [data-part="title"] {
+  background: var(--vxs-accent-soft);
+  box-shadow: 0 0 0 4px var(--vxs-accent-soft);
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] [data-part="description"] {
+  margin: 2px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] > [data-part="actions"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The heading's buttons are 8 px padded on the boards. */
+html[data-shell="signature"]
+  [data-vxs-settings="section"]
+  > [data-part="head"]
+  > [data-part="actions"]
+  [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="body"][data-body="rows"] {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+/* Row with a control. */
+html[data-shell="signature"] [data-vxs-settings="row"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-settings="row"] > [data-part="text"] {
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-settings="row"] > [data-part="text"] > [data-part="title"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="row"] > [data-part="text"] > [data-part="description"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-settings="row"] > [data-part="control"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The switch sits in a 36 x 24 box, so it is 2 px in from the row's edge. */
+html[data-shell="signature"] [data-vxs-settings="switch"] {
+  flex: none;
+  width: 36px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+}
+
+/* In a card the box is as wide as the switch (Settings-Models). */
+html[data-shell="signature"] [data-vxs-settings="card-row"] [data-vxs-settings="switch"] {
+  width: 32px;
+}
+
+/* Value button. */
+html[data-shell="signature"] [data-vxs-settings="select"] {
+  min-width: 140px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: 500 12px/16px var(--vxs-font-ui);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-settings="select"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs-settings="select"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-settings="select"]:disabled,
+html[data-shell="signature"] [data-vxs-settings="select"]:disabled > [data-part="chevron"] {
+  color: var(--vxs-text-disabled);
+  pointer-events: none;
+}
+
+@layer base {
+  html[data-shell="signature"] [data-vxs-settings="select"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-settings="select"] > [data-part="value"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-settings="select"] > [data-part="chevron"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-left: -1px;
+  color: var(--vxs-text-3);
+}
+
+/* Its menu: a list longer than the window scrolls inside it, the mark comes first, the note reads 12/16. */
+html[data-shell="signature"] [data-vxs-settings="select-menu"] {
+  max-height: var(--kb-popper-content-available-height);
+  overflow-y: auto;
+}
+
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-settings="select-menu"][data-vxs-settings] [data-vxs="menu-item"] {
+  padding: 0 10px 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="select-menu"] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
+}
+
+html[data-shell="signature"] [data-vxs-settings="select-menu"] [data-vxs="menu-item"] [data-part="meta"] {
+  font: var(--vxs-type-line2);
+  letter-spacing: normal;
+}
+
+html[data-shell="signature"] [data-vxs-settings="select-menu"] [data-part="meta"] [data-mono] {
+  font: var(--vxs-type-mono-chip);
+}
+
+/* Segmented control: the Settings boards draw 20 px segments, 2 px inside the 26 px track and 2 px apart. */
+html[data-shell="signature"] [data-vxs-settings="segmented"] {
+  flex: none;
+  display: inline-flex;
+}
+
+html[data-shell="signature"] [data-vxs-settings="segmented"] [data-component="vxs-segmented"] {
+  gap: 2px;
+  padding: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="segmented"] [data-component="vxs-segmented"] [data-slot="thumb"] {
+  top: 2px;
+  height: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="segmented"] [data-component="vxs-segmented"] [data-slot="item"] {
+  height: 20px;
+}
+
+/* Card and its rows. */
+html[data-shell="signature"] [data-vxs-settings="card"] {
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card"][data-pad] {
+  padding: 12px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 7px 8px 7px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"] + [data-vxs-settings="card-row"] {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"][data-height="40"] {
+  min-height: 40px;
+  padding-block: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"][data-height="44"] {
+  min-height: 44px;
+  padding-block: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"][data-height="52"] {
+  min-height: 52px;
+  padding-block: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"] > [data-part="glyph"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"] > [data-part="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"] > [data-part="text"] > [data-part="title"] {
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-settings="card-row"] > [data-part="text"] > [data-part="description"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+/* Notes. */
+html[data-shell="signature"] [data-vxs-settings="note"] > [data-part="text"] {
+  margin: 0;
+  font: var(--vxs-type-line2);
+}
+
+html[data-shell="signature"] [data-vxs-settings="note"] > [data-part="actions"] {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="note"][data-kind="text"] {
+  margin-top: 8px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-settings="note"][data-kind="box"],
+html[data-shell="signature"] [data-vxs-settings="note"][data-kind="danger"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="note"][data-kind="box"] > [data-part="text"],
+html[data-shell="signature"] [data-vxs-settings="note"][data-kind="danger"] > [data-part="text"] {
+  flex: 1 1 300px;
+  color: var(--vxs-text);
+}
+
+/* The two reds are the board's (dangerSoftBorder, dangerSoftFill); no token has them. */
+html[data-shell="signature"] [data-vxs-settings="note"][data-kind="danger"] {
+  margin: 12px 0 4px;
+  border-color: rgba(238, 131, 136, 0.3);
+  background: rgba(238, 131, 136, 0.06);
+}
+
+/* The board's Restore and Cancel are 24 px tall with radius 7. */
+html[data-shell="signature"]
+  [data-vxs-settings="note"][data-kind="danger"]
+  [data-component="vxs-button"][data-size="24"] {
+  border-radius: 7px;
+}
+
+/* Status pill. */
+html[data-shell="signature"] [data-vxs-settings="status"] {
+  flex: none;
+  height: 20px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-settings="status"] > [data-part="mark"] {
+  width: 6px;
+  height: 6px;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-settings="status"][data-tone="ready"] > [data-part="mark"] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-settings="status"][data-tone="off"] > [data-part="mark"] {
+  border: 1.25px solid var(--vxs-text-3);
+}
+
+/* The board's 10 px diamond: an 8 of 12 square with radius 1.5, turned. */
+html[data-shell="signature"] [data-vxs-settings="status"][data-tone="needs"] > [data-part="mark"] {
+  width: 6.67px;
+  height: 6.67px;
+  margin: 0 1.67px;
+  border-radius: 1.25px;
+  background: var(--vxs-needs);
+  transform: rotate(45deg);
+}
+
+/*
+ * A narrow window: the icon rail (nav.tsx decides when), glyphs only, names in tooltips and in the accessibility tree.
+ * Its Search opens the whole navigation over the page.
+ */
+html[data-shell="signature"]
+  [data-vxs-settings="nav"][data-rail]
+  :is([data-part="search"], [data-part="person"], [data-part="group"], [data-part="foot"], [data-slot="meta"]) {
+  display: none;
+}
+
+/* The first 44 px are the window buttons' and drag the window. */
+html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-part="chrome"] {
+  height: auto;
+  flex-direction: column;
+  gap: 4px;
+  padding: 44px 0 2px;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-vxs="cover-back"] {
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-settings="nav"][data-rail]
+  :is([data-component="vxs-row"] [data-slot="body"], [data-vxs="cover-back"] > span) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-vxs-part="live-pill"] {
+  width: 36px;
+  height: auto;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 0;
+  padding: 3px 0;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-vxs-part="live-dot"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"]:not([data-rail]) [data-part="search-open"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search-open"] {
+  flex: none;
+  align-self: center;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-part="list"] {
+  padding: 8px 8px 12px;
+  scrollbar-width: none;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-component="vxs-row"] {
+  justify-content: center;
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-over] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(300px, 100%);
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar);
+}
+
+html[data-shell="signature"] [data-vxs-settings="nav"][data-over] + [data-vxs-settings="body"] {
+  margin-left: 52px;
+}
+
+@container vxs-settings (max-width: 599px) {
+  html[data-shell="signature"] [data-vxs-settings="page"] {
+    padding: 44px 16px 48px;
+  }
+}
+
+/* The page's own width decides when a wide control goes under its text (no board draws it). */
+@container vxs-settings-page (max-width: 439px) {
+  html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] {
+    flex-wrap: wrap;
+  }
+
+  html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] > [data-part="text"] {
+    flex-basis: 100%;
+  }
+
+  html[data-shell="signature"]
+    [data-vxs-settings="row"]:has(
+      > [data-part="control"] > :is([data-vxs-settings="select"], [data-vxs-settings="segmented"])
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  html[data-shell="signature"] [data-vxs-settings="select"] {
+    min-width: 0;
+    max-width: 100%;
+    margin-left: -6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="search"],
+  html[data-shell="signature"] [data-vxs-settings="select"],
+  html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] [data-part="title"] {
+    transition: none;
+  }
+}
+
+/* A text field shows the focus on its border; index.css outlines every input with !important as well. */
+@layer base {
+  html[data-shell="signature"]
+    [data-vxs-settings="content"]
+    [data-component="vxs-text-field"]
+    [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+}

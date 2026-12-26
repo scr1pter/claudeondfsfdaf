@@ -524,7 +524,7 @@ describe("refusals offer nothing to buy", () => {
       statusCode: 402,
       code: "MODEL_PLAN_EXHAUSTED",
       message:
-        "This month's Vector Codium usage cannot cover this model's largest request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
+        "This month's Vector Codium usage cannot cover this request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
     })
     for (const error of [none, used]) expect(String((error as Error).message)).not.toMatch(/top-up|add credits|buy/i)
     // P1: no answer names credits or an amount.

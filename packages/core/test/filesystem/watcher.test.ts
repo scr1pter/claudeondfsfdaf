@@ -182,6 +182,41 @@ describeWatcher("Watcher", () => {
     ),
   )
 
+  it.live("keeps out of Vector's own folders, but watches a repository that lies in one", () =>
+    Effect.gen(function* () {
+      const home = (yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )).path
+      const fs = yield* FSUtil.Service
+      const profile = path.join(home, "profile")
+      const repository = path.join(profile, "worktree")
+      const store = path.join(profile, "engine.db")
+      const source = path.join(repository, "source.txt")
+      yield* fs.ensureDir(repository)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const before = process.env.VECTOR_APP_PROFILE_DIR
+          process.env.VECTOR_APP_PROFILE_DIR = profile
+          return before
+        }),
+        (before) =>
+          Effect.sync(() => {
+            if (before === undefined) delete process.env.VECTOR_APP_PROFILE_DIR
+            if (before !== undefined) process.env.VECTOR_APP_PROFILE_DIR = before
+          }),
+      )
+      yield* Effect.gen(function* () {
+        yield* ready(home)
+        yield* noUpdate((event) => event.file === store, fs.writeFileString(store, "a line"))
+      }).pipe(provide(home), Effect.scoped)
+      yield* Effect.gen(function* () {
+        yield* ready(repository)
+        yield* nextUpdate((event) => event.file === source, fs.writeFileString(source, "text"))
+      }).pipe(provide(repository), Effect.scoped)
+    }).pipe(Effect.provide(AppNodeBuilder.build(LayerNode.group([FSUtil.node, EventV2.node])))),
+  )
+
   it.live("cleanup stops publishing events", () =>
     Effect.gen(function* () {
       const events = yield* EventV2.Service

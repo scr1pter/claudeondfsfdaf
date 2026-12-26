@@ -1,0 +1,1212 @@
+/*
+ * Review sheet and selective review (Workflows board, surface=review and merge; U26C). Both are modal over the whole
+ * window. Diff colours without a token are the board's literal values.
+ */
+html[data-shell="signature"] .vxs-rv-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] .vxs-rv-frame[data-kind="dialog"] {
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-review] {
+  /* The header under it drags the window, whatever lies over it. */
+  app-region: no-drag;
+  pointer-events: auto;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: normal;
+  text-align: left;
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-review="sheet"] {
+  width: 900px;
+  max-width: 94%;
+  height: 100%;
+  border-left: 1px solid var(--vxs-edge);
+  box-shadow: -28px 0 90px rgba(0, 0, 0, 0.48);
+  animation: vxs-rv-sheet-in 180ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-review="dialog"] {
+  width: 960px;
+  max-height: 88%;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 12px;
+  box-shadow: var(--vxs-menu-shadow);
+  animation: vxs-rv-dialog-in 140ms var(--vxs-ease);
+}
+
+@keyframes vxs-rv-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes vxs-rv-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/* The legacy sheets set `* { text-rendering: geometricPrecision }`, which lifts 13 px text by 1 px. */
+html[data-shell="signature"] [data-vxs-review],
+html[data-shell="signature"] [data-vxs-review] * {
+  box-sizing: border-box;
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-review] :is(h2, h3, p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-review] h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+  font: 600 15px/20px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-review] h3 {
+  color: var(--vxs-text);
+  font: 600 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-review] h3[data-quiet] {
+  color: var(--vxs-text-3);
+  font: 600 11px/14px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-review] code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 400 11px/14px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] [data-vxs-review] :is(button, a, textarea) {
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-review] :is(button, a, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+/* Rows and panes that touch an edge which clips draw the ring inside themselves. */
+html[data-shell="signature"]
+  [data-vxs-review]
+  :is(
+    .vxs-rv-file,
+    .vxs-rv-result,
+    .vxs-rv-approve,
+    .vxs-rv-changes,
+    .vxs-rv-column,
+    .vxs-rv-log,
+    .vxs-rv-activity > button
+  ):focus-visible {
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-review] [data-component="vxs-button"][aria-disabled="true"] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+html[data-shell="signature"]
+  [data-vxs-review]
+  [data-component="vxs-button"][data-kind="primary"][aria-disabled="true"] {
+  opacity: 0.35;
+}
+
+/* vector-premium.css paints today's Merge button green with !important; only !important takes it back. */
+html[data-shell="signature"] [data-vxs-review] [data-vector-merge-action] {
+  border: 0 !important;
+  background: var(--vxs-text) !important;
+  color: var(--vxs-main) !important;
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-review] [data-vector-merge-action]:hover {
+  background: #ffffff !important;
+}
+
+html[data-shell="signature"] [data-vxs-review] :is([data-tone="add"], [data-tone="passed"]) {
+  color: var(--vxs-diff-add);
+}
+
+html[data-shell="signature"] [data-vxs-review] :is([data-tone="del"], [data-tone="failed"]) {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] .vxs-rv-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] .vxs-rv-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+  transition: background-color 160ms var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] .vxs-rv-close:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] .vxs-rv-close:active {
+  background: var(--vxs-row-pressed);
+}
+
+/* Header */
+html[data-shell="signature"] .vxs-rv-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 12px 14px 20px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] .vxs-rv-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-head p {
+  margin: 4px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vxs-rv-status {
+  flex: none;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  color: var(--vxs-text);
+  font: 500 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] .vxs-rv-status > [data-tone] {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  display: grid;
+  place-items: center;
+}
+
+html[data-shell="signature"] .vxs-rv-status > [data-tone] > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+html[data-shell="signature"] .vxs-rv-status > [data-tone="needs"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] .vxs-rv-status > [data-tone="ready"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] .vxs-rv-status > [data-tone="running"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-status > [data-tone="failed"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] .vxs-rv-status > [data-tone="quiet"] {
+  color: var(--vxs-text-3);
+}
+
+/* Body */
+html[data-shell="signature"] .vxs-rv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+}
+
+html[data-shell="signature"]
+  :is(.vxs-rv-scroll, .vxs-rv-results, .vxs-rv-files, .vxs-rv-changes, .vxs-rv-column, .vxs-rv-log) {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] .vxs-rv-card {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] .vxs-rv-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-tile {
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-tile > div:first-child {
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vxs-rv-tile > div:last-child {
+  margin-top: 2px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] .vxs-rv-compare {
+  margin-top: 16px;
+  padding: 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-compare-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-compare-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-compare-head p {
+  margin: 2px 0 0;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-rv-compare-head > span {
+  flex: none;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 9px;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] .vxs-rv-results {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+html[data-shell="signature"] .vxs-rv-result {
+  flex: none;
+  width: 210px;
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  transition:
+    border-color 120ms,
+    background-color 120ms;
+}
+
+html[data-shell="signature"] .vxs-rv-result:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] .vxs-rv-result[aria-current="true"] {
+  border-color: var(--vxs-active-border);
+  background: var(--vxs-active-fill);
+}
+
+html[data-shell="signature"] .vxs-rv-result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-result-head > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+  font-weight: 600;
+}
+
+html[data-shell="signature"] .vxs-rv-result-name {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-rv-result-facts {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] .vxs-rv-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-rv-dot[data-tone="passed"] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] .vxs-rv-dot[data-tone="failed"] {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"] .vxs-rv-error {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px solid rgba(238, 131, 136, 0.45);
+  border-radius: 10px;
+  color: var(--vxs-del-text);
+  font: 400 12px/18px var(--vxs-font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] .vxs-rv-section {
+  margin-top: 16px;
+  padding: 12px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-summary {
+  max-width: 720px;
+  margin: 4px 0 0;
+  color: var(--vxs-text-2);
+  font: 400 13px/20px var(--vxs-font-ui);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] .vxs-rv-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-section-head > h3 {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-checks {
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+html[data-shell="signature"] .vxs-rv-checks > li {
+  position: relative;
+  min-height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-checks > li > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-rv-checks code {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-rv-transcript {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] .vxs-rv-activity {
+  margin-top: 16px;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] .vxs-rv-activity > button {
+  width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  transition: background-color 160ms var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] .vxs-rv-activity > button:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] .vxs-rv-activity > button:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] .vxs-rv-activity > button > span:nth-child(1) {
+  flex: 1;
+  min-width: 0;
+  color: var(--vxs-text);
+  font-weight: 600;
+}
+
+html[data-shell="signature"] .vxs-rv-activity > button > span:nth-child(2) {
+  flex: none;
+  color: var(--vxs-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] .vxs-rv-chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+  transform: rotate(-90deg);
+  transition: transform 140ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [aria-expanded="true"] > .vxs-rv-chevron {
+  transform: rotate(0deg);
+}
+
+html[data-shell="signature"] .vxs-rv-log {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 8px 14px 10px;
+  background: var(--vxs-code);
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-log > div {
+  padding: 2px 0;
+  color: var(--vxs-text-2);
+  font: 400 11px/16px var(--vxs-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Which changes to show */
+html[data-shell="signature"] .vxs-rv-modes {
+  margin-top: 16px;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-modes > [role="radiogroup"] {
+  flex: none;
+  height: 26px;
+  display: inline-flex;
+  padding: 1px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+
+html[data-shell="signature"] .vxs-rv-modes [role="radio"] {
+  position: relative;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  font: 500 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+  transition: background-color 120ms;
+}
+
+/* The board's segments are 22 px tall; the pointer gets the track's full height and a little more. */
+html[data-shell="signature"] .vxs-rv-modes [role="radio"]::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+
+html[data-shell="signature"] .vxs-rv-modes [role="radio"][aria-checked="true"] {
+  background: var(--vxs-seg-active);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-rv-modes .vxs-rv-refresh {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] .vxs-rv-main {
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-main[data-split] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+html[data-shell="signature"] .vxs-rv-nothing {
+  min-width: 0;
+  padding: 32px 20px;
+  color: var(--vxs-text-3);
+  text-align: center;
+}
+
+html[data-shell="signature"] .vxs-rv-nothing [data-component="vxs-button"] {
+  margin-left: 8px;
+}
+
+/* Selective review */
+html[data-shell="signature"] .vxs-rv-selective {
+  margin-top: 12px;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] .vxs-rv-selective-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-selective-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-review] :is(.vxs-rv-selective-head, .vxs-rv-readonly-head) h3 {
+  font: 600 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-review] :is(.vxs-rv-selective-head, .vxs-rv-readonly-head) p {
+  margin: 2px 0 0;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-rv-selective-head > [role="status"] {
+  flex: none;
+  color: var(--vxs-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-review][data-vxs-review] .vxs-rv-merge-approved {
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] .vxs-rv-split {
+  height: 340px;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-body > .vxs-rv-split {
+  height: 462px;
+  max-height: 100%;
+  grid-template-columns: 220px minmax(0, 1fr);
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] .vxs-rv-files {
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 6px;
+}
+
+html[data-shell="signature"] .vxs-rv-files-label {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  color: var(--vxs-text-3);
+  font-weight: 600;
+}
+
+html[data-shell="signature"] .vxs-rv-file {
+  width: calc(100% - 8px);
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  transition: background-color 160ms var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] .vxs-rv-file:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] .vxs-rv-file:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] .vxs-rv-file[aria-current="true"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+
+html[data-shell="signature"] .vxs-rv-file-glyph {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-rv-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] .vxs-rv-stat {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] .vxs-rv-path > .vxs-rv-stat {
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] .vxs-rv-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] .vxs-rv-mark > span {
+  width: 8px;
+  height: 8px;
+  border: 1.25px solid var(--vxs-text-3);
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] .vxs-rv-mark[data-mark="partly"] > span {
+  border-color: var(--vxs-ready);
+  background: linear-gradient(90deg, var(--vxs-ready) 50%, transparent 50%);
+}
+
+html[data-shell="signature"] .vxs-rv-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--vxs-code);
+  box-shadow: inset 1px 0 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-path {
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow:
+    inset 0 -1px 0 var(--vxs-hairline),
+    inset 1px 0 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-path > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] .vxs-rv-path > span:first-child > span:first-child {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-rv-changes {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] .vxs-rv-hunk {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 6px 0 12px;
+  background: #1c1826;
+  box-shadow: inset 0 -1px 0 rgba(226, 213, 237, 0.06);
+}
+
+html[data-shell="signature"] .vxs-rv-hunk > code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] .vxs-rv-approve {
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: 500 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+  transition: background-color 160ms var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] .vxs-rv-approve:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] .vxs-rv-approve:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] .vxs-rv-approve[aria-disabled="true"] {
+  opacity: 0.5;
+  background: transparent;
+}
+
+html[data-shell="signature"] .vxs-rv-box {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--vxs-dot-neutral);
+  border-radius: 4px;
+}
+
+html[data-shell="signature"] [aria-checked="true"] > .vxs-rv-box {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+
+html[data-shell="signature"] .vxs-rv-binary {
+  padding: 20px 12px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-rv-about {
+  padding: 8px 12px;
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  color: var(--vxs-text-3);
+  font: 600 11px/14px var(--vxs-font-ui);
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-sides > div {
+  padding: 4px 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-sides > div:first-child {
+  box-shadow: inset -1px 0 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  font: 400 12px/20px var(--vxs-font-mono);
+  font-variant-ligatures: none;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-num {
+  padding-right: 8px;
+  background: #120f18;
+  color: var(--vxs-text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-code {
+  padding: 0 12px 0 6px;
+  background: #120f18;
+  color: #d6d3db;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] .vxs-rv-code[data-side="before"] {
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-shell="signature"] [data-vxs-review] :is(.vxs-rv-num, .vxs-rv-code)[data-tone="empty"] {
+  background: #15111b;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-num[data-tone="del"] {
+  background: #301f25;
+  color: #d98a8f;
+  box-shadow: inset 2px 0 0 #e6787d;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-code[data-tone="del"] {
+  background: #271b21;
+  color: #f0b0b3;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-num[data-tone="add"] {
+  background: #1e2a28;
+  color: #7fbf98;
+  box-shadow: inset 2px 0 0 #65c78e;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-code[data-tone="add"] {
+  background: #1a2323;
+  color: #a8e2bf;
+}
+
+/* Read-only column */
+html[data-shell="signature"] .vxs-rv-readonly {
+  min-width: 0;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] .vxs-rv-readonly-head {
+  padding: 10px 12px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-column {
+  max-height: 360px;
+  overflow-y: auto;
+  background: var(--vxs-code);
+}
+
+html[data-shell="signature"] .vxs-rv-column-file {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-column-file > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] .vxs-rv-hunk[data-read-only] {
+  height: auto;
+  padding: 6px 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-column .vxs-rv-sides > div {
+  padding: 4px 10px;
+}
+
+html[data-shell="signature"] .vxs-rv-column .vxs-rv-row {
+  grid-template-columns: 32px minmax(0, 1fr) 32px minmax(0, 1fr);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-column .vxs-rv-num {
+  padding-right: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-column .vxs-rv-code {
+  padding: 0 8px 0 4px;
+}
+
+/* Message to an agent on the person's own tools */
+html[data-shell="signature"] .vxs-rv-follow {
+  flex: none;
+  padding: 12px 20px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-follow > textarea {
+  display: block;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 12px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  background: var(--vxs-chip-fill);
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  outline: none;
+  resize: none;
+}
+
+html[data-shell="signature"] .vxs-rv-follow > textarea::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] .vxs-rv-follow > textarea:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] .vxs-rv-follow > textarea[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+html[data-shell="signature"] .vxs-rv-follow > div {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-follow > div > span {
+  flex: 1;
+  min-width: 0;
+  color: var(--vxs-text-3);
+}
+
+/* What happened to the last press, always in view above the buttons */
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-note {
+  flex: none;
+  max-height: 96px;
+  overflow-y: auto;
+  padding: 10px 20px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+  color: var(--vxs-needs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-note [data-vxs] {
+  margin-left: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-note[data-tone="failed"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] .vxs-rv-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-space {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-link {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--vxs-text-2);
+  font: 500 12px/16px var(--vxs-font-ui);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 160ms var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-link:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+/* The dialog */
+html[data-shell="signature"] .vxs-rv-dialog-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 16px 12px;
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-head > .vxs-rv-close {
+  margin: -2px -4px 0 0;
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-name {
+  margin-top: 2px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-dialog-head p {
+  margin: 2px 0 0;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 16px 16px;
+}
+
+html[data-shell="signature"] [data-vxs-review="dialog"] .vxs-rv-note {
+  padding: 10px 16px;
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-rv-dialog-foot > [role="status"] {
+  flex: 1;
+  min-width: 0;
+  color: var(--vxs-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A narrow window: one column, files above the changes. */
+@media (max-width: 767px) {
+  html[data-shell="signature"] [data-vxs-review="sheet"] {
+    max-width: 100%;
+  }
+
+  html[data-shell="signature"] .vxs-rv-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html[data-shell="signature"] .vxs-rv-main[data-split] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[data-shell="signature"] :is(.vxs-rv-split, .vxs-rv-dialog-body > .vxs-rv-split) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+  }
+
+  html[data-shell="signature"] .vxs-rv-selective-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-review] {
+    animation: none;
+  }
+}

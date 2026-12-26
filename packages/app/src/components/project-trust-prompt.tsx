@@ -4,15 +4,27 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
-import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useProjectTrust } from "@/context/project-trust"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import {
   projectTrustHostDecides,
   projectTrustJobCheckout,
+  projectTrustMissing,
   projectTrustParent,
   projectTrustPrompt,
+  projectTrustQuestion,
   projectTrustRecord,
   projectTrustStatus,
   type ProjectTrustPrompt,
@@ -22,6 +34,9 @@ import { useServerSync } from "@/context/server-sync"
 import type { ServerConnection } from "@/context/server"
 import { showToast } from "@/utils/toast"
 import type { ServerScope } from "@/utils/server-scope"
+import { agentRepository } from "@/signature/data/agent-folders"
+import { useSignature } from "@/signature/flag"
+import { TrustQuestion } from "@/signature/screens/onboarding/trust-question"
 
 /**
  * A project's own vector.json and .vector settings (agents, commands, plugins, MCP servers) can run code, so the
@@ -44,6 +59,8 @@ export function ProjectTrustPrompt() {
         .then((result) => projectTrustStatus(result.data))
         .catch(() => undefined),
   )
+  // Whoever changes the files does it in another window. A message sent asks too (pages/session.tsx).
+  makeEventListener(window, "focus", trust.recheck)
 
   createEffect(() => {
     // While a refresh runs the resource still holds the status from before an approval; deciding on it would ask
@@ -64,7 +81,7 @@ export function ProjectTrustPrompt() {
           }),
         }),
       )
-    // An invited guest's approval is refused, so the guest is told who decides instead of being asked.
+    // Anybody else's approval is refused, so who is not the owner is told who decides instead of being asked.
     if (projectTrustHostDecides(current) && trust.tell(directory.scope, current.workspace))
       untrack(() =>
         showToast({
@@ -78,13 +95,21 @@ export function ProjectTrustPrompt() {
     // Another dialog keeps the screen; this one waits until it closes.
     if (!prompt || dialog.active) return
     untrack(() => {
-      const parent = projectTrustParent(serverSync().data.project, current.workspace, directory.directory)
+      const projects = serverSync().data.project
+      const source = agentRepository(current.workspace) ?? agentRepository(directory.directory)
+      const parent =
+        projectTrustParent(projects, current.workspace, directory.directory) ??
+        (source
+          ? (projects.find((project) => project.worktree === source) ?? { worktree: source, name: undefined })
+          : undefined)
       ask({
         client: directory.client,
         scope: directory.scope,
         workspace: current.workspace,
         repository: parent && (parent.name || getFilename(parent.worktree) || parent.worktree),
         prompt,
+        fingerprint: current.fingerprint,
+        settled: () => status.state === "ready" && status()?.trusted === true,
         rememberDismissal: true,
       })
     })
@@ -95,7 +120,7 @@ export function ProjectTrustPrompt() {
 
 /**
  * "Trust this project…" in a project's menu, shown only while the engine ignores that project's own settings and this
- * client may approve (never for an invited guest). The status is read when the menu opens, so a closed menu costs
+ * client may approve (only the owner's may). The status is read when the menu opens, so a closed menu costs
  * nothing.
  */
 export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; directory: string; open: boolean }) {
@@ -124,8 +149,9 @@ export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; dire
             ask({
               ...target(),
               workspace: current().workspace,
+              fingerprint: current().fingerprint,
               // Opened by hand, so it asks the first-time question unless the project was trusted before.
-              prompt: trust.answer(target().scope, current().workspace) === "trusted" ? "changed" : "ask",
+              prompt: projectTrustQuestion(current(), trust.answer(target().scope, current().workspace)),
             })
           }
         >
@@ -134,6 +160,57 @@ export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; dire
       )}
     </Show>
   )
+}
+
+/**
+ * Whether agents started now go without the repository's own settings, for the launcher: read as it opens, and again
+ * after an answer or a look at another window.
+ */
+export function useProjectTrustMissing(target: Accessor<{ client: VectorClient; scope: ServerScope } | undefined>) {
+  const trust = useProjectTrust()
+  const [status] = createResource(
+    () => {
+      const input = target()
+      return input && { client: input.client, version: trust.version() }
+    },
+    (input) =>
+      input.client.config.trust
+        .get()
+        .then((result) => projectTrustStatus(result.data))
+        .catch(() => undefined),
+  )
+  return () => projectTrustMissing(status.latest)
+}
+
+/**
+ * Before an agent starts in a copy of a repository: asks about settings of it that were not approved, or changed since,
+ * and waits for the answer, or the agent would work without them unsaid. Nothing is asked twice: after "Not now" it goes
+ * on at once.
+ */
+export function useProjectTrustBeforeLaunch() {
+  const trust = useProjectTrust()
+  const ask = useProjectTrustDialog()
+  return async (input: { client: VectorClient; scope: ServerScope }) => {
+    const status = await input.client.config.trust
+      .get()
+      .then((result) => projectTrustStatus(result.data))
+      .catch(() => undefined)
+    if (!status) return
+    const record = projectTrustRecord(status, trust.answer(input.scope, status.workspace))
+    const prompt = projectTrustPrompt(status, record)
+    if (!prompt) return
+    await new Promise<void>((resolve) => {
+      const opened = ask({
+        ...input,
+        workspace: status.workspace,
+        prompt,
+        fingerprint: status.fingerprint,
+        rememberDismissal: true,
+        onEnd: resolve,
+      })
+      if (!opened) resolve()
+    })
+  }
 }
 
 /**
@@ -155,24 +232,33 @@ export function useProjectTrustDialog() {
     /** The repository this workspace folder belongs to, when it is not that repository's own folder. */
     repository?: string
     prompt: ProjectTrustPrompt
+    /** The version of the settings it asks about. */
+    fingerprint?: string
+    /** The settings are trusted meanwhile, as the approved ones came back: there is nothing left to ask. */
+    settled?: () => boolean
     rememberDismissal?: boolean
+    /** Once it is answered, or gone. */
+    onEnd?: () => void
   }) => {
-    if (!trust.claim(input.scope, input.workspace)) return
-    const state = { trusted: false, released: false }
+    if (!trust.claim(input.scope, input.workspace)) return false
+    const state = { trusted: false, released: false, asked: input.fingerprint }
     // Runs on close and again when the dialog is disposed; only the first may release, or a later claim on the same
     // repository would be dropped.
     const release = () => {
       if (state.released) return
       state.released = true
       trust.release(input.scope, input.workspace)
+      input.onEnd?.()
     }
     const approve = async () => {
-      const status = await trust.approve(input.client, input.scope)
+      const status = await trust.approve(input.client, input.scope, state.asked)
       if (status?.trusted) {
         state.trusted = true
         return true
       }
-      // An answer that is not trusted is a refusal, not a failure: the settings changed after Vector read them.
+      // An answer that is not trusted is a refusal, not a failure: the settings changed after Vector read them. The
+      // message says so, and pressing Trust again is about the changed ones.
+      if (status) state.asked = status.fingerprint
       showToast({
         variant: "error",
         title: language.t(status ? "project.trust.approve.changed" : "project.trust.approve.failed"),
@@ -188,6 +274,11 @@ export function useProjectTrustDialog() {
           name={input.repository ?? (getFilename(input.workspace) || input.workspace)}
           folder={input.repository === undefined ? undefined : input.workspace}
           changed={input.prompt === "changed"}
+          settled={() => {
+            if (!input.settled?.()) return false
+            state.trusted = true
+            return true
+          }}
           onTrust={approve}
           onDispose={release}
         />
@@ -197,6 +288,7 @@ export function useProjectTrustDialog() {
         release()
       },
     )
+    return true
   }
 }
 
@@ -221,11 +313,13 @@ function DialogProjectTrust(props: {
   /** Set for an agent or parallel workspace, which is trusted apart from the repository `name` it belongs to. */
   folder?: string
   changed: boolean
+  settled: () => boolean
   onTrust: () => Promise<boolean>
   onDispose: () => void
 }) {
   const dialog = useDialog()
   const language = useLanguage()
+  const signature = useSignature()
   const [pending, setPending] = createSignal(false)
   const copy = () => DIALOG_COPY[props.folder ? "workspace" : "repository"][props.changed ? "changed" : "ask"]
   // Escape can close the dialog while the approval is still saving; closing again then would close whatever is on top.
@@ -236,6 +330,10 @@ function DialogProjectTrust(props: {
     props.onDispose()
   })
 
+  createEffect(() => {
+    if (props.settled() && !pending() && state.open) dialog.close()
+  })
+
   const trust = () => {
     if (pending()) return
     setPending(true)
@@ -244,6 +342,21 @@ function DialogProjectTrust(props: {
       if (trusted && state.open) dialog.close()
     })
   }
+
+  if (signature())
+    return (
+      <TrustQuestion
+        title={language.t(copy().title)}
+        description={language.t(copy().description, { name: props.name })}
+        folder={props.folder}
+        later={language.t(props.folder ? "project.trust.dialog.workspace.later" : "project.trust.dialog.later")}
+        notNow={language.t("project.trust.dialog.notNow")}
+        trust={language.t(props.folder ? "project.trust.dialog.workspace.trust" : "project.trust.dialog.trust")}
+        pending={pending()}
+        onNotNow={() => dialog.close()}
+        onTrust={trust}
+      />
+    )
 
   return (
     <DialogV2 fit class="vector-project-trust-dialog">

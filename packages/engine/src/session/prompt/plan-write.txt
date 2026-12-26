@@ -1,0 +1,5 @@
+<system-reminder>
+When the plan is ready, save it with the plan_write tool instead of writing it out in your reply. If a plan already exists, send the whole revised plan and keep the id of every step you keep. Then stop: the user reads the plan, changes it and approves it in Vector, and only then is it built.
+
+While you plan, shell commands are limited to git diff, git status, git show, git log, gh pr view, gh pr diff, ls and pwd. If you only need to answer a question, answer it and do not save a plan.
+</system-reminder>

@@ -10,6 +10,7 @@ import { FSUtil } from "../fs-util"
 import { LocationMutation } from "../location-mutation"
 import { Patch } from "../patch"
 import { PermissionV2 } from "../permission"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -97,22 +98,12 @@ const layer = Layer.effectDiscard(
                 const move = hunks.find((hunk) => hunk.type === "update" && hunk.movePath !== undefined)
                 if (move) return yield* new ToolFailure({ message: "apply_patch moves are not supported yet" })
 
-                const targets: Array<{ readonly hunk: Patch.Hunk; readonly target: LocationMutation.Target }> = []
-                for (const hunk of hunks)
-                  targets.push({ hunk, target: yield* mutation.resolve({ path: hunk.path, kind: "file" }) })
-                const externalDirectories = new Map<string, LocationMutation.ExternalDirectoryAuthorization>()
-                for (const { target } of targets) {
-                  const external = target.externalDirectory
-                  if (external) externalDirectories.set(external.resource, external)
-                }
-                for (const external of externalDirectories.values()) {
-                  yield* permission.assert({
-                    ...LocationMutation.externalDirectoryPermission(external),
-                    sessionID: context.sessionID,
-                    agent: context.agent,
-                    source,
-                  })
-                }
+                const settled = yield* ExternalDirectory.assert(
+                  permission,
+                  { sessionID: context.sessionID, agent: context.agent, source },
+                  yield* Effect.forEach(hunks, (hunk) => mutation.resolve({ path: hunk.path, kind: "file" })),
+                )
+                const targets = hunks.map((hunk, index) => ({ hunk, target: settled[index] }))
                 yield* permission.assert({
                   action: "edit",
                   resources: [...new Set(targets.map(({ target }) => target.resource))],
@@ -186,7 +177,11 @@ const layer = Layer.effectDiscard(
                   { discard: true },
                 )
                 return { applied, files: patchFiles }
-              }).pipe(Effect.mapError((error) => (error instanceof ToolFailure ? error : fail("patch"))))
+              }).pipe(
+                Effect.mapError((error) =>
+                  error instanceof ToolFailure ? error : Tool.failure(fail("patch").message)(error),
+                ),
+              )
             },
           }),
           "edit",

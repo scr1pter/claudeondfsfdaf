@@ -64,6 +64,7 @@ import {
   formatUsd,
   noteBudgetEstimate,
   noteHeldBack,
+  noteOwnerNotesLeftOut,
   noteIgnoreUnchecked,
   noteIgnoredCommitted,
   notePrivacyRefused,
@@ -109,6 +110,7 @@ import {
   SCOPE,
   PINNED_SESSION_PREFIX,
   VECTORSCOPE_AGENT,
+  type HumanComment,
   type PromptInput,
 } from "@vectordevai/core/review/prompt"
 import {
@@ -168,6 +170,7 @@ import { ReviewMcpSnapshot } from "./mcp-snapshot"
 import { InstanceState } from "@/effect/instance-state"
 import { readAuthority, type ReadAuthority } from "./read-authority"
 import type { ResolvedModel } from "./model"
+import { ZdrLog } from "@/zdr/log"
 import { ReviewRoutes } from "./route"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ReviewTrivial } from "./trivial"
@@ -218,7 +221,7 @@ export interface RunInput {
   localCardEvaluation?: true
   context: Pick<
     PromptInput,
-    "related" | "history" | "requirements" | "instructions" | "teamDismissed" | "humanComments"
+    "related" | "history" | "requirements" | "instructions" | "teamDismissed" | "humanComments" | "ownerNotes"
   >
   pr?: PromptInput["pr"]
   prior: PriorFinding[]
@@ -339,6 +342,13 @@ export type Observation =
       tokens?: { input: number; output: number }
     }
 type Progress = Parameters<NonNullable<RunInput["onProgress"]>>[0]
+
+// What one pass holds of the dollar cap: its request that is out, and the finalizer after it.
+interface Share {
+  turn: number
+  finalize: number
+  undecided?: boolean
+}
 
 interface Track extends PassIdentity {
   sessionID: SessionID
@@ -545,16 +555,18 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
   // VS-11: a trusted local VectorScope review also weighs what the repository's owner told VectorScope about the
-  // changed files. The notes join the untrusted comments before the holdback, so its redaction covers them.
+  // changed files. The notes join the context before the holdback, so its redaction covers them, and apart from the
+  // untrusted comments, whose points the reviewer is told not to report.
   // `vector review` (which can post), CI, diagnostics runs and evaluations never read them.
-  if (input.identity === VECTORSCOPE_AGENT && input.trigger === "local" && input.trust === "trusted" && !diagnostics) {
-    const notes = yield* ownerNotes(input, sessions).pipe(withoutNotes)
-    if (notes.length)
-      input = {
-        ...input,
-        context: { ...input.context, humanComments: [...(input.context.humanComments ?? []), ...notes] },
-      }
-  }
+  const owned =
+    input.identity === VECTORSCOPE_AGENT && input.trigger === "local" && input.trust === "trusted" && !diagnostics
+      ? yield* ownerNotes(input, sessions).pipe(withoutNotes)
+      : NO_NOTES
+  if (owned.notes.length)
+    input = {
+      ...input,
+      context: { ...input.context, ownerNotes: owned.notes },
+    }
   const hold = config.holdback === "secrets" || diagnostics ? holdback(input) : undefined
   if (config.trivial === "skip" && !input.forceFull && input.trivialProof) {
     // Only the complete diff can justify skipping every reviewer. A filtered model payload, withheld reads,
@@ -675,7 +687,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   // Each session with personal cards must use the exact route checked when its grant was issued.
   // Snapshot the policy so a later edit cannot broaden the transport's registration.
   const privatePolicy: ReviewRoutes.Policy | undefined = privateCardIds.length
-    ? { privacy: "zdr", attested: structuredClone(zdr ? route.attested : []) }
+    ? structuredClone<ReviewRoutes.Policy>(zdr ? route : { privacy: "zdr", attested: [] })
     : undefined
   const policyFor = () => (privateCardIds.length && privatePolicy ? privatePolicy : route)
   const chosenModels = [model, ...(triaged ? [triage] : []), ...(judgeModel ? [judgeModel] : [])]
@@ -728,7 +740,12 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   }
   const firstRequestLimits = new Map<string, number>()
   const tracks = new Map<string, Track>()
-  const reservations = new Map<string, { turn: number; finalize: number }>()
+  // `undecided` is set while a pass has no request out and may be about to give its share back: from the moment its
+  // request is over, or its next one refused, until it reserves again, waits for another pass, pauses before a retry or
+  // ends. Only its own bookkeeping runs in between, so no pass waits long for another.
+  const reservations = new Map<string, Share>()
+  // Completed and replaced after every change of a share, which is when a waiting pass asks again.
+  let changed = Deferred.makeUnsafe<void>()
   const sessionIDs: SessionID[] = []
   const state = {
     spent: 0,
@@ -784,27 +801,58 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
 
+  // The only place a share changes, or goes when there is no amount. A woken pass asks again, and may reserve, inside
+  // doneUnsafe itself. So passes are woken only after the code that changed the share is done: the new amount is stored
+  // by then, so no two are admitted to the same remainder, and the request it admitted is reported before the next one.
+  const setShare = (pass: PassIdentity, amount?: Share) => {
+    if (amount) reservations.set(passKey(pass), amount)
+    if (!amount) reservations.delete(passKey(pass))
+    const waiting = changed
+    changed = Deferred.makeUnsafe<void>()
+    queueMicrotask(() => Deferred.doneUnsafe(waiting, Exit.void))
+  }
+  // The pass keeps its share for now, so nobody waits for it any more.
+  const decideShare = (pass: PassIdentity) => {
+    const own = reservations.get(passKey(pass))
+    if (own?.undecided) setShare(pass, { ...own, undecided: false })
+  }
   // Reservations are estimates, not billed spend. Replace this specialist's old reservation in one synchronous
   // operation: parallel specialists must not each spend the same remainder, including a pending finalization.
+  // When only undecided shares stand in the way, the specialist is neither admitted nor refused. It gets the next
+  // change of any share to wait for, and asks again. Until then every share counts in full, so the cap holds as before.
   const reserve = (
     pass: PassIdentity,
     turn: number,
     finalize: number,
     at: Pick<OverCap, "phase" | "site" | "sessionID">,
-  ) => {
+  ): boolean | Effect.Effect<void> => {
     if (!capped) return true
-    const others = [...reservations].reduce(
-      (total, [owner, amount]) => total + (owner === passKey(pass) ? 0 : amount.turn + amount.finalize),
-      0,
-    )
-    if (
-      state.spent + state.uncertain + others + turn + finalize > dollarLimit &&
-      !lift({ pass: pass.name, ...lensField(pass), estimateUsd: turn + finalize, ...at })
-    )
+    const others = [...reservations].flatMap(([owner, amount]) => (owner === passKey(pass) ? [] : [amount]))
+    const sum = (amounts: typeof others) =>
+      amounts.reduce((total, amount) => total + (amount.turn + amount.finalize), 0)
+    const over = state.spent + state.uncertain + sum(others) + turn + finalize - dollarLimit
+    const undecided = others.filter((amount) => amount.undecided)
+    if (over > 0 && sum(undecided) >= over) {
+      // A pass that waits is no longer one to wait for, so two passes never wait for each other.
+      decideShare(pass)
+      return Deferred.await(changed)
+    }
+    if (over > 0 && !lift({ pass: pass.name, ...lensField(pass), estimateUsd: turn + finalize, ...at })) {
+      // The refused pass goes on to its finalizer, or ends.
+      const own = reservations.get(passKey(pass))
+      if (own) setShare(pass, { ...own, undecided: true })
       return false
-    reservations.set(passKey(pass), { turn, finalize })
+    }
+    setShare(pass, { turn, finalize })
     return true
   }
+  const reserveWhenSettled = (...request: Parameters<typeof reserve>): Effect.Effect<boolean> =>
+    Effect.suspend(() => {
+      const reserved = reserve(...request)
+      return typeof reserved === "boolean"
+        ? Effect.succeed(reserved)
+        : reserved.pipe(Effect.andThen(reserveWhenSettled(...request)))
+    })
   const nextCost = (track: Pick<Track, "context" | "cached" | "price" | "cost">) => {
     const cost = track.cost && Session.costAt(track.cost, track.context + NEXT_STEP_SLACK)
     const price = track.price && ((cost && SpendGuard.priceOf(cost)) ?? track.price)
@@ -1052,7 +1100,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           steps: 0,
         } satisfies Asked<T>
       }
-      if (!reserve(spec, firstCost, firstCost, { phase: "turn", site: "pass" })) {
+      if (!(yield* reserveWhenSettled(spec, firstCost, firstCost, { phase: "turn", site: "pass" }))) {
         observe({
           type: "attempt",
           ...observedPass,
@@ -1066,6 +1114,25 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           status: "stopped",
           stop: "budget",
           detail: "budget",
+          steps: 0,
+        } satisfies Asked<T>
+      }
+      // The wait above, or for a free slot before it, can outlast the review. A session opened now would never see the
+      // diff, and its finalizer would still be paid for.
+      if (input.stopSignal?.aborted || previewTimedOut || Date.now() >= deadline) {
+        observe({
+          type: "attempt",
+          ...observedPass,
+          phase: "turn",
+          admitted: false,
+          stop: "timeout",
+          estimateUsd: 0,
+        })
+        return {
+          ...identity,
+          status: "stopped",
+          stop: "timeout",
+          detail: "timeout",
           steps: 0,
         } satisfies Asked<T>
       }
@@ -1161,6 +1228,9 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       let firstBudgetRefused = false
       const policy: SessionAdmission.Policy = {
         sessionID: session.id,
+        // The pause can last as long as the provider asks for, and the share is most likely needed again after it. So a
+        // pass that waits for it is refused now, while its finalizer still has the time to report.
+        retrying: () => decideShare(track),
         admit: (request) => {
           if (firstBudgetRefused) return
           const phase: Phase = track.finalizing ? "finalize" : "turn"
@@ -1205,13 +1275,13 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           }
           track.cost = request.model.cost
           const estimate = nextCost(track)
-          if (
-            !reserve(track, estimate, track.finalizing ? 0 : estimate, {
-              phase,
-              site: "attempt",
-              sessionID: session.id,
-            })
-          ) {
+          const reserved = reserve(track, estimate, track.finalizing ? 0 : estimate, {
+            phase,
+            site: "attempt",
+            sessionID: session.id,
+          })
+          if (Effect.isEffect(reserved)) return reserved
+          if (!reserved) {
             track.stop = "budget"
             track.denied = true
             observe({ ...attempt, admitted: false, stop: "budget", estimateUsd: estimate })
@@ -1258,15 +1328,15 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
                       firstBudgetRefused = true
                       track.stop = "budget"
                       track.denied = true
-                      reservations.delete(passKey(track))
+                      setShare(track)
                       observe({ ...attempt, admitted: false, stop: "budget", estimateUsd: 0 })
                     },
                   },
                 }),
             ...(track.finalizing ? { tools: ["StructuredOutput"] } : {}),
             observe: (cost) => {
-              const reservation = reservations.get(passKey(track))
-              if (reservation) reservation.turn = Math.max(reservation.turn, cost)
+              const own = reservations.get(passKey(track))
+              if (own && cost > own.turn) setShare(track, { ...own, turn: cost })
             },
             settle: (result) => {
               if (firstBudgetRefused) return
@@ -1299,8 +1369,11 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
               }
               track.context = result.complete ? result.context : Math.max(track.context, result.context)
               track.cached = result.complete ? result.cached : 0
-              if (capped)
-                reservations.set(passKey(track), { turn: 0, finalize: track.finalizing ? 0 : nextCost(track) })
+              // Undecided however the attempt went: a reply whose usage is incomplete, or that broke off, can still hold
+              // the whole report and end the pass. A pass that has ended holds no share any more: Stop can hand it back
+              // while a request it cancelled is still winding down, and nobody would ever decide a share set here then.
+              if (reservations.has(passKey(track)))
+                setShare(track, { turn: 0, finalize: track.finalizing ? 0 : nextCost(track), undecided: true })
             },
           }
         },
@@ -1356,11 +1429,23 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       // A refused route is never finalized, and once any pass was refused no other pass starts its finalizer.
       if (track.stop === "privacy" || state.refused) return done(undefined, "stopped", "privacy", "privacy")
 
+      // The model refused this conversation as too long, and it was not shortened: with the finalize prompt behind it, it
+      // would be refused again.
+      const asked = yield* sessions.messages({ sessionID: session.id }).pipe(Effect.catch(() => Effect.succeed([])))
+      if (tooLong(asked))
+        return done(undefined, "stopped", track.stop ?? "steps", track.stop ?? "steps")
+
       // The first prompt is now idle. Unknown exposure stays in the review's ledger; only unused future work is
       // released. The finalizer must still fit beside every other specialist's admitted work.
       if (track.lens && track.attempts >= track.cap)
         return done(undefined, "stopped", track.stop ?? "steps", track.stop ?? "steps")
-      if (!reserve(track, nextCost(track), 0, { phase: "finalize", site: "finalizer", sessionID: session.id })) {
+      if (
+        !(yield* reserveWhenSettled(track, nextCost(track), 0, {
+          phase: "finalize",
+          site: "finalizer",
+          sessionID: session.id,
+        }))
+      ) {
         observe({
           type: "attempt",
           ...observedPass,
@@ -1386,7 +1471,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       const status = track.stop === "timeout" ? "timeout" : track.stop ? "stopped" : "ok"
       return done(finalValue, status, track.stop, track.stop)
     }).pipe(
-      Effect.ensuring(Effect.sync(() => reservations.delete(passKey(spec)))),
+      Effect.ensuring(Effect.sync(() => setShare(spec))),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterrupts(cause),
         (cause) =>
@@ -1839,21 +1924,25 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           rows: number,
         ) => Effect.Effect<"budget" | "timeout" | undefined>)
       | undefined
-    // VS-34's deterministic notes: what was held back, what was sent redacted, and what is committed although ignored.
-    const holdNotes = hold
-      ? [
-          // The value-unsent wording only where the reviewer can run no check and read nothing outside the worktree
-          // (the saved outputs of a trusted review, `allowDirs`), where the held paths are not denied.
-          noteHeldBack(
-            hold.held.map((file) => file.path),
-            {
-              promptOnly: input.checks === true || input.trust !== "untrusted" || (input.allowDirs?.length ?? 0) > 0,
-            },
-          ),
-          noteRedacted(hold.redactions.map((row) => row.path)),
-          input.ignored ? noteIgnoredCommitted(hold.ignoredCommitted) : noteIgnoreUnchecked(),
-        ].filter((note) => note !== undefined)
-      : []
+    // What the reviewer was not given: the owner's notes that stayed out, then VS-34's deterministic notes on what was
+    // held back, what was sent redacted, and what is committed although ignored.
+    const holdNotes = [
+      noteOwnerNotesLeftOut(owned.leftOut),
+      ...(hold
+        ? [
+            // The value-unsent wording only where the reviewer can run no check and read nothing outside the worktree
+            // (the saved outputs of a trusted review, `allowDirs`), where the held paths are not denied.
+            noteHeldBack(
+              hold.held.map((file) => file.path),
+              {
+                promptOnly: input.checks === true || input.trust !== "untrusted" || (input.allowDirs?.length ?? 0) > 0,
+              },
+            ),
+            noteRedacted(hold.redactions.map((row) => row.path)),
+            input.ignored ? noteIgnoredCommitted(hold.ignoredCommitted) : noteIgnoreUnchecked(),
+          ]
+        : []),
+    ].filter((note) => note !== undefined)
     const dispatchNotes: string[] = []
     if (
       config.maxInputTokens &&
@@ -2527,6 +2616,12 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     // reported: no review that finished stands behind it (I-7). Nor does it assess risk or keep earlier findings'
     // bookkeeping, so its selection is the empty one the CLI gives a model refused before Review.run.
     const refused = state.refused
+    // The review's one line on the network log for the model it could not send to.
+    if (refused)
+      yield* ZdrLog.refusedModel(provider, Provider.parseModel(refused.model), {
+        refusal: refused.refusal,
+        ...(input.parentID ? { session: { sessionID: input.parentID } } : {}),
+      })
     // A partial run records the files no finished specialist saw, so the next run reviews them. A run where no
     // specialist finished, or one the route rules stopped, leaves every file unreviewed.
     const noRequestSent =
@@ -2903,8 +2998,12 @@ function holdback(input: RunInput) {
   }
 }
 
+const NO_NOTES = { notes: [] as HumanComment[], leftOut: 0 }
+
 // A reader that fails adds no notes, and the review goes on without them; an interruption still stops the review.
-const withoutNotes = Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed([])))
+const withoutNotes = Effect.catchCause((cause) =>
+  Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(NO_NOTES),
+)
 
 // The owner's screened review dismissals and, when the owner turned review memory on, the approved memory for the
 // changed files. Each reader gives nothing for a held place, and memory also needs this run's own local review source,
@@ -2915,16 +3014,17 @@ const ownerNotes = Effect.fnUntraced(function* (input: RunInput, sessions: Sessi
   const { ReviewMemory } = yield* Effect.promise(() => import("@vectordevai/core/brain/review-memory"))
   const { ReviewContext } = yield* Effect.promise(() => import("./context"))
   const instruction = yield* Effect.serviceOption(Instruction.Service)
-  if (Option.isNone(instruction)) return []
+  if (Option.isNone(instruction)) return NO_NOTES
   const place = yield* instruction.value.place()
   const files = input.files.map((file) => file.path)
   const brain = yield* Effect.serviceOption(Brain.Service)
   const dismissed = Option.isSome(brain)
     ? yield* ReviewContext.dismissals({ place, files }).pipe(
         Effect.provideService(Brain.Service, brain.value),
+        Effect.map((notes) => ({ notes, leftOut: 0 })),
         withoutNotes,
       )
-    : []
+    : NO_NOTES
   const memory = yield* Effect.serviceOption(ReviewMemory.Service)
   const review = input.parentID
     ? yield* sessions.get(input.parentID).pipe(Effect.orElseSucceed(() => undefined))
@@ -2949,7 +3049,7 @@ const ownerNotes = Effect.fnUntraced(function* (input: RunInput, sessions: Sessi
     Effect.provideService(ReviewMemory.Service, memory.value),
     withoutNotes,
   )
-  return [...dismissed, ...remembered]
+  return { notes: [...dismissed.notes, ...remembered.notes], leftOut: remembered.leftOut }
 })
 
 type Chosen = ResolvedModel & { lab?: string }
@@ -3048,6 +3148,18 @@ function unfinished(verify: Pick<Asked<unknown>, "status" | "stop" | "detail">) 
 
 function lastText(message: SessionV1.WithParts | undefined) {
   return message?.parts.findLast((part) => part.type === "text")?.text ?? ""
+}
+
+// Whether the newest user message asks for a summary because the model refused the history as too long, and none was
+// written. A summary asked for in time, before the model refuses, leaves a history that still fits.
+function tooLong(messages: SessionV1.WithParts[]) {
+  const last = messages.findLast((message) => message.info.role === "user")
+  return (
+    !!last?.parts.some((part) => part.type === "compaction" && part.overflow) &&
+    !messages.some(
+      ({ info }) => info.role === "assistant" && info.parentID === last.info.id && !!info.finish && !info.error,
+    )
+  )
 }
 
 // Why a reviewer failed, from its turns in order. A turn that only missed the report or was stopped says less than a

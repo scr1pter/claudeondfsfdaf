@@ -186,8 +186,7 @@ export function codiumGateway(token: string) {
           {
             error: {
               code: "MODEL_PLAN_CAPACITY",
-              message:
-                "Your Codium credits or provider capacity are currently unavailable. Check your balance or retry later.",
+              message: "This model is temporarily unavailable. Retry later or choose another included model.",
             },
           },
           { status: 402 },

@@ -9,6 +9,7 @@ import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { ResearchStore } from "@vectordevai/core/research/store"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { SessionID } from "@vectordevai/schema/session-id"
@@ -48,6 +49,8 @@ type Metadata = {
   learned?: { scope: BrainSchema.Scope; text?: string; private?: boolean; document?: boolean }
   /** Personal entries this result stands in for; the transcript keeps their ids, never their words. */
   [SessionMemory.PERSONAL]?: string[]
+  /** The repository's entries this result stands in for, filled in again for every request. */
+  [SessionMemory.ENTRIES]?: { id: string; status: BrainSchema.Status; detail?: boolean }[]
   /** Document cards and passages this result stands for, rendered again for every request. */
   [SessionMemory.KNOWLEDGE]?: {
     cards?: string[]
@@ -120,13 +123,15 @@ export const MemoryTool = Tool.define<
             const cards = params.text
               ? yield* knowledge.search(place, { query: params.text, personal, sessionID: ctx.sessionID })
               : []
-            // Personal entries and document cards are saved as ids; each request fills their lines in where allowed.
+            // Entries and document cards are saved as ids; each request fills their lines in where allowed.
             return {
               title: params.text ? `Memory: ${params.text}` : "Memory",
               output:
                 found.length || cards.length
                   ? [
-                      ...found.map((entry) => (kept(entry) ? SessionMemory.withheld(entry.id) : describe(entry))),
+                      ...found.map((entry) =>
+                        kept(entry) ? SessionMemory.withheld(entry.id) : SessionMemory.entry(entry.id),
+                      ),
                       ...cards.map((card) => SessionMemory.document(card.id)),
                     ].join("\n")
                   : "Nothing in memory matches. Search with other words, or carry on without it.",
@@ -134,6 +139,7 @@ export const MemoryTool = Tool.define<
                 action: "search",
                 result: `${found.length + cards.length}`,
                 ...withheld(found),
+                ...shown(found),
                 ...(cards.length ? { [SessionMemory.KNOWLEDGE]: { cards: cards.map((card) => card.id) } } : {}),
               },
             }
@@ -191,16 +197,8 @@ export const MemoryTool = Tool.define<
               }
             return {
               title: `Memory ${detail.entry.id}`,
-              output: [
-                describe(detail.entry),
-                ...detail.evidence.slice(-3).map((item) => `  evidence: ${evidenceLine(item)}`),
-                ...(detail.related.length
-                  ? [
-                      `Related: ${detail.related.map((item) => (kept(item) ? `[${item.id}] (personal)` : `[${item.id}] ${item.text.slice(0, 60)}`)).join("; ")}`,
-                    ]
-                  : []),
-              ].join("\n"),
-              metadata: { action: "get", id: detail.entry.id },
+              output: SessionMemory.entry(detail.entry.id),
+              metadata: { action: "get", id: detail.entry.id, ...shown([detail.entry], true) },
             }
           }
 
@@ -361,14 +359,22 @@ export const MemoryTool = Tool.define<
             yield* knowledge.derive(place, { entry: result.entry, from: evidence.path })
           // A write that put words in use, rather than finding them there or holding them, is something learned.
           const learned = result.type === "added" || result.type === "superseded" || result.type === "promoted"
+          const output = written(result, target?.entry)
+          const named = [
+            result.entry,
+            ...("related" in result && result.related ? [result.related] : []),
+            // The words it had stay readable for as long as memory keeps what was replaced.
+            ...(target ? [{ ...target.entry, status: "superseded" as const }] : []),
+          ].filter((entry) => output.includes(SessionMemory.entry(entry.id)))
           return {
             title: `Memory ${result.type}: ${result.entry.id}`,
-            output: written(result, target?.entry),
+            output,
             metadata: {
               action: params.action,
               result: result.type,
               id: result.entry.id,
               ...(result.entry.hold ? { hold: result.entry.hold } : {}),
+              ...shown(named),
               ...(learned
                 ? {
                     learned: {
@@ -416,7 +422,10 @@ function keepable(file: string, root: string, messages: readonly SessionV1.WithP
       ),
   )
   // Where the file really is: a link inside the working tree can point anywhere on the computer.
-  if (!attached && !FSUtil.contains(FSUtil.realpath(root), FSUtil.realpath(target)))
+  if (
+    !attached &&
+    (NetworkPath.away(target, [root]) !== undefined || !FSUtil.contains(FSUtil.realpath(root), FSUtil.realpath(target)))
+  )
     return "Vector keeps files from this repository or attached to this conversation."
   return { type: "path" as const, path: target, ...(attached ? { attached: true } : {}) }
 }
@@ -517,10 +526,28 @@ function evidenceLine(item: BrainSchema.Evidence) {
   return "the user saved it"
 }
 
-// The words memory keeps, quoted, so the agent knows what memory says rather than assuming its own wording was saved.
-// A personal entry's words stay out of the transcript.
-function words(entry: BrainSchema.Entry, length = 300) {
-  return kept(entry) ? "(personal memory)" : `"${entry.text.slice(0, length)}"`
+/**
+ * What a request says for one of the repository's entries a tool result showed (SessionMemory.entries), from what
+ * memory holds by then: nothing for one that was forgotten, put away or replaced since.
+ */
+export function shownText(item: ReturnType<typeof SessionMemory.entries>[number], found: Brain.Detail | undefined) {
+  if (!found || (found.entry.status !== "active" && found.entry.status !== item.status)) return undefined
+  if (!item.detail) return describe(found.entry)
+  return [
+    describe(found.entry),
+    ...found.evidence.slice(-3).map((evidence) => `  evidence: ${evidenceLine(evidence)}`),
+    ...(found.related.length
+      ? [
+          `Related: ${found.related.map((entry) => (kept(entry) ? `[${entry.id}] (personal)` : `[${entry.id}] ${entry.text.slice(0, 60)}`)).join("; ")}`,
+        ]
+      : []),
+  ].join("\n")
+}
+
+// What memory says, so that the agent does not assume its own wording was saved. No entry's words are kept in the
+// transcript: each request fills the repository's in.
+function words(entry: BrainSchema.Entry) {
+  return kept(entry) ? "(personal memory)" : SessionMemory.entry(entry.id)
 }
 
 // Personal memory and what was learned from a private document stay out of the transcript, which a guest may open or
@@ -536,7 +563,7 @@ function written(result: Exclude<Brain.WriteResult, { type: "refused" }>, replac
   // A different fact can share most of these words, so memory never replaces it on its own; the agent decides.
   const related =
     "related" in result && result.related
-      ? ` Related ${result.related.id}: ${words(result.related, 120)}. If this replaces it, use update(${result.related.id}) instead.`
+      ? ` Related ${result.related.id}: ${words(result.related)}. If this replaces it, use update(${result.related.id}) instead.`
       : ""
   if (result.type === "added") return `Saved as ${id}, in use from the next request.${related}`
   if (result.type === "merged") {
@@ -547,7 +574,7 @@ function written(result: Exclude<Brain.WriteResult, { type: "refused" }>, replac
   }
   if (result.type === "promoted") return `In use again as ${id}: ${words(result.entry)}`
   if (result.type === "superseded")
-    return `Saved as ${id}, replacing ${result.previous}${replaced ? `: ${words(replaced, 120)}` : ""}.`
+    return `Saved as ${id}, replacing ${result.previous}${replaced ? `: ${words(replaced)}` : ""}.`
   return `Saved ${id} for the user's review (${holdReason(result.entry.hold)}). It is not used until they approve it.${related}`
 }
 
@@ -564,6 +591,13 @@ function inactive(entry: BrainSchema.Entry) {
 function withheld(entries: readonly BrainSchema.Entry[]) {
   const ids = entries.filter(kept).map((entry) => entry.id)
   return ids.length ? { [SessionMemory.PERSONAL]: ids } : {}
+}
+
+function shown(entries: readonly BrainSchema.Entry[], detail = false) {
+  const named = entries
+    .filter((entry) => !kept(entry))
+    .map((entry) => ({ id: entry.id, status: entry.status, ...(detail ? { detail } : {}) }))
+  return named.length ? { [SessionMemory.ENTRIES]: named } : {}
 }
 
 function holdReason(hold: BrainSchema.Hold | undefined) {

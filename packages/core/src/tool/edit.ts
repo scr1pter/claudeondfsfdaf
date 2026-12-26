@@ -15,6 +15,7 @@ import { FileMutation } from "../file-mutation"
 import { FSUtil } from "../fs-util"
 import { LocationMutation } from "../location-mutation"
 import { PermissionV2 } from "../permission"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -114,7 +115,7 @@ const layer = Layer.effectDiscard(
                       ? new ToolFailure({
                           message: "File changed after permission approval. Read it again before editing.",
                         })
-                      : new ToolFailure({ message: `Unable to edit ${input.path}` }),
+                      : Tool.failure(`Unable to edit ${input.path}`)(error),
                   ),
                 )
 
@@ -135,18 +136,13 @@ const layer = Layer.effectDiscard(
                   })
                 }
 
-                const target = yield* unableToEdit(mutation.resolve({ path: input.path, kind: "file" }))
-                const external = target.externalDirectory
-                if (external) {
-                  yield* unableToEdit(
-                    permission.assert({
-                      ...LocationMutation.externalDirectoryPermission(external),
-                      sessionID: context.sessionID,
-                      agent: context.agent,
-                      source: permissionSource,
-                    }),
-                  )
-                }
+                const [target] = yield* unableToEdit(
+                  ExternalDirectory.assert(
+                    permission,
+                    { sessionID: context.sessionID, agent: context.agent, source: permissionSource },
+                    [yield* unableToEdit(mutation.resolve({ path: input.path, kind: "file" }))],
+                  ),
+                )
 
                 yield* unableToEdit(
                   permission.assert({

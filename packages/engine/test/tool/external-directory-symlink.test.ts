@@ -10,7 +10,7 @@ import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { Agent } from "../../src/agent/agent"
 import { Git } from "@/git"
 import { Truncate } from "@/tool/truncate"
-import { assertExternalDirectoryEffect } from "../../src/tool/external-directory"
+import { assertExternalDirectoryEffect, heldLink } from "../../src/tool/external-directory"
 import { TestInstance } from "../fixture/fixture"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
@@ -44,6 +44,26 @@ describe("external_directory containment", () => {
           requests.push(request as never)
         }),
     }) as unknown as Tool.Context
+
+  it.instance("a link asks for the file behind it when an agent asks before reading that file", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const instance = yield* TestInstance
+      const link = (name: string, target: string) =>
+        Effect.promise(async () => {
+          await Bun.write(path.join(instance.directory, target), "x")
+          await fs.symlink(target, path.join(instance.directory, name))
+          return heldLink(instance.directory, path.join(instance.directory, name))
+        })
+      expect(yield* link("notes.txt", ".env")).toEqual({ name: "notes.txt", target: ".env" })
+      expect(yield* link("photo.bin", ".kube/config")).toEqual({ name: "photo.bin", target: ".kube/config" })
+      expect(yield* link("local.env", ".netrc")).toBeUndefined()
+      // An agent reads a repository's own settings without a question, so a link to them, or named as they are, says
+      // nothing about secrets.
+      expect(yield* link("registry.txt", "packages/app/.npmrc")).toBeUndefined()
+      expect(yield* link(".envrc", "deploy/.pgpass")).toEqual({ name: ".envrc", target: "deploy/.pgpass" })
+    }),
+  )
 
   it.instance("a symlink inside the project that points outside still asks permission", () =>
     Effect.gen(function* () {

@@ -137,6 +137,7 @@ private final class HelperServer {
                     .merging(inputs.features()) { _, current in current }
                     .merging(apps.features()) { _, current in current }
                     .merging(clipboard.features()) { _, current in current }
+                    .merging(tap.features()) { _, current in current }
             },
             permissions: { permissions.status() }
         )

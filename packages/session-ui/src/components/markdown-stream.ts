@@ -4,7 +4,8 @@ import remend from "remend"
 export type Block = {
   raw: string
   src: string
-  mode: "full" | "live" | "code"
+  /** `plain` is text shown as it is: nothing reads it as Markdown. */
+  mode: "full" | "live" | "code" | "plain"
   language?: string
   complete?: boolean
 }
@@ -88,6 +89,32 @@ export function canReusePendingBlock(current: Pick<Block, "mode" | "raw"> | unde
   if (!current || current.mode !== next.mode) return false
   if (next.mode === "code") return next.raw.startsWith(current.raw)
   return current.raw === next.raw
+}
+
+/**
+ * The drawn blocks that stay until the next text is drawn, by place: its raw text in between would flicker. All of them
+ * when the text only grew but was cut into other blocks, as at its end: what is not there yet must not hide what was.
+ */
+export function keptBlocks<T extends Pick<Block, "mode" | "raw">>(
+  drawn: { text: string; blocks: T[] },
+  next: Projection,
+) {
+  const grew =
+    next.text.startsWith(drawn.text) && [...drawn.blocks, ...next.blocks].every((block) => block.mode !== "plain")
+  const last = drawn.blocks.length - 1
+  const kept = next.blocks.map((block, index) => {
+    const current = drawn.blocks[index]
+    if (canReusePendingBlock(current, block)) return current
+    // The last block grows, and stops being the last when another comes after it.
+    const text = current && current.mode !== "code" && block.mode !== "code"
+    return text && grew && (index === last ? block.raw.startsWith(current.raw) : block.raw === current.raw)
+      ? current
+      : undefined
+  })
+  const lost = drawn.blocks.some((_, index) => !kept[index])
+  // Code that is being written is shown at once, so it does not wait for the rest.
+  if (grew && lost && next.blocks.every((block) => block.mode !== "code")) return { all: true as const }
+  return { all: false as const, kept }
 }
 
 export function project(previous: Projection | undefined, text: string, live: boolean): Projection {

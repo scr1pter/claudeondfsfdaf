@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../../utils/test"
 import {
   defineVisualRegions,
   reportVisualStability,
@@ -22,6 +22,7 @@ import {
 test.describe("timeline tool state stability", () => {
   test("moves lightweight tools through pending, running, and completed without replacing rows", async ({
     page,
+    design,
   }, testInfo) => {
     const ids = ["webfetch", "websearch", "task", "skill", "custom"] as const
     const inputs = {
@@ -104,16 +105,20 @@ test.describe("timeline tool state stability", () => {
         { type: "label-stability", regions: "all" },
       ]),
     )
-    await expect(page.locator(`[data-timeline-part-id="${questionID}"]`)).toContainText("Keep it stable")
+    const question = page.locator(`[data-timeline-part-id="${questionID}"]`)
+    if (design === "new") {
+      await expect(question).toContainText("1 answered")
+      await question.getByRole("button").click()
+    }
+    await expect(question).toContainText("Keep it stable")
     await expect(page.locator(`[data-timeline-part-id="${todoID}"]`)).toHaveCount(0)
-    await expect(
-      page.locator(`a[href$="/session/${childID}"]`, { has: page.locator('[data-component="task-tool-card"]') }),
-    ).toBeVisible()
+    await expect(page.getByRole("button", { name: /Inspect timeline.*Show in Background tasks/ })).toBeVisible()
     await expect(page.getByRole("button", { name: /^Web Search/ })).toBeVisible()
   })
 
   test("keeps an expanded mixed context group stable through staggered completion and error", async ({
     page,
+    design,
   }, testInfo) => {
     const ids = ["prt_ctx_01_read", "prt_ctx_02_glob", "prt_ctx_03_grep", "prt_ctx_04_list"]
     const tools = ["read", "glob", "grep", "list"]
@@ -132,7 +137,8 @@ test.describe("timeline tool state stability", () => {
       cpuRate: 4,
     })
     await timeline.send(status("busy"), 100)
-    const groupSelector = `[data-timeline-part-ids="${ids.join(",")}"]`
+    // In the new design a read that failed leaves the group for a row of its own.
+    const groupSelector = `[data-timeline-part-ids$="${ids.slice(1).join(",")}"]`
     const group = page.locator(groupSelector)
     await expect(group).toBeVisible()
     await group.locator('[data-slot="collapsible-trigger"]').click()
@@ -161,6 +167,7 @@ test.describe("timeline tool state stability", () => {
     )
     await timeline.send(partUpdated(toolPart(ids[2]!, tools[2]!, "completed", inputs[2]!)), 250)
     await expect(group.locator('[data-component="tool-status-title"]')).toHaveAttribute("aria-label", "Explored")
+    await expect(group).toHaveAttribute("data-timeline-part-ids", ids.slice(design === "new" ? 1 : 0).join(","))
     await timeline.send(status("idle"), 700)
     const trace = await stopVisualProbe<keyof typeof regions>(page)
     await reportVisualStability(

@@ -345,7 +345,7 @@ export const PLUGIN_CATALOG: PluginDef[] = [
   {
     id: "supabase",
     name: "Supabase",
-    blurb: "Read-only: tables, migrations, logs and docs. Changes go through Vector Cloud.",
+    blurb: "Read-only: tables, migrations, logs and docs.",
     category: "Databases & payments",
     logo: "supabase",
     fill: "#3FCF8E",

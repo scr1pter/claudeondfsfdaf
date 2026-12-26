@@ -1,6 +1,6 @@
 export * as ZdrPolicy from "./policy"
 
-import { readZdrAttestation } from "../review/privacy"
+import { readZdrAttestation, regionProblem } from "../review/privacy"
 import type { ZdrAttestation } from "../review/types"
 
 // Zero data retention's switch as the user config states it (the top-level `zdr` key), and how a change to it applies.
@@ -14,6 +14,7 @@ import type { ZdrAttestation } from "../review/types"
 //   VECTOR_ZDR raises it), only the agreements both list, entry for entry, and web only if both allow it. A file Vector
 //   cannot read or parse keeps the confirmed state; with none confirmed, zero data retention was never on here, so it
 //   is off.
+// - raise: what a block that may only make it stricter adds to the user's own settings.
 // - tighten: what applies at once and is recorded as the new confirmed state.
 // - loosening: what waits for the owner (turning it off, adding or widening an agreement, turning web on), in the
 //   words the held-change banner and `vector zdr status` list.
@@ -71,6 +72,44 @@ export function read(raw: unknown): { readonly policy: Info; readonly problems: 
 }
 
 /**
+ * `own`, the user's own settings, made stricter by the `zdr` value of a config file that may do nothing else, since
+ * a program could write it: on when the block is on, and web off when it says so. What the block would loosen, and
+ * what in it Vector could not read, comes back as sentences naming `file`, without the agreements' details.
+ */
+export function raise(own: Info, raw: unknown, file: string): { readonly policy: Info; readonly problems: string[] } {
+  if (raw === undefined) return { policy: own, problems: [] }
+  const block = read(raw)
+  const policy = {
+    enabled: own.enabled || block.policy.enabled,
+    web: own.web && !keepsWebOff(raw),
+    attested: own.attested,
+  }
+  const kept = new Set(own.attested.map(entryKey))
+  const unused = [
+    ...(policy.enabled && !block.policy.enabled ? ["turning it off"] : []),
+    ...(block.policy.web && !policy.web ? ["letting the agent use the web"] : []),
+    ...(block.policy.attested.some((entry) => !kept.has(entryKey(entry))) ? ["its agreements"] : []),
+  ]
+  return {
+    policy,
+    problems: [
+      ...block.problems.map((problem) => `${file}: ${problem}`),
+      ...(unused.length > 0
+        ? [
+            `${file} can only make zero data retention stricter, so Vector doesn't use this from its "zdr" block: ${unused.join(", ")}. Set it in Settings → Zero data retention, or with vector zdr.`,
+          ]
+        : []),
+    ],
+  }
+}
+
+/** Whether a `zdr` value says the agent may not use the web, rather than leaving it out. */
+export function keepsWebOff(raw: unknown) {
+  if (typeof raw !== "object" || raw === null) return false
+  return "web" in raw && raw.web !== undefined && raw.web !== true
+}
+
+/**
  * The policy in effect: the stricter of `confirmed` (undefined when the owner has confirmed nothing on this computer)
  * and `file`, raised to on by VECTOR_ZDR. Nothing in the environment turns it off, adds an agreement or turns web on.
  */
@@ -110,9 +149,11 @@ export function loosening(confirmed: Info | undefined, file: File): string[] {
   ]
 }
 
-// The stricter of the confirmed state and the file, setting by setting. A file Vector cannot read states the
-// confirmed state, and nothing confirmed is off.
-function stricter(confirmed: Info | undefined, file: File): Info {
+/**
+ * The stricter of the confirmed state and the file, setting by setting. A file Vector cannot read states the confirmed
+ * state, and nothing confirmed is off.
+ */
+export function stricter(confirmed: Info | undefined, file: File): Info {
   const base = confirmed ?? OFF
   const stated = file === UNREADABLE ? base : file
   const listed = new Set(stated.attested.map(entryKey))
@@ -142,8 +183,12 @@ function readAttested(value: unknown): { entries: ZdrAttestation[]; problems: st
   }
 }
 
-// One `attested` entry: an attestation object, which must also say when it was added.
-function readAgreement(item: unknown, index: number): { attestation: ZdrAttestation } | { problem: string } {
+// One `attested` entry: an attestation object, which must also say when it was added. One whose region Vector cannot
+// check covers nothing, but it is kept beside its problem, so the owner still sees it and can remove it.
+function readAgreement(
+  item: unknown,
+  index: number,
+): { attestation: ZdrAttestation } | { problem: string } | { attestation: ZdrAttestation; problem: string } {
   const read = readZdrAttestation(item)
   const id = "attestation" in read ? read.attestation.id : read.id
   const subject = `Agreement ${index + 1}${id === undefined ? "" : ` (${JSON.stringify(id)})`} in "zdr.attested"`
@@ -152,7 +197,12 @@ function readAgreement(item: unknown, index: number): { attestation: ZdrAttestat
     return {
       problem: `${subject} has no "attestedAt", the day the agreement was added, such as "2026-12-04", so it doesn't apply.`,
     }
-  return read
+  const region = regionProblem(read.attestation)
+  if (region === undefined) return read
+  return {
+    attestation: read.attestation,
+    problem: `${subject} ${region}. If it covers every region you use, remove it and add it again without the region.`,
+  }
 }
 
 // An agreement as a whole, whatever order its keys were written in: any change to it makes a different one.

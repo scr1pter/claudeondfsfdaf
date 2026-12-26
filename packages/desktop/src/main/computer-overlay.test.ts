@@ -201,6 +201,7 @@ function fixture(
   count = 1,
   platform: NodeJS.Platform = "darwin",
   preloadPath: string | undefined = "/app/out/preload/computer-overlay.js",
+  skin?: () => Computer.Appearance,
 ) {
   const clock = manualClock()
   const screen = new FakeScreen(Array.from({ length: count }, (_, index) => display(index + 1)))
@@ -230,7 +231,7 @@ function fixture(
       }
     },
   }
-  const overlay = createComputerOverlay({ platform, preloadPath, electron, clock: clock.clock })
+  const overlay = createComputerOverlay({ platform, preloadPath, electron, clock: clock.clock, skin })
   return {
     clock,
     screen,
@@ -516,6 +517,20 @@ describe("computer overlay windows", () => {
     f.overlay.close()
   })
 
+  test("the buttons take the pointer again after Hands' own click, though a timer may fire a moment early", async () => {
+    const f = fixture()
+    await f.open()
+    const exact = f.clock.clock.setTimeout
+    f.clock.clock.setTimeout = (callback, ms) => exact(callback, ms - 0.5)
+    f.overlay.realPointer(true)
+    f.overlay.realPointer(false)
+    await f.finish(f.overlay.update(state({ phase: "paused", pause: "input" })))
+    expect(f.banner().ignored).toBe(true)
+    f.clock.advance(300)
+    expect(f.banner().ignored).toBe(false)
+    f.overlay.close()
+  })
+
   test("add, remove and metrics events pause and relayout without scaling DIP", async () => {
     const f = fixture()
     await f.open()
@@ -657,6 +672,35 @@ describe("computer overlay windows", () => {
     f.overlay.close()
   })
 
+  for (const waiting of [
+    { phase: "asking", ask: ask() },
+    { phase: "handoff" },
+    { phase: "paused", pause: "input" },
+  ] satisfies Partial<Computer.ComputerState>[])
+    test(`the banner stays where it is while the person may press its buttons (${waiting.phase})`, async () => {
+      const f = fixture()
+      await f.open()
+      f.overlay.step({ x: 500, y: 40 })
+      await f.finish(f.overlay.update(state(waiting)))
+      f.clock.advance(60_000)
+      expect(f.banner().bounds.y).toBe(752)
+      await f.finish(f.overlay.update(state()))
+      expect(f.banner().bounds.y).toBe(32)
+      f.overlay.close()
+    })
+
+  test("a question that moves is armed anew", async () => {
+    const f = fixture()
+    await f.open(state({ phase: "asking", ask: ask() }))
+    f.clock.advance(700)
+    expect(f.overlay.armed("perm_app")).toBe(true)
+    f.overlay.step({ x: 500, y: 40 })
+    expect(f.overlay.armed("perm_app")).toBe(false)
+    f.clock.advance(700)
+    expect(f.overlay.armed("perm_app")).toBe(true)
+    f.overlay.close()
+  })
+
   test("only narrow D10 views enter renderers", async () => {
     const f = fixture()
     await f.open(
@@ -742,4 +786,131 @@ describe("computer overlay windows", () => {
     }
     f.overlay.close()
   })
+})
+
+test("a run opens in the look the app chose, keeps it to its end, and the next run takes the new one", async () => {
+  const look: { skin: Computer.Appearance } = { skin: "classic" }
+  const f = fixture(1, "darwin", undefined, () => look.skin)
+  const paused = state({ phase: "paused", pause: "button" })
+  const view = () => f.banner().webContents.messages.at(-1)!.view
+  await f.open()
+  expect(f.banner().url).toBe(ComputerOverlayPage.pageUrl(ComputerOverlayPage.bannerPage()))
+  expect(f.banner().bounds.width).toBe(640)
+  const first = f.banner()
+  look.skin = "signature"
+  await f.finish(f.overlay.update(paused))
+  expect(f.banner()).toBe(first)
+  expect(view()).not.toHaveProperty("hint")
+
+  await f.open(state({ lease: 2 }))
+  expect(f.banner()).not.toBe(first)
+  expect(f.live().map((window) => window.url)).toEqual(
+    [
+      ...(["top", "right", "bottom", "left"] as const).map((edge) =>
+        ComputerOverlayPage.glowStripPage(edge, "signature"),
+      ),
+      ComputerOverlayPage.bannerPage("signature"),
+    ].map(ComputerOverlayPage.pageUrl),
+  )
+  expect(f.banner().bounds).toEqual({ x: 320, y: 32, width: 560, height: 40 })
+  // An ask takes the full width to the left, so Stop stays where it was.
+  await f.finish(f.overlay.update(state({ lease: 2, phase: "asking", ask: ask() })))
+  expect(f.banner().bounds).toEqual({ x: 240, y: 32, width: 640, height: 40 })
+  await f.finish(f.overlay.update({ ...paused, lease: 2 }))
+  expect(f.banner().bounds.width).toBe(560)
+  expect(view()).toMatchObject({ hint: "Resume when you’re done" })
+})
+
+test("a long question makes the Signature banner taller away from the screen's edge, and today's stays one row", async () => {
+  const title = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+  const asking = state({ phase: "asking", ask: { ...ask(), title } })
+  const classic = fixture()
+  await classic.open(asking)
+  expect(classic.banner().bounds.height).toBe(40)
+
+  const f = fixture(1, "darwin", undefined, () => "signature")
+  await f.open(asking)
+  const view = () => f.banner().webContents.messages.at(-1)!.view
+  const top = f.banner().bounds
+  expect(top).toMatchObject({ x: 240, y: 32, width: 640 })
+  expect(top.height).toBe(ComputerOverlayPage.bannerHeight(asking, 640, "signature"))
+  expect(top.height).toBeGreaterThan(40)
+  expect(view()).not.toHaveProperty("up")
+
+  // At the bottom it grows up, and the page puts the buttons in the last row, where one row has them.
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(asking))
+  expect(f.banner().bounds).toMatchObject({ height: top.height, y: 800 - 8 - top.height })
+  expect(view()).toMatchObject({ up: true })
+
+  await f.finish(f.overlay.update(state()))
+  expect(f.banner().bounds).toMatchObject({ height: 40, y: 800 - 8 - 40 })
+  expect(view()).not.toHaveProperty("up")
+})
+
+test("the buttons keep their place while a question opens, grows, closes and steps aside", async () => {
+  const f = fixture(1, "darwin", undefined, () => "signature")
+  await f.open()
+  const asking = (title: string) => state({ phase: "asking", ask: { ...ask(), title } })
+  const long = "Vector Hands wants to click “Send message to everyone in the company” in “Notes”"
+  // Where the page draws the buttons: its first row, or its last once main says "up"; Stop ends 6 px from the right.
+  const place = () => {
+    const bounds = f.banner().bounds
+    const up = "up" in f.banner().webContents.messages.at(-1)!.view
+    return { right: bounds.x + bounds.width, row: up ? bounds.y + bounds.height - 40 : bounds.y }
+  }
+  const views = [state(), asking("Keep going?"), asking(long), asking(long.repeat(2)), asking("Keep going?"), state()]
+  const heights = new Set<number>()
+  for (const row of [32, 800 - 8 - 40]) {
+    for (const view of views) {
+      await f.finish(f.overlay.update(view))
+      heights.add(f.banner().bounds.height)
+      expect(place()).toEqual({ right: 880, row })
+    }
+    f.overlay.step({ x: 500, y: 40 })
+  }
+  expect(heights.size).toBe(3)
+
+  // An open question never comes back by itself: it would leave from under the pointer. Work goes on, and it does.
+  await f.finish(f.overlay.update(asking(long)))
+  f.clock.advance(5000)
+  expect(place().row).toBe(800 - 8 - 40)
+  await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(32)
+
+  // One that steps aside takes its buttons along without waiting for the next update.
+  await f.finish(f.overlay.update(asking(long)))
+  f.overlay.step({ x: 500, y: 40 })
+  expect(place().row).toBe(800 - 8 - 40)
+
+  // One that fills the screen stands in one place, so its buttons keep the row they had: the last one here.
+  const full = asking("\ufdfd".repeat(120))
+  await f.finish(f.overlay.update(full))
+  expect(f.banner().bounds).toMatchObject({ y: 32, height: 776 - 16 })
+  expect(place().row).toBe(800 - 8 - 40)
+  f.clock.advance(5000)
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(800 - 8 - 40)
+  await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(32)
+
+  // And the first one where it opens at the top, though a step falls under it.
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(800 - 8 - 40)
+
+  // The page hears nothing when a banner of one row moves, but a question that opens there still keeps that row.
+  f.clock.advance(5000)
+  expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(state()))
+  f.overlay.step({ x: 500, y: 40 })
+  expect(place().row).toBe(800 - 8 - 40)
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(800 - 8 - 40)
 })

@@ -38,6 +38,12 @@ export const prerender = true
             <code>VECTOR_ZDR=1</code> (see <a href="#environment">VECTOR_ZDR</a>).
           </p>
           <p>
+            The desktop app and Vector in a terminal keep separate settings, each with its own agreements. Turning it on
+            in one does not turn it on in the other, so set it in both if you use both. The app's built-in terminal uses
+            the app's settings. To turn it on in both at once, put <code>"zdr": &#123; "enabled": true &#125;</code> in
+            <code>~/.vector/vector.json</code> (see <a href="#config">The zdr key</a>).
+          </p>
+          <p>
             Each model call is checked against the settings in effect when it is made, so a change applies from the next
             call.
           </p>
@@ -48,8 +54,9 @@ export const prerender = true
             <li><strong>The provider</strong><span>The call goes to a model server on this computer, or to a provider one of your agreements names. Gateways, routers, subscription sign-ins and providers Vector has not reviewed are refused.</span></li>
             <li><strong>The address</strong><span>The request goes to that provider's own address: over HTTPS on the standard port, to a host Vector knows for it, with no user name in the address. A provider whose own code sends the request, so Vector cannot see where it goes, is refused.</span></li>
             <li><strong>The account, where the address shows it</strong><span>For Google Vertex AI the address must name the Google Cloud project in your agreement, and for Azure the resource. Amazon Bedrock's account is not in the address, so it is recorded but not checked.</span></li>
-            <li><strong>The request</strong><span>Only the endpoints and request fields Vector has reviewed for that provider. A field Vector does not know is refused. Features that make the provider store data, such as batches, stored files or background responses, are refused.</span></li>
-            <li><strong>Web access</strong><span>A request that asks the provider to search or fetch the web is refused unless you allowed the web (see <a href="#web">Web access</a>).</span></li>
+            <li><strong>The request</strong><span>Only the endpoint that answers a message, and only the top-level fields Vector has reviewed for that provider. A field Vector does not know is refused. The tools must be ones Vector runs, and nothing may point at something the provider stores, such as a file, a prompt or an earlier response. Batches and background responses are refused.</span></li>
+            <li><strong>Where the request is checked for less</strong><span>On OpenRouter, Vector refuses the features listed <a href="#providers">below</a> and asks for zero retention on every request, but does not refuse a field it does not know. On a model server on this computer it refuses batches and stored files, and what it knows the provider's format can store, but not a field it does not know.</span></li>
+            <li><strong>Web access</strong><span>A request that uses Anthropic's own web search or web fetch is refused unless you allowed the web (see <a href="#web">Web access</a>). Every other provider's own web search is refused whether you allowed the web or not.</span></li>
           </ul>
           <p>
             If the check itself fails, the call is not sent. A refusal says why and what to do.
@@ -78,6 +85,8 @@ export const prerender = true
             <li><strong>Subscription sign-ins</strong><span>GitHub Copilot, GitLab Duo and ChatGPT sign-in. Subscriptions don't offer zero data retention.</span></li>
             <li><strong>Providers Vector cannot check yet</strong><span>Perplexity, whose search is built in, and Venice, Vercel v0, Alibaba, SAP AI Core, watsonx and QVAC, plus any provider missing from Vector's reviewed list.</span></li>
             <li><strong>Other runtimes</strong><span>The experimental native runtimes and GitLab workflow models.</span></li>
+            <li><strong>Your cloud computer</strong><span><strong>Run on my cloud computer</strong> and <strong>Done by Morning</strong> send your prompt to vectordev.ai. Both are off while zero data retention is on, and in a conversation that started under it.</span></li>
+            <li><strong>Dictation in a browser</strong><span>In the browser version of Vector, your browser may send what you say to its maker's speech service, so the microphone is off while zero data retention is on, and in a conversation that started under it. The desktop app writes it out on your computer.</span></li>
             <li><strong>Automations, parallel agents and swarms</strong><span>The ones Vector's own agent runs use a newer session engine that zero data retention cannot hold yet, so they are refused while it is on and show why in their run status.</span></li>
             <li><strong>Your own coding agents</strong><span>Claude Code, Codex and the others in Host locally send your prompt and files to their own providers, and Vector can't check an agreement for that. While zero data retention is on, or Vector cannot read whether it is, Vector does not start one, continue its chat or open it to sign in, and the launcher shows them as off.</span></li>
           </ul>
@@ -86,9 +95,14 @@ export const prerender = true
           <p>
             <strong>Let the agent use the web</strong> is off unless you turn it on, and Vector asks before it does.
             While it is off, the agent has no web fetch, browser or Deep research web tools, remote MCP servers do not
-            start, and requests that ask a provider to search or fetch the web, such as Anthropic's web
-            search and web fetch tools, are refused. Web pages and remote MCP servers see what the agent asks them.
+            start, and requests that use Anthropic's web search and web fetch tools are refused. Other providers' own
+            web search is refused even when this is on. Web pages and remote MCP servers see what the agent asks them.
             They aren't model providers and don't promise zero data retention.
+          </p>
+          <p>
+            A conversation that started under zero data retention keeps the web and remote MCP servers off after you
+            turn it off, for as long as <strong>Let the agent use the web</strong> is off. Start a new conversation to
+            use them.
           </p>
 
           <h2 id="not-covered">What it does not cover</h2>
@@ -96,9 +110,34 @@ export const prerender = true
             <li><strong>Shell commands</strong><span>Commands the agent runs in the terminal are programs of their own and can reach the network. Use <a href="/docs/permissions">permissions</a> or <a href="/docs/local">Vector Local</a> to limit them.</span></li>
             <li><strong>Local MCP servers and tools</strong><span>MCP servers that run on this computer, language servers and formatters make their own connections.</span></li>
             <li><strong>Web pages and remote MCP servers</strong><span>Once you allow the web, they receive what the agent sends them.</span></li>
-            <li><strong>Vector's own services</strong><span>Sign-in, your account, billing and update checks, which carry no prompts. The help assistant sends your question to vectordev.ai, so it is off while zero data retention is on.</span></li>
+            <li><strong>Vector's own services</strong><span>Sign-in, your account, billing and update checks, which carry no prompts. The help assistant sends your question to vectordev.ai and a bug report sends what you write there, so both are off while zero data retention is on, and until Vector can tell whether it is.</span></li>
+            <li><strong>Vector everywhere jobs</strong><span>A job that arrives from a chat or an issue tracker still runs on this computer, on models marked Ready. The model's reply stays here. vectordev.ai gets the job's progress, such as started, editing or pushing, and its result: the outcome or why it did not run here, the names of the permissions it stopped at, the number of files changed, the branch name, the commit hash and the pull request link. A branch it may push goes to your repository's own host.</span></li>
+            <li><strong>Servers here that pass prompts on without saying so</strong><span>A proxy or tunnel at <code>localhost</code>, other than Ollama and LiteLLM, that sends your prompts to another service looks like any model server on this computer, so Vector cannot detect it. Neither can it when a server does not answer the question. If you run one, leave its models out while zero data retention is on.</span></li>
             <li><strong>Everything outside Vector</strong><span>Zero data retention is a setting inside Vector, not a firewall. Other programs on this computer are not affected.</span></li>
           </ul>
+
+          <h2 id="log">The network log</h2>
+          <p>
+            While zero data retention is on, Vector writes down every request it decides: when, what for, where (the
+            host, and the provider for a model call), the session, the size of what it sends when Vector knows it
+            beforehand, and whether it was allowed or refused. A model call's line names the agreement that covers it, or
+            the reason it was refused. A request that was refused before anything was sent is listed too. The log never
+            holds a path, a query, a header or a message, and does not say how much came back.
+          </p>
+          <p>
+            Open <strong>What Vector sent</strong> from <strong>Settings → Zero data retention → Network log</strong> or
+            from <strong>ZDR</strong> in the composer, which opens it for that session. <code>vector zdr log</code> lists
+            it in a terminal. You can export it as CSV or JSONL, and clear it. The log is kept for 30 days on this
+            computer unless you or your company set another length. <a href="/docs/local#log">Vector Local</a> keeps the
+            same log, so with both on a line says what each decided, and clearing it erases both. Nothing is written
+            while both are off.
+          </p>
+          <p class="note">
+            The log lists what Vector decides, not everything that leaves this computer. Commands an agent runs, MCP
+            servers that run on this computer, language servers and other programs make their own connections, which
+            Vector does not see. In the desktop app Chromium also makes some connections itself, such as name lookups.
+            Sign-in, account and update requests are listed, and zero data retention lets them through.
+          </p>
 
           <h2 id="providers">Providers and what to check</h2>
           <p>
@@ -106,13 +145,13 @@ export const prerender = true
             line in the agreement dialog.
           </p>
           <dl class="doc-rows">
-            <div><dt>On this computer</dt><dd>Ready without an agreement: Vector Local, Ollama, LM Studio, llama.cpp and OpenAI-compatible servers at <code>localhost</code>, <code>127.0.0.1</code> or <code>::1</code>.</dd></div>
+            <div><dt>On this computer</dt><dd>Ready without an agreement: Vector Local, Ollama, LM Studio, llama.cpp and OpenAI-compatible servers at <code>localhost</code>, <code>127.0.0.1</code> or <code>::1</code>. Before the first call Vector asks the server whether it passes the model on, and refuses an Ollama cloud model, whatever its name, and a LiteLLM proxy.</dd></div>
             <div><dt>On your network</dt><dd>A server at another address, such as <code>192.168.1.50</code>, or an OpenAI-compatible provider of your own: add an agreement for its host.</dd></div>
-            <div><dt>OpenAI</dt><dd>Check: OpenAI has approved zero data retention for the organization this API key belongs to. Vector asks OpenAI not to store responses and refuses background responses, earlier-response references, files and batches. OpenAI keeps the prompt cache of gpt-5.5 and later models for up to 24 hours, so those models are refused unless your agreement says it covers that cache.</dd></div>
-            <div><dt>Anthropic</dt><dd>Check: Anthropic has signed a zero data retention addendum for the organization this API key belongs to. Only the Messages API; batches, files, the MCP connector and code execution are refused.</dd></div>
+            <div><dt>OpenAI</dt><dd>Check: OpenAI has approved zero data retention for the organization this API key belongs to. Only the Responses and Chat Completions APIs. Vector asks OpenAI not to store responses and refuses background responses, earlier-response references, stored prompts, stored files, batches and the tools OpenAI runs, such as web search, file search, code interpreter and remote MCP servers. OpenAI keeps the prompt cache of gpt-5.5 and later models for up to 24 hours, so those models are refused unless your agreement says it covers that cache.</dd></div>
+            <div><dt>Anthropic</dt><dd>Check: Anthropic has signed a zero data retention addendum for the organization this API key belongs to. Only the Messages API; batches, stored files, the MCP connector and code execution are refused.</dd></div>
             <div><dt>Google Gemini API</dt><dd>Check: Google has confirmed in writing that zero data retention covers the Google Cloud project this API key belongs to. Grounding with search and stored caches are refused.</dd></div>
             <div><dt>Google Vertex AI</dt><dd>Check: this Google Cloud project has zero data retention set up for Vertex AI, with caching turned off and an approved abuse-logging exception. The agreement needs the Google Cloud project ID. Vector must know the Google Cloud project and location, for example from <code>GOOGLE_VERTEX_PROJECT</code> and <code>GOOGLE_VERTEX_LOCATION</code>, or the call is refused.</dd></div>
-            <div><dt>Azure OpenAI and Azure AI Foundry</dt><dd>Check: Microsoft has approved turning off abuse-monitoring data storage for this resource. The agreement needs the resource name, and requests must go to that resource.</dd></div>
+            <div><dt>Azure OpenAI and Azure AI Foundry</dt><dd>Check: Microsoft has approved turning off abuse-monitoring data storage for this resource. The agreement needs the resource name, and requests must go to that resource. Requests to OpenAI models are checked as OpenAI's are.</dd></div>
             <div><dt>Amazon Bedrock</dt><dd>Check: model invocation logging is off for this AWS account in every region you use. The account ID is recorded with the agreement but cannot be checked on each request.</dd></div>
             <div><dt>Mistral, Groq, xAI, Cerebras, Together AI, DeepInfra, Cohere, DeepSeek and Fireworks AI</dt><dd>Check: the provider has confirmed in writing that it doesn't keep prompts or outputs from this account. Groq's compound models are refused, because they run tools of their own.</dd></div>
             <div><dt>OpenRouter</dt><dd>Check: OpenRouter has confirmed in writing that it doesn't keep prompts or outputs from this account. Its routers, presets, fallbacks, plugins and server tools are refused.</dd></div>
@@ -148,15 +187,21 @@ export const prerender = true
             cannot confirm a change.
           </p>
           <p>
-            Vector keeps a copy of the settings in effect in its state folder, updated whenever a change applies. If
-            your config file cannot be read or parsed, those settings stay in effect until it can. If you never turned zero data retention on on this
-            computer, a config file Vector cannot read leaves it off.
+            Vector keeps two copies of the settings in effect, in its state folder and its data folder, updated whenever
+            a change applies. If one is deleted or changed, Vector keeps the stricter setting, writes the copy again and
+            says so in Settings → Zero data retention and <code>vector zdr status</code>. It looks for a copy changed to
+            other settings only when it starts, and only the Vector that wrote the copy again says so, until you change
+            a setting there or close it. A program that deletes both copies and the <code>zdr</code> key from your
+            config file while Vector is closed does turn it off, because nothing is left that says it was on. If your
+            config file cannot be read or parsed, those settings stay in effect until it can. If you never turned zero
+            data retention on on this computer, a config file Vector cannot read leaves it off.
           </p>
 
           <h2 id="cli">The vector zdr command</h2>
           <p>
-            <code>vector zdr</code> changes the same settings as Settings → Zero data retention, in your own config
-            file. What would loosen zero data retention asks you first at the terminal, and is refused in a Vector an
+            <code>vector zdr</code> shows and changes the settings of Vector in a terminal, in your own config file. In
+            the desktop app's built-in terminal it changes the app's, the same as Settings → Zero data retention. What
+            would loosen zero data retention asks you first at the terminal, and is refused in a Vector an
             agent started.
           </p>
           <dl class="doc-rows">
@@ -164,7 +209,8 @@ export const prerender = true
             <div><dt>vector zdr on</dt><dd>Turns it on.</dd></div>
             <div><dt>vector zdr off</dt><dd>Turns it off, after asking you.</dd></div>
             <div><dt>vector zdr web on|off</dt><dd>Lets the agent use the web, after asking you, or stops it.</dd></div>
-            <div><dt>vector zdr attest &lt;provider&gt; --operator &lt;who&gt;</dt><dd>Records your agreement with a provider, after asking you. For a server on your network, give its host instead of the provider ID, such as <code>192.168.1.50</code>. Add <code>--project</code> where the provider needs one, <code>--region eu</code> or <code>us</code>, and <code>--extended-cache</code> when it covers OpenAI's 24-hour prompt cache. <code>--remove</code> takes the agreement back at once.</dd></div>
+            <div><dt>vector zdr attest &lt;provider&gt; --operator &lt;who&gt;</dt><dd>Records your agreement with a provider, after asking you. For a server on your network, give its host instead of the provider ID, such as <code>192.168.1.50</code>. Add <code>--project</code> where the provider needs one, <code>--region eu</code> or <code>us</code> for an OpenRouter agreement that covers one region, and <code>--extended-cache</code> when it covers OpenAI's 24-hour prompt cache. <code>--remove</code> takes the agreement back at once.</dd></div>
+            <div><dt>vector zdr log</dt><dd>Lists the requests Vector sent or refused while it was on. <code>--blocked</code> shows only the refused ones, <code>--since 2h</code> only recent ones, <code>--session</code> one session's, and <code>--json</code> prints JSON.</dd></div>
             <div><dt>vector zdr confirm</dt><dd>Applies a change that waits for you, after asking you.</dd></div>
             <div><dt>vector zdr discard</dt><dd>Drops a change that waits for you.</dd></div>
           </dl>
@@ -172,14 +218,25 @@ export const prerender = true
           <h2 id="config">The zdr key</h2>
           <p>
             Vector reads <code>zdr</code> only from your own config files (see <a href="/docs/configuration#files">Where
-            Vector reads them</a>). A repository's config, <code>VECTOR_CONFIG_CONTENT</code> and a company's remote
-            config cannot set it. With no <code>zdr</code> key, and none before, zero data retention is off. Removing
-            the key after turning it on is a change that turns it off, so it waits for you.
+            Vector reads them</a>): the desktop app from its own config folders, and Vector in a terminal from
+            <code>~/.config/vector</code>. A repository's config, <code>VECTOR_CONFIG_CONTENT</code> and a company's
+            remote config cannot set it. With no <code>zdr</code> key, and none before, zero data retention is off.
+            Removing the key after turning it on is a change that turns it off, so it waits for you.
+          </p>
+          <p>
+            The desktop app and the terminal also read a <code>zdr</code> block in <code>~/.vector/vector.json</code>,
+            but only for what makes zero data retention stricter: <code>enabled</code> turns it on in both, and
+            <code>"web": false</code> keeps the web off in both. Any program the agent runs could write that file, so
+            its agreements, <code>"web": true</code> and <code>"enabled": false</code> are not used. Settings → Zero
+            data retention and <code>vector zdr status</code> say so. If you then turn zero data retention off in one,
+            Vector also turns it off in that file, and removes the block when it says nothing else; the other stays on
+            until you confirm the change there. If you create the <code>~/.vector</code> folder while Vector is open,
+            restart Vector for a block in it to count.
           </p>
           <dl class="doc-rows">
             <div><dt>enabled</dt><dd>On unless it is <code>false</code>. A <code>zdr</code> block without it is on.</dd></div>
             <div><dt>web</dt><dd>Off unless it is <code>true</code>.</dd></div>
-            <div><dt>attested</dt><dd>Your agreements. Each has an <code>id</code> (the provider ID, or a host for a server on your network), an <code>operator</code> (who processes the data) and <code>attestedAt</code> (the day you added it, such as <code>2026-12-04</code>). <code>attested[].project</code> is required for <code>google-vertex</code> and <code>google-vertex-anthropic</code> (the Google Cloud project ID) and for <code>azure</code> and <code>azure-cognitive-services</code> (the resource name). Optional: <code>region</code> (<code>eu</code> or <code>us</code>) and <code>extendedCache</code> (<code>true</code> when it covers OpenAI's 24-hour prompt cache). An entry Vector cannot read applies nowhere.</dd></div>
+            <div><dt>attested</dt><dd>Your agreements. Each has an <code>id</code> (the provider ID, or a host for a server on your network), an <code>operator</code> (who processes the data) and <code>attestedAt</code> (the day you added it, such as <code>2026-12-04</code>). <code>attested[].project</code> is required for <code>google-vertex</code> and <code>google-vertex-anthropic</code> (the Google Cloud project ID) and for <code>azure</code> and <code>azure-cognitive-services</code> (the resource name). Optional: <code>region</code> (<code>eu</code> or <code>us</code>, for OpenRouter alone: requests must then go to <code>eu.openrouter.ai</code> or <code>us.openrouter.ai</code>) and <code>extendedCache</code> (<code>true</code> when it covers OpenAI's 24-hour prompt cache). An entry Vector cannot read applies nowhere, and neither does a <code>region</code> on any other provider's agreement, because Vector cannot check it; Settings → Zero data retention and <code>vector zdr status</code> name both.</dd></div>
           </dl>
 
           <h2 id="environment">VECTOR_ZDR</h2>

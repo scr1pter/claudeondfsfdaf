@@ -145,13 +145,9 @@ test("every technology carries its status, and only the shipped ones say Today",
     "Subagent system": "Today",
     Vectorscope: "Today",
     "Vector Velocity": "Planned",
-    "Vector Cloud": "Today · desktop",
     "Vector Codium": "Built in, not on sale",
   })
-  // The software factory inside Vector Cloud is a plan, and many more cloud services are an intent.
-  expect(milestone("Vector Cloud")).toContain(
-    "The software factory, issue to reviewed preview in the cloud, is planned.",
-  )
+  // Many more cloud services are an intent.
   expect(markup).toContain("many more cloud services of its own (intent)")
   expect(markup).not.toMatch(/next release/i)
 })

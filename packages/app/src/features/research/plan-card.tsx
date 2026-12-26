@@ -7,10 +7,12 @@ import { Button } from "@vectordevai/ui/button"
 import { DockPrompt } from "@vectordevai/session-ui/dock-prompt"
 import { useSDK } from "@/context/sdk"
 import { useLanguage } from "@/context/language"
+import { useSignature } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import {
   PREVIEW,
   SCOPES,
+  UNSENT_REPLY,
   draftOf,
   planProblem,
   planReply,
@@ -21,6 +23,7 @@ import {
   type PlanCardData,
   type Remembered,
 } from "./research-model"
+import { SignaturePlanCard } from "./signature-plan-card"
 import "./research.css"
 
 const FORMATS: readonly { value: Research.Format; label: string }[] = [
@@ -35,7 +38,18 @@ const FORMATS: readonly { value: Research.Format; label: string }[] = [
  * deep or Cancel, and a typed reply steers the plan instead. The card answers as research_plan reads it: the button's
  * label when nothing changed, else `vector-plan:{json}` with the edited fields.
  */
-export function ResearchPlanCard(props: { request: QuestionRequest; data: PlanCardData; onSubmit: () => void }) {
+export function ResearchPlanCard(props: PlanCardProps) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<LegacyPlanCard {...props} />}>
+      <SignaturePlanCard {...props} />
+    </Show>
+  )
+}
+
+export type PlanCardProps = { request: QuestionRequest; data: PlanCardData; onSubmit: () => void }
+
+function LegacyPlanCard(props: PlanCardProps) {
   const sdk = useSDK()
   const language = useLanguage()
   const proposed = () => props.data.plan
@@ -49,7 +63,8 @@ export function ResearchPlanCard(props: { request: QuestionRequest; data: PlanCa
   const [adding, setAdding] = createStore({ prefer: "", avoid: "" })
   const [steer, setSteer] = createSignal("")
   const [setup, setSetup] = createSignal(false)
-  const problem = createMemo(() => planProblem(draft))
+  // A typed reply answers the plan instead of Start, which would drop it.
+  const problem = createMemo(() => planProblem(draft) ?? (steer().trim() ? UNSENT_REPLY : undefined))
   // The user's own sites, which the card marks "from your preferences", for each list.
   const learned = createMemo(() => ({
     prefer_domains: new Set(card()?.preferences.prefer ?? []),

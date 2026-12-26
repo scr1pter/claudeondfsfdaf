@@ -3,9 +3,11 @@ import { CODIUM_MODELS, CODIUM_TIER_MODELS } from "./codium-catalog.js"
 import {
   configuredPlanModels,
   effectiveModel,
+  exceedsPlanDay,
   modelAccess,
   type modelPlanReservation,
   type ModelPlanModel,
+  type PlanDay,
 } from "./model-plan-config.js"
 import type { requireModelPlanCaller } from "./model-plan-caller.js"
 import { CAPTURED_RESERVATIONS, RESERVATION_CAPTURE, ROUTE_ACCEPTANCES } from "./codium-reservations.js"
@@ -23,7 +25,7 @@ export type ModelPlanCatalogOptions = {
 }
 
 /**
- * The models the gateway serves now: the catalog (Pro floors and pinned routes applied) less every model or upstream
+ * The models the gateway serves now: the catalog (plan floors and pinned routes applied) less every model or upstream
  * the owner switched off and every route without accepted evidence. With ROUTE_ACCEPTANCES empty that is none, which is
  * exactly what chat answers (503 before any snapshot), so no surface lists a model chat would refuse.
  */
@@ -39,19 +41,35 @@ export async function servedPlanModels(options: ModelPlanCatalogOptions, fetcher
 /**
  * How a served model appears on `plan`: whether the plan may use it, the plan its lock names (Ultra while a preview
  * runs, as chat's 403 says), the routing variant that plan would get (a locked model at its lock plan), and whether that
- * variant is itself qualified, which chat checks again before reserving anything.
+ * variant is itself qualified, which chat checks again before reserving anything. `manualOnly` says that Vector never
+ * picks it there by itself: the catalog says so, or its largest request is more than the day (`day` for an account, else
+ * the plan's normal one), so a long conversation there would end in refusals.
  */
 export function planView(
   model: ModelPlanModel,
   plan: CodiumPlan.PlanId,
   qualify: (model: ModelPlanModel) => boolean = verifiedGatewayModel,
   now = Date.now(),
+  day?: PlanDay,
 ) {
   const access = modelAccess(model, plan, now)
   const preview = model.previewUntil !== undefined && now < model.previewUntil ? model.previewUntil : undefined
   const lock: CodiumPlan.PlanId = preview !== undefined ? "vector-200" : (model.minPlan ?? "vector-10")
   const effective = effectiveModel(model, access ? plan : lock)
-  return { access, lock, preview, effective, served: qualify(effective) }
+  const manualOnly = model.manualOnly === true || (access && exceedsPlanDay(effective, plan, day))
+  return { access, lock, preview, effective, manualOnly, served: qualify(effective) }
+}
+
+/** The cheapest plan `model` is served on now, as chat decides it: Ultra alone while its preview runs. */
+export function cheapestPlan(
+  model: ModelPlanModel,
+  qualify: (model: ModelPlanModel) => boolean = verifiedGatewayModel,
+  now = Date.now(),
+) {
+  return CodiumPlan.PLANS.find((plan) => {
+    const view = planView(model, plan.id, qualify, now)
+    return view.access && view.served
+  })?.id
 }
 
 /** Apply approved access tiers to the verified active catalog without activating the staged routes or larger windows. */
@@ -69,7 +87,7 @@ export function gatewayPlanModels(): readonly ModelPlanModel[] {
 }
 
 /**
- * Only the unchanged captured five-model routing policy is qualified for production today. New variants, pins,
+ * Only the unchanged captured routing policy of the active models is qualified for production today. New variants, pins,
  * effort values or larger windows need provider evidence before this boundary can authorize them. Local HTTP fakes
  * inject their own explicit qualification; no environment flag can qualify a route.
  */

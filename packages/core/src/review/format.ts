@@ -631,7 +631,7 @@ const PRIVACY_REFUSAL: Record<RouteRefusal, string> = {
   gateway: "its provider is a gateway that passes requests on to another company Vector cannot see.",
   "unchecked-request": "Vector cannot yet check this kind of request to its provider.",
   "account-unpinned":
-    "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one.",
+    "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one. Zero data retention is on for this computer, so add an agreement with its project in Settings › Zero data retention.",
   "account-mismatch": "its requests go to a different project or resource from the one its agreement covers.",
   "web-access-off": "the request asks the provider to search or fetch the web, and web access is off.",
 }
@@ -701,6 +701,14 @@ export function noteHeldBack(paths: readonly string[], options: { promptOnly?: b
 export function noteRedacted(paths: readonly string[]): string | undefined {
   if (!paths.length) return undefined
   return `Vector redacted secret-shaped values in ${listPaths(paths)} from the review prompt.`
+}
+
+/** Says that the owner's own notes did not reach the reviewer, and never what they say. */
+export function noteOwnerNotesLeftOut(count: number): string | undefined {
+  if (!count) return undefined
+  const [note, names, their, them] =
+    count === 1 ? ["note", "it names", "its", "it"] : ["notes", "they name", "their", "them"]
+  return `Vector left ${formatCount(count)} approved review memory ${note} out of this review, because ${names} something specific, such as an identifier, a path or a number, in ${their} text or ${their} quoted code. To have Vector use ${them}, write ${them} again in general terms.`
 }
 
 export function noteIgnoredCommitted(paths: readonly string[]): string | undefined {

@@ -19,7 +19,8 @@ export function createAskNotificationController(input: {
   /** Whether auto-accept answers the request; it may ask the desktop whether a paired phone started the turn. */
   autoResponds(request: PermissionRequest, directory: string): boolean | Promise<boolean>
   desktopOwns(): boolean
-  preferences(): { permissions: boolean; agent: boolean; permissionSound: boolean }
+  /** `toasts`: false in a second copy of the app, where they would stand over the page or the chat it shows. */
+  preferences(): { permissions: boolean; agent: boolean; permissionSound: boolean; toasts?: boolean }
   copy(kind: Kind, session: Session, directory: string): { title: string; description: string }
   notify(title: string, description: string, href: string): unknown
   sound(): unknown
@@ -79,7 +80,7 @@ export function createAskNotificationController(input: {
       // Advanced, can also keep permission asks quiet.
       if (notifies && preferences.agent && (kind !== "permission" || preferences.permissions))
         void input.notify(copy.title, copy.description, href)
-      if (input.viewed(session, event.name)) return
+      if (preferences.toasts === false || input.viewed(session, event.name)) return
       // Replacing a toast must not clear the cooldown just established for this new alert.
       const previous = toasts.get(sessionKey)
       if (previous !== undefined) input.dismissToast(previous)

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { randomUUID } from "node:crypto"
 import { Schema } from "effect"
 import { ReviewMemoryControl } from "@vectordevai/schema/review-memory"

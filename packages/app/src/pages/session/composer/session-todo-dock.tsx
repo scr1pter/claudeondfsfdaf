@@ -7,7 +7,7 @@ import { useSpring } from "@vectordevai/ui/motion-spring"
 import { TextReveal } from "@vectordevai/ui/text-reveal"
 import { TextStrikethrough } from "@vectordevai/ui/text-strikethrough"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
-import { Index, createEffect, createMemo } from "solid-js"
+import { Index, createEffect, createMemo, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 
@@ -39,6 +39,23 @@ function dot(status: Todo["status"]) {
   )
 }
 
+/** How many todos there are and are done, and the one the agent is on: what a closed dock still says. */
+export function createTodoSummary(todos: Accessor<Todo[]>) {
+  return {
+    total: createMemo(() => todos().length),
+    done: createMemo(() => todos().filter((todo) => todo.status === "completed").length),
+    active: createMemo(
+      () =>
+        todos().find((todo) => todo.status === "in_progress") ??
+        todos().find((todo) => todo.status === "pending") ??
+        todos()
+          .filter((todo) => todo.status === "completed")
+          .at(-1) ??
+        todos()[0],
+    ),
+  }
+}
+
 export function SessionTodoDock(props: {
   todos: Todo[]
   collapsed: boolean
@@ -52,24 +69,15 @@ export function SessionTodoDock(props: {
     height: 78,
   })
 
-  const total = createMemo(() => props.todos.length)
-  const done = createMemo(() => props.todos.filter((todo) => todo.status === "completed").length)
-  const label = createMemo(() => language.t("session.todo.progress", { done: done(), total: total() }))
+  const summary = createTodoSummary(() => props.todos)
+  const label = createMemo(() => language.t("session.todo.progress", { done: summary.done(), total: summary.total() }))
   const progress = createMemo(() =>
     language
       .t("session.todo.progress", { done: doneToken, total: totalToken })
       .split(/(\u0000done\u0000|\u0000total\u0000)/),
   )
 
-  const active = createMemo(
-    () =>
-      props.todos.find((todo) => todo.status === "in_progress") ??
-      props.todos.find((todo) => todo.status === "pending") ??
-      props.todos.filter((todo) => todo.status === "completed").at(-1) ??
-      props.todos[0],
-  )
-
-  const preview = createMemo(() => active()?.content ?? "")
+  const preview = createMemo(() => summary.active()?.content ?? "")
   const collapse = useSpring(() => (props.collapsed ? 1 : 0), { visualDuration: 0.3, bounce: 0 })
   const dock = createMemo(() => Math.max(0, Math.min(1, props.dockProgress)))
   const shut = createMemo(() => 1 - dock())
@@ -127,9 +135,9 @@ export function SessionTodoDock(props: {
             <Index each={progress()}>
               {(item) =>
                 item() === doneToken ? (
-                  <AnimatedNumber value={done()} />
+                  <AnimatedNumber value={summary.done()} />
                 ) : item() === totalToken ? (
-                  <AnimatedNumber value={total()} />
+                  <AnimatedNumber value={summary.total()} />
                 ) : (
                   <span>{item()}</span>
                 )

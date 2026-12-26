@@ -685,6 +685,7 @@ jobs:
       # The two native workflow-contract tests also run here on both systems, so a workflow edit that breaks them fails
       # ordinary CI instead of first failing the release workflow's Linux Test (desktop).
       # The Windows final-location verifier also runs here, including its real ASAR reader separator regression.
+      # parallel-workspaces.paths.test.ts is here because names in folders differ between git and Windows.
       # Bun's node:http never reports a client that leaves, so the bridge is also bundled and checked under Node.
       - name: Run desktop computer-use tests
         if: ${{ !cancelled() }}
@@ -692,7 +693,7 @@ jobs:
         working-directory: packages/desktop
         run: |
           status=0
-          for file in ./scripts/computer-helper-identity.test.ts ./scripts/computer-overlay-smoke-repeat.test.ts ./scripts/computer-overlay-workflow.test.ts ./scripts/computer-workflow.test.ts ./scripts/verify-computer-helper-windows.test.ts ./test/computer/*.test.ts ./src/main/computer-*.test.ts ./src/main/config-skew.test.ts ./src/main/ipc-security.test.ts ./src/main/keep-awake.test.ts; do
+          for file in ./scripts/computer-helper-identity.test.ts ./scripts/computer-overlay-smoke-repeat.test.ts ./scripts/computer-overlay-workflow.test.ts ./scripts/computer-workflow.test.ts ./scripts/verify-computer-helper-windows.test.ts ./test/computer/*.test.ts ./src/main/computer-*.test.ts ./src/main/config-skew.test.ts ./src/main/ipc-security.test.ts ./src/main/keep-awake.test.ts ./src/main/parallel-workspaces.paths.test.ts; do
             echo "Desktop computer-use test: $file"
             GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000 --only-failures "$file" || status=1
           done
@@ -821,6 +822,40 @@ jobs:
   # The desktop runs the engine's Node bundle in Electron's utility process, while every engine test runs on Bun, so a
   # stray Bun API passes them all and still fails every desktop message ("Bun is not defined", 1.99.99). This boots
   # the bundle under Node and sends one prompt through a Read tool call against a fake model.
+  # turbo has no test task for packages/desktop, and the unit job runs only some of its files: the rest first ran in the
+  # release workflow, which is too late to find a test that fails on GitHub's machines. This is that workflow's own test.
+  desktop:
+    needs: validate-dispatch
+    if: github.event_name != 'workflow_dispatch' || (!inputs.desktop_engine_node && !inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
+    name: desktop (linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install the Electron runtime
+        run: bun packages/desktop/node_modules/electron/install.js
+
+      - name: Run desktop tests
+        working-directory: packages/desktop
+        env:
+          VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+        run: GITHUB_ACTIONS=false bun run test
+
   desktop-engine-node:
     needs: validate-dispatch
     if: github.event_name != 'workflow_dispatch' || (!inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
@@ -934,11 +969,11 @@ jobs:
   engine-windows:
     needs: [validate-dispatch, windows-holder-build]
     if: github.event_name != 'workflow_dispatch' || (!inputs.desktop_engine_node && !inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
-    name: engine (windows, shard ${{ matrix.shard }}/18)
+    name: engine (windows, shard ${{ matrix.shard }}/20)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     runs-on: windows-latest
     defaults:
       run:
@@ -1001,10 +1036,13 @@ jobs:
         # limit in shard 7/12 with every test passing. In green run 44968700872 the twelve shards took 5.3-25.9 min of
         # test time (isolation.test.ts alone 17.7); replaying that run's per-file times over Bun's round-robin gives a
         # largest shard of 20.9 min and a next-largest of 12.5 min at 18 shards. The limit and deadlines stay as they are.
+        # Twenty shards since 26 December 2026: with 788 files, shard 8/18 held isolation.test.ts (18.8 min) and
+        # github.agent-codium.test.ts (9.6 min) and took 40.3 min in run 51903710083. The same replay gives a largest
+        # shard of 27.3 min at 20 shards, and 44.4 min at 19. The limit and deadlines stay as they are.
         timeout-minutes: 45
         working-directory: packages/engine
         # Whole-file shards retain the configured preloads and per-test deadlines; print passes to locate any stall.
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 --shard=${{ matrix.shard }}/18
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 --shard=${{ matrix.shard }}/20
         env:
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ needs.windows-holder-build.outputs.run }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ needs.windows-holder-build.outputs.revision }}
@@ -1024,15 +1062,56 @@ jobs:
   e2e:
     needs: validate-dispatch
     if: github.event_name != 'workflow_dispatch' || (!inputs.desktop_engine_node && !inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
-    name: e2e (${{ matrix.settings.name }})
+    name: e2e (${{ matrix.settings.name }}, shard ${{ matrix.settings.shard }}/${{ matrix.settings.of }})
     strategy:
       fail-fast: false
       matrix:
+        # One worker each. In run 51484442907 six Linux and nine Windows shards took 28 to 49 minutes, and Linux 5/6 hit
+        # the 45-minute limit with tests left. All of them take about 250 and 370 minutes: 28 to 31 minutes a shard here.
+        # Twenty Windows shards since 24 December 2026: of twelve, two with hardly a failure took 41 and 43 minutes, and in
+        # run 51640677517 one of sixteen hit the limit with its last test under way.
+        # Eighteen Linux shards since the same day: in run 51535352986 four of nine hit the limit with 20 to 40 tests left,
+        # and in run 51640677517 one of fourteen took 44 minutes.
+        # The limit stays as it is.
         settings:
-          - name: linux
-            host: ubuntu-24.04
-          - name: windows
-            host: windows-latest
+          - { name: linux, host: ubuntu-24.04, shard: 1, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 2, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 3, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 4, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 5, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 6, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 7, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 8, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 9, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 10, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 11, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 12, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 13, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 14, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 15, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 16, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 17, of: 18 }
+          - { name: linux, host: ubuntu-24.04, shard: 18, of: 18 }
+          - { name: windows, host: windows-latest, shard: 1, of: 20 }
+          - { name: windows, host: windows-latest, shard: 2, of: 20 }
+          - { name: windows, host: windows-latest, shard: 3, of: 20 }
+          - { name: windows, host: windows-latest, shard: 4, of: 20 }
+          - { name: windows, host: windows-latest, shard: 5, of: 20 }
+          - { name: windows, host: windows-latest, shard: 6, of: 20 }
+          - { name: windows, host: windows-latest, shard: 7, of: 20 }
+          - { name: windows, host: windows-latest, shard: 8, of: 20 }
+          - { name: windows, host: windows-latest, shard: 9, of: 20 }
+          - { name: windows, host: windows-latest, shard: 10, of: 20 }
+          - { name: windows, host: windows-latest, shard: 11, of: 20 }
+          - { name: windows, host: windows-latest, shard: 12, of: 20 }
+          - { name: windows, host: windows-latest, shard: 13, of: 20 }
+          - { name: windows, host: windows-latest, shard: 14, of: 20 }
+          - { name: windows, host: windows-latest, shard: 15, of: 20 }
+          - { name: windows, host: windows-latest, shard: 16, of: 20 }
+          - { name: windows, host: windows-latest, shard: 17, of: 20 }
+          - { name: windows, host: windows-latest, shard: 18, of: 20 }
+          - { name: windows, host: windows-latest, shard: 19, of: 20 }
+          - { name: windows, host: windows-latest, shard: 20, of: 20 }
     runs-on: ${{ matrix.settings.host }}
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
@@ -1078,17 +1157,16 @@ jobs:
         run: bunx playwright install chromium
 
       - name: Run app e2e tests
-        run: bun --cwd packages/app test:e2e
+        run: bun --cwd packages/app test:e2e --shard=${{ matrix.settings.shard }}/${{ matrix.settings.of }}
         env:
           CI: true
           # Five browser workers stalled asset loading on both hosted platforms; keep test deadlines intact.
           PLAYWRIGHT_WORKERS: "1"
-        # 474 tests on one worker: Linux 22-27 min; a slow runner projected 33.5 min (4.19 s x 474; job 133204672092 hit 30 at test 431).
-        # Windows 28-40 min; it got 45 after its 304-test suite reached test 303 at the 30-minute cap (run 41263948181).
-        # 45 leaves about 35% over the slowest Linux projection. Individual test deadlines stay intact.
+        # The limit stays as it was for the whole suite: a shard that grows past it needs another shard, not more time.
         timeout-minutes: 45
 
       - name: Build and test the public share viewer
+        if: matrix.settings.shard == 1
         run: bun --cwd packages/app test:e2e:viewer
         env:
           CI: true
@@ -1099,7 +1177,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-${{ matrix.settings.name }}-${{ github.run_attempt }}
+          name: playwright-${{ matrix.settings.name }}-${{ matrix.settings.shard }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 7
           path: |

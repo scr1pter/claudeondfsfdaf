@@ -159,7 +159,7 @@ export const ResearchPlanTool = Tool.define<
           const chosen = options(ctx.messages)
           // With Vector Local's Web access None the scope is the brain and the repository's files, whatever was proposed
           // or chosen.
-          const offline = ResearchRun.offline()
+          const offline = ResearchRun.offline(ctx.sessionID)
           // The user's own sites to prefer and avoid apply in code, whatever the model proposed: those of their config
           // and those they ticked "Always" for on an earlier card, with the format they ticked when the model chose none.
           const kept = yield* preferred(place, lead.id, ctx.extra?.model as Provider.Model | undefined)

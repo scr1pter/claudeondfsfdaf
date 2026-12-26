@@ -1,8 +1,5 @@
-import { Component, For, Match, Show, Switch, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js"
+import { Component, For, Match, Show, Switch, createSignal } from "solid-js"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
-import { usePlatform, type RemoteStatus } from "@/context/platform"
-import { onCodiumChange } from "@/vector-account"
-import { encodeQr, qrPath } from "@/utils/qr/encode"
 import { Card, Page, ToggleRow } from "./parts/page"
 import {
   PHONE_APP_ADDRESS,
@@ -10,10 +7,10 @@ import {
   pairedCountLine,
   pairedSince,
   phoneLine,
-  secondsLeft,
   spacedCode,
   stateLine,
 } from "./remote-model"
+import { useRemote } from "./use-remote"
 import "./settings-v2.css"
 import "./settings-remote.css"
 
@@ -22,61 +19,8 @@ import "./settings-remote.css"
 // (A41); the phone app at remote.vectordev.ai is the other half. vectordev.ai decides from the plan whether this
 // computer may connect, and the relay refuses one over the plan's computer count (S1).
 export const SettingsRemoteV2: Component = () => {
-  const platform = usePlatform()
-  const remote = platform.remote
-  const [status, setStatus] = createSignal<RemoteStatus>()
-  const [problem, setProblem] = createSignal<string>()
-  const [notice, setNotice] = createSignal<string>()
-  const [busy, setBusy] = createSignal(false)
+  const { remote, status, plan, problem, notice, setNotice, busy, act, turn, held, pairing, qr, left } = useRemote()
   const [confirmAll, setConfirmAll] = createSignal(false)
-  const [now, setNow] = createSignal(Date.now())
-  const [plan, { refetch }] = createResource(
-    () => (platform.vectorAccount?.codium ? true : false),
-    () => platform.vectorAccount?.codium?.().catch(() => undefined),
-  )
-
-  onMount(() => {
-    if (!remote) return
-    void remote
-      .status()
-      .then(setStatus)
-      .catch(() => undefined)
-    onCleanup(remote.onChange(setStatus))
-    const clock = setInterval(() => setNow(Date.now()), 1_000)
-    onCleanup(() => clearInterval(clock))
-  })
-  onCleanup(onCodiumChange(() => void refetch()))
-
-  const act = async (work: () => Promise<RemoteStatus | void>, done?: string) => {
-    if (!remote || busy()) return
-    setBusy(true)
-    setProblem(undefined)
-    setNotice(undefined)
-    try {
-      const next = await work()
-      if (next) setStatus(next)
-      if (done) setNotice(done)
-    } catch (cause) {
-      setProblem(cause instanceof Error && cause.message ? cause.message : "Vector could not do that. Try again.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const pairing = () => status()?.pairing ?? { state: "idle" as const }
-  const qr = createMemo(() => {
-    const current = pairing()
-    if (current.state !== "waiting") return undefined
-    try {
-      return qrPath(encodeQr(current.link))
-    } catch {
-      return undefined
-    }
-  })
-  const left = () => {
-    const current = pairing()
-    return current.state === "waiting" || current.state === "confirm" ? secondsLeft(current.expiresAt, now()) : 0
-  }
 
   return (
     <div class="settings-v2-content-root">
@@ -96,7 +40,8 @@ export const SettingsRemoteV2: Component = () => {
                   title="Vector Remote"
                   description="While it is on and a phone is paired, this computer keeps one encrypted connection to Vector's relay."
                   checked={current().enabled}
-                  onChange={(value) => void act(() => remote!.setEnabled(value))}
+                  disabled={held()}
+                  onChange={(value) => void turn(value)}
                 />
                 <p
                   class="settings-remote-state"
@@ -227,7 +172,11 @@ export const SettingsRemoteV2: Component = () => {
                           <ButtonV2
                             variant="outline"
                             disabled={busy()}
-                            onClick={() => void act(() => remote!.unpair(phone.device), `${phone.name} was removed.`)}
+                            onClick={(event: MouseEvent) => {
+                              // The next phone moves under the pointer: a double click must not remove it too.
+                              if (event.detail > 1) return
+                              void act(() => remote!.unpair(phone.device), `${phone.name} was removed.`)
+                            }}
                           >
                             Remove
                           </ButtonV2>

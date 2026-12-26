@@ -52,6 +52,7 @@ type HttpError = {
   type: "http-error"
   status: number
   body: unknown
+  headers?: Record<string, string>
 }
 
 export type Item = Sse | HttpError
@@ -461,6 +462,7 @@ const reset = Effect.fn("TestLLMServer.reset")(function* (item: Sse) {
 function fail(item: HttpError) {
   return HttpServerResponse.text(JSON.stringify(item.body), {
     status: item.status,
+    headers: item.headers,
     contentType: "application/json",
   })
 }
@@ -519,6 +521,15 @@ export class Reply {
 
   toolCalls() {
     this.#finish = "tool_calls"
+    this.#hang = false
+    this.#error = undefined
+    this.#reset = false
+    return this
+  }
+
+  // A finish reason as the server words it, such as "eos", which is not one of the standard ones.
+  finish(reason: string) {
+    this.#finish = reason
     this.#hang = false
     this.#error = undefined
     this.#reset = false
@@ -585,11 +596,12 @@ export function reply() {
   return new Reply()
 }
 
-export function httpError(status: number, body: unknown): Item {
+export function httpError(status: number, body: unknown, headers?: Record<string, string>): Item {
   return {
     type: "http-error",
     status,
     body,
+    headers,
   }
 }
 

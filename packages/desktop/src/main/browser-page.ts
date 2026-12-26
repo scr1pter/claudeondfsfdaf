@@ -605,6 +605,75 @@ export async function pressHeld(win: Window, ref: string, before: ClickPoint, po
   return press?.up === true && before.ok && now.ok && now.hit && now.x === before.x && now.y === before.y
 }
 
+/**
+ * Holds what a page's script may do with a click as its leave and what reaches past the page: print, which opens the
+ * system's dialog and stops the page until somebody answers it, and execCommand's copy and cut, which change the user's
+ * clipboard and ask nobody (navigator.clipboard asks, and is refused). It runs in the page's own world, before its
+ * scripts in every document, and again with the same key to hold or free the page, which never learns that key. What the
+ * page tried meanwhile is kept with its other dialogs and errors (PAGE_ISSUE_HOOK). The user's own copy keys and menu
+ * come by none of this.
+ */
+export function holdPage(win: Window, key: string, held: boolean): void {
+  type Held = Window & {
+    readonly __vectorHold?: (given: string, held: boolean) => void
+    __vectorAgentDialogs?: unknown[]
+    __vectorAgentIssues?: unknown[]
+    readonly Document: typeof Document
+  }
+  const page = win as Held
+  if (page.__vectorHold) return page.__vectorHold(key, held)
+  const state = { held }
+  // Taken before the page's scripts, which could replace them to get at what they are given.
+  const { apply } = Reflect
+  const { toLowerCase } = String.prototype
+  const { print } = win
+  const { execCommand } = page.Document.prototype
+  const keep = (list: "__vectorAgentDialogs" | "__vectorAgentIssues", entry: unknown) => {
+    try {
+      // A frame's goes to its page, which the report reads. One of another site has no way there.
+      const top = win.top as Held
+      top[list] = [...(top[list] ?? []), entry].slice(-20)
+    } catch {}
+  }
+  Object.defineProperty(win, "__vectorHold", {
+    value: (given: string, next: boolean) => {
+      if (given === key) state.held = next
+    },
+  })
+  win.print = () => {
+    if (!state.held) return apply(print, win, [])
+    keep("__vectorAgentDialogs", {
+      type: "print",
+      message: "",
+      url: win.location.href,
+      at: new Date().toISOString(),
+    })
+  }
+  page.Document.prototype.execCommand = function (this: Document, command: string, ui?: boolean, value?: string) {
+    // Read once: a page may give an object that names another command the next time.
+    const name = `${command}`
+    const read = apply(toLowerCase, name, [])
+    if (!state.held || (read !== "copy" && read !== "cut")) return apply(execCommand, this, [name, ui, value])
+    keep(
+      "__vectorAgentIssues",
+      "The page tried to change the clipboard. Vector never lets a page do that for a step of its own.",
+    )
+    return false
+  }
+}
+
+/**
+ * Whether the browser draws the page now: it is not hidden, and two frames come within `ms`. Chromium drops the clicks
+ * and keys sent to a page it does not draw, never finishes a smooth scroll there and has no picture of it to give.
+ */
+export function drawn(win: Window, ms: number) {
+  return new Promise<boolean>((resolve) => {
+    if (win.document.visibilityState === "hidden") return resolve(false)
+    win.setTimeout(() => resolve(false), ms)
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve(true)))
+  })
+}
+
 /** Clicks a ref with the DOM's own click, when trusted input at its centre would land on something else. */
 export function clickElement(win: Window, ref: string) {
   const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(ref)
@@ -786,13 +855,15 @@ export type Focus =
  * Focuses a ref for the visible browser's typing (typeRef, and type, which binds its selector to a ref): a text-like
  * field, a text area or an editable element, never a credential field, a file field, a button or a disabled or
  * read-only field, and selects what it holds, so typing replaces it. `isCredentialField` is passed in, as
- * browser-credential-field.ts defines it; `name` is how the refusals name the target (the ref by default).
+ * browser-credential-field.ts defines it; `name` is how the refusals name the target (the ref by default). With `look` it
+ * only answers whether it would, and leaves the page as it is.
  */
 export function focusField(
   win: Window,
   ref: string,
   isCredentialField: (field: Field) => boolean,
   name: string = ref,
+  look = false,
 ): Focus {
   const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(ref)
   if (!element || !element.isConnected)
@@ -825,6 +896,7 @@ export function focusField(
     }
   if ((element as HTMLInputElement).disabled || (element as HTMLInputElement).readOnly)
     return { ok: false, reason: `${name} is disabled or read-only, so nothing can be typed into it.` }
+  if (look) return { ok: true }
   element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
   ;(element as HTMLElement).focus()
   if (field) {

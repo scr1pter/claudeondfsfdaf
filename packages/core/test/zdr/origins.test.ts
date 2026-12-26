@@ -267,4 +267,16 @@ describe("ZdrOrigins.authOnly", () => {
     expect(ZdrOrigins.isAuthOnly(undefined)).toBe(false)
     expect(ZdrOrigins.isAuthOnly("fetch")).toBe(false)
   })
+
+  test("a held call takes the fetch named for a provider's own, and any other fetch is its own", () => {
+    const plain = ZdrOrigins.authOnly(async (input: RequestInfo | URL) => fetch(input))
+    const socket = ZdrOrigins.withHeld(async (input: RequestInfo | URL) => fetch(input), plain)
+    expect(ZdrOrigins.heldFetch(socket)).toBe(plain)
+    // The transport itself is not branded by it.
+    expect(ZdrOrigins.isAuthOnly(socket)).toBe(false)
+    expect(ZdrOrigins.heldFetch(plain)).toBe(plain)
+    const other = async (input: RequestInfo | URL) => fetch(input)
+    expect(ZdrOrigins.heldFetch(other)).toBe(other)
+    expect(ZdrOrigins.heldFetch(undefined)).toBeUndefined()
+  })
 })

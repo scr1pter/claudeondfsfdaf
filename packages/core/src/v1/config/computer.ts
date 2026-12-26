@@ -1,5 +1,6 @@
 export * as ConfigComputerV1 from "./computer"
 
+import { Hands } from "@vectordevai/schema/hands"
 import { Schema } from "effect"
 import { NonNegativeInt, PositiveInt } from "../../schema"
 
@@ -17,7 +18,7 @@ const WindowsApp = Schema.Union([
 // Keep omitted keys absent so one managed source does not replace another's explicit policy with defaults.
 export const Info = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean).annotate({
-    description: "Company switch for computer use (default: true). Enabling it does not grant the user's consent.",
+    description: `Company switch for ${Hands.NAME} (default: true). Enabling it does not grant the user's consent.`,
   }),
   default_app_access: Schema.optional(Schema.Literals(["ask", "deny"])).annotate({
     description:

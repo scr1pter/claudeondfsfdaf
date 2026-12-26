@@ -1,0 +1,356 @@
+/*
+ * The cloud computer in the Signature shell (U49; Codium board, view=watch and view=control): the bar above the message
+ * box, then the pane beside the chat. The violet edge marks everything the computer Vector runs for you is doing;
+ * dashed means the person has it.
+ */
+
+/* ---- The bar ---- */
+
+html[data-shell="signature"] [data-vxs-cloud="bars"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+/* The legacy v2 sheets draw small text a pixel higher than the boards do (docks.css). */
+html[data-shell="signature"] [data-vxs-cloud],
+html[data-shell="signature"] [data-vxs-cloud] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 6px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid rgba(146, 116, 236, 0.5);
+  border-radius: 12px;
+  background: rgba(146, 116, 236, 0.07);
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"][data-control] {
+  border-style: dashed;
+}
+
+/* An ended plan's kept files: nothing runs. */
+html[data-shell="signature"] [data-vxs-cloud="bar"][data-quiet] {
+  border-color: var(--vxs-hairline-strong);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"] [data-slot="text"] {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"][data-control] [data-slot="text"] {
+  flex-basis: 100%;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"] [data-slot="title"] {
+  overflow: hidden;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What Vector needs is a sentence: all of it shows. */
+html[data-shell="signature"] [data-vxs-cloud="bar"][data-needs] [data-slot="title"] {
+  white-space: normal;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"] [data-slot="meta"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"] [data-slot="error"] {
+  color: var(--vxs-diff-del);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bar"] [data-slot="actions"] {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-cloud="bar"][data-vxs-cloud] [data-component="vxs-button"] {
+  border-radius: 7px;
+}
+
+/* Watch keeps its place when it is pressed: its edge is there, unseen, before. */
+html[data-shell="signature"] [data-vxs-cloud="bar"] [data-component="vxs-button"][data-slot="watch"] {
+  border-width: 1px;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bars"] [data-slot="jobs"] {
+  align-self: flex-start;
+  margin: 0 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--vxs-accent-text);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: rgba(182, 159, 247, 0.5);
+  text-underline-offset: 2px;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-cloud="bars"] [data-slot="jobs"]:hover {
+  color: #d2c4fb;
+}
+
+/* ---- The pane's chip in the strip: the orbit stands in the glyph's place while Vector works ---- */
+
+html[data-shell="signature"]
+  [data-vxs-part="panel-chip"]
+  [data-slot="tab"]:has([data-pane="cloud-computer"]):has([data-vxs-part="pane-badge"]) {
+  [data-pane="cloud-computer"] {
+    display: none;
+  }
+
+  [data-vxs-part="pane-badge"] {
+    display: grid;
+    place-items: center;
+    order: -1;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+/* ---- The pane ---- */
+
+html[data-shell="signature"] [data-vxs-cloud="pane"] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--vxs-main);
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-cloud="pane"] > [data-slot="toolbar"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+
+  [data-slot="glyph"] {
+    display: grid;
+    flex: none;
+    place-items: center;
+    color: var(--vxs-icon);
+  }
+
+  [data-slot="name"] {
+    flex: none;
+    font-weight: 500;
+    color: var(--vxs-text);
+  }
+
+  [data-slot="status"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-slot="size"] {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    box-sizing: border-box;
+    height: 16px;
+    padding: 0 6px;
+    border: 1px solid var(--vxs-hairline-strong);
+    border-radius: 8px;
+    font-size: 11px;
+    line-height: 14px;
+  }
+
+  [data-slot="fill"] {
+    flex: 1;
+    min-width: 8px;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-cloud="pane"] > [data-slot="bar"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  background: var(--vxs-raised);
+  box-shadow:
+    inset 0 1px 0 rgba(165, 140, 242, 0.6),
+    inset 0 -1px 0 var(--vxs-hairline);
+
+  &[data-control] {
+    box-shadow:
+      inset 0 1px 0 rgba(226, 171, 87, 0.6),
+      inset 0 -1px 0 var(--vxs-hairline);
+  }
+
+  [data-slot="mark"] {
+    display: grid;
+    flex: none;
+    place-items: center;
+    color: var(--vxs-running);
+  }
+
+  &[data-control] [data-slot="mark"] {
+    color: var(--vxs-text-2);
+  }
+
+  [data-slot="line"] {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-slot="step"] {
+    color: var(--vxs-text);
+  }
+
+  [data-component="vxs-button"][data-kind="primary"] {
+    padding: 0 10px;
+    font-weight: 600;
+  }
+
+  [data-slot="stop"] {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+
+    &:hover {
+      background: var(--vxs-row-hover);
+    }
+
+    &[data-disabled] {
+      opacity: 0.4;
+      pointer-events: none;
+    }
+
+    > span {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--vxs-text);
+    }
+  }
+}
+
+html[data-shell="signature"] [data-vxs-cloud="pane"] > [data-slot="space"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 16px 28px 40px;
+  overflow: hidden;
+  background: var(--vxs-terminal);
+
+  [data-slot="screen"] {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    background: linear-gradient(160deg, #27232f 0%, #18171c 58%, #1c1722 100%);
+    color: #ecebef;
+
+    &[data-has] {
+      outline: 1.5px solid rgba(165, 140, 242, 0.7);
+      outline-offset: 3px;
+    }
+
+    &[data-has="person"] {
+      outline: 1.5px dashed rgba(226, 171, 87, 0.6);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--vxs-focus);
+    }
+  }
+
+  /* Where the native view stands: inside the frame's edge. */
+  [data-slot="view"] {
+    position: absolute;
+    inset: 0;
+  }
+
+  [data-slot="message"] {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 24px;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  [data-slot="title"] {
+    font: 500 13px/18px var(--vxs-font-ui);
+  }
+
+  [data-slot="detail"] {
+    color: #a9a7b0;
+  }
+
+  [data-slot="message"] [data-component="vxs-button"] {
+    margin-top: 8px;
+  }
+
+  [data-slot="under"] {
+    flex: none;
+    margin-top: 14px;
+    font-size: 11px;
+    line-height: 14px;
+    font-variant-numeric: tabular-nums;
+    color: var(--vxs-text-3);
+    text-align: center;
+  }
+}

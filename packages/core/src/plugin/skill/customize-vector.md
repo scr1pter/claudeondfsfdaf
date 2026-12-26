@@ -393,8 +393,8 @@ tokens support `{env:VAR}` interpolation (and `{file:path}`); the shell-style
 ```json
 "permission": {
   "edit": "deny",
-  "bash": { "git *": "allow", "rm *": "deny", "*": "ask" },
-  "external_directory": { "~/secrets/**": "deny", "*": "allow" }
+  "bash": { "*": "ask", "git *": "allow", "rm *": "deny" },
+  "external_directory": { "*": "allow", "~/secrets/**": "deny" }
 }
 ```
 

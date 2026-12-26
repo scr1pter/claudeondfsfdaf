@@ -2,29 +2,23 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { Global } from "@vectordevai/core/global"
 import { ServerAuth } from "../../src/server/auth"
 import { Server } from "../../src/server/server"
-import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { disposeAllInstances, resetPromptTrust, tmpdir } from "../fixture/fixture"
 
-// The held prompt files over a real listener with an owner and an invited guest, as the app's banner reads them: the
+// The held prompt files over a real listener with the owner and a request marked as a guest's, as the app's banner reads them: the
 // owner sees the global prompt files that changed since they last approved them and approves them; a guest can do
 // neither, since the paths are the owner's and approving loads what an agent may have written.
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 // A global command the owner never approved, as an interpreter the guard does not read would write it.
 const planted = path.join(Global.Path.config, "commands", "prompt-trust-route.md")
 
@@ -32,14 +26,12 @@ let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
 
 beforeAll(async () => {
+  // What an earlier file's instances recorded, a settings file that is gone since, would be held here.
+  resetPromptTrust()
   shared = await tmpdir({ git: true, trusted: true, config: { formatter: false, lsp: false } })
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"

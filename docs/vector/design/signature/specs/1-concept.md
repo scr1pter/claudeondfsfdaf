@@ -45,10 +45,10 @@ Home is retired. Its jobs move into the sidebar, and "/" becomes a calm empty st
 
 ## 3. Layout at a glance
 
-Mac, 1280 x 800, dark theme, flush frame (the default), sidebar expanded to 264 px, with one session open.
+Mac, 1280 x 800, dark theme, flush frame (the default), sidebar expanded to 383 px, with one session open.
 
 ```
-x0                          264                                                    1280
+x0                          383                                                    1280
 +---------------------------+------------------------------------------------------+ y0
 | o o o  [|]  <  >   [◇|▤]  |  Warn on review model evidence v     +318 −32 ⌨ ▤ ↗  |  44 chrome / header
 |  ✎  New session           |------------------------------------------------------|  (header hairline only once scrolled)
@@ -58,7 +58,10 @@ x0                          264                                                 
 |  ⋯  More                  |                                                      |
 | .=Live 4==============v.  |  <- 1 px Vector-gradient top edge (static)           |
 | | ◆ Fix Codium P8 CI [Review]                                                      |
+| |   Wants to run pnpm i…   |                                                      |
 | | ◌ Recheck keyboard f… 12m|                                                      |
+| |  ╰• ◌ Swarm worker 2 +142 −18                                                    |
+| |  ╰• ✓ Review: Hands W… 12m|                                                      |
 | | ◌ Vectorscope review…◎ 1m|                                                      |
 | | ◌ Reproduce Windows… ☁ 4m|                                                      |
 | '-------------------------'|                                                      |
@@ -66,16 +69,12 @@ x0                          264                                                 
 |     Release 1.99.114 ch… 1d|                                                     |
 |  ▭ This Mac •          +  |                                                      |
 |  [V] vector  main       4 |                                                      |
-|   ◌ Recheck keyboard fo… 12m                                                      |
-|    ╰• ◌ Swarm worker 2 +142 −18                                                   |
-|    ╰• ✓ Review: Hands Wi… 12m                                                     |
 |  ▐✓ Warn on review mode… +318 −32▌ (selected pill)                                |
 |   × Give the packaging d…  2h|   .----------------------------------------------. |
 |     Checks failed · 3     |   | +  Reply, @ for files, / for commands   🎙 [↑] | |  composer, radius 14
 |   Shorten Windows instal… • 3h '----------------------------------------------' |
 |  [C] vector-codium  codium|   ▭ This Mac · [V] vector v · scope-evidence v      |  chips row (left: where)
-|   ◆ Fix Codium P8 CI    2m|              Auto v · Balanced · Manual · ◔ 64%     |  (right: how)
-|     Wants to run pnpm i…  |                                                      |
+|   1 in Live               |              Auto v · Balanced · Manual · ◔ 64%     |  (right: how)
 |  [H] vector-hands       5 |                                                      |
 |  [V] vectordev.ai       2 |                                                      |
 |  ☁ Cloud computer •    +  |                                                      |
@@ -116,7 +115,7 @@ The row is `-webkit-app-region: drag`. Every control inside it is `no-drag`. All
   - Two 26 x 22 segments, inset 2, radius 6. Glyphs are Vector's own `mode-agent` (the chip glyph) and `mode-editor` (file tree).
   - The active segment is filled `--vxs-seg-active` with its icon in `--vxs-text`. The inactive icon is `--vxs-text-3`.
   - Tooltips: "Agent ⌘⇧E" and "Editor ⌘⇧E". The highlight slides between segments in 140 ms.
-- At the minimum width of 236 the switch starts at x 172, leaving a 10 px gap after Forward, which ends at 162. That gap sets the minimum width.
+- At the minimum width of 228 the switch starts at x 164, leaving a 2 px gap after Forward, which ends at 162. That gap sets the minimum width.
 
 **Windows**
 - A 28 x 28 app-menu button at x 8 showing the monochrome Vector chip mark. It opens the existing `WindowsAppMenu`.
@@ -159,7 +158,7 @@ Shown only while something is live, with 12 px of space above it.
 #### D. Pinned (shown only when not empty)
 - Header row, 24 tall: "Pinned" at 12/16 weight 600 in `--vxs-text-3`, at x 18.
 - Up to 8 pinned sessions or projects from any host. Rows from a host other than This Mac carry a 12 px host badge in the meta slot.
-- Drag to reorder. A pinned row also stays in its own project group.
+- Drag to reorder. A pinned row also stays in its own project group. While Live draws the session, its row is in Live only, not here and not in the project (4.3).
 
 #### E. Host groups
 There is one group per host, in a fixed order:
@@ -207,6 +206,7 @@ Host order never changes because of activity. The user can drag hosts to reorder
 **Grouping options**
 - **Status:** sections Needs you / Running / Ready to review / Done / Idle, each with a count. Order inside each section is stable (by start time).
 - **Recent:** a flat list with date sub-headers: Today / Yesterday / This week / Older.
+- In every grouping, a session that Live draws is left out of the list (4.3). The counts still include it.
 - Parent/child nesting is kept in every grouping.
 
 #### F. Projects and sessions (inside each host)
@@ -228,12 +228,13 @@ Host order never changes because of activity. The user can drag hosts to reorder
 - Projects are collapsed by default, except the project of the open session and any project with live work.
 
 **Sessions under a project**
-- Shown: the 6 most recent, plus every session that is running, needs you, unread or failed.
+- Shown: the 6 most recent, plus every session that is running, needs you, unread or failed. The ones Live draws are in Live instead (4.3).
+- When all of a project's shown rows are in Live and there is no "Show N more" row, the project shows one quiet row, "1 in Live" (26 tall, 12/16 in `--vxs-text-3`, at x 42). Pressing it moves the focus to that project's first row in Live.
 - Then a "Show N more" row: 26 tall, 12/16 in `--vxs-text-3`, at x 42.
 - At the end of each host group, "View all" opens All sessions / Archived in the stage. That view keeps the Today / Yesterday / Older groups and is virtualised.
 - A session is archived automatically when its pull request merges. The archive can be undone from Archived.
 
-**Session row anatomy** (default density, sidebar width W = 264)
+**Session row anatomy** (default density, sidebar width W = 383)
 - **Pill:** x 8 to W − 8, radius 7. Height 28 on one line, 44 on two lines.
 - **Status slot:** 16 x 16 at x 18, with the glyph centred at x 26 (see 7.10).
 - **Title:** at x 42, 13/18 weight 400.
@@ -311,9 +312,10 @@ The Hands, Cloud computer and Done by Morning sources each sit behind their own 
   - "Live" at 12/16 weight 600 in `--vxs-text-2`.
   - The count, 6 px after it, at 11/14 tabular in `--vxs-text-3`.
   - A 24 x 24 collapse chevron at the right. Collapsed, the card shows only its header, with the diamond count when anything needs you.
-- **Items:** row height (28 by default), at most **4** visible, then "+N more" (24 tall, 12/16 in `--vxs-text-3`), which opens Search filtered to Live.
+- **Items:** row height (28 by default; 44 when a needs-you row shows its request on a second line), at most **4** visible, then "+N more" (24 tall, 12/16 in `--vxs-text-3`), which opens Search filtered to Live.
   - Status glyph in the 16 px slot.
   - Title at 13/18, coloured by the same rules as session rows.
+  - An agent session is its own row, moved here whole: the second line, the selected pill, its child rows with their connector (the ones the tree would list, at most 3, then "+N more"), the hover buttons and the `⋯` menu.
   - Trailing:
     - for kinds other than agent sessions, a 12 px **kind glyph** in `--vxs-text-3`: `vectorscope`, `hands-task`, `host-cloud`, `automation` or `workflow`;
     - then the elapsed time (11/14 tabular).
@@ -329,9 +331,14 @@ The Hands, Cloud computer and Done by Morning sources each sit behind their own 
   - Inline Approve, Retry, Watch / Take over and Stop all are **not in v1**. They are listed as a later option (section 13) that needs a separate safety review.
 - **Height stability:**
   - The header count updates immediately.
-  - Inserting or removing items is deferred while the pointer is pressed in the sidebar or hovering over the tree. Deferred changes apply 400 ms after the pointer leaves, or after at most 3 s.
+  - Inserting or removing items is deferred while the pointer is pressed in the sidebar or hovering over the tree. Deferred changes apply 400 ms after the pointer leaves, or after at most 3 s; an open row menu holds them until it closes.
+  - The same goes for an item's child rows, its "+N more" and any row's second line. A status changes at once: a row that starts to need you shows the diamond, and what it asks for when the hold ends. An archived row goes at once.
   - Re-sorting happens at most every 500 ms.
-- **Duplication:** live sessions also stay in their project tree with the same glyph. Live is the summary; the tree is where the session lives.
+- **Listed once** (decided by the owner, 2026-12-22): a session that Live draws is in the expanded sidebar once. Its row is in Live and nowhere else: not in its project, not in Pinned, not in the Status or Recent groups. When it stops being live, it is back at its own place. (A pinned session that is not live is still in Pinned and in its project, 4.2 D.)
+  - Only the rows Live draws leave the list. Sessions under "+N more" stay in their project, and with Live collapsed every row is back in the list.
+  - The counts on projects and hosts do not change: they still include the sessions in Live.
+  - ↑ and ↓, and the shortcuts for the next and previous session, follow the rows as drawn.
+  - The rail, the Live pill and its popover do not change. A Vectorscope review and other live items that are not sessions stay as they are.
 - **Hidden sidebar:** Live moves to the stage header as the **Live pill** (see 8.1).
 - **System echo:**
   - The macOS Dock badge (`app.setBadgeCount`) and the Windows taskbar overlay icon show the needs-you count.
@@ -700,10 +707,10 @@ Settings › Appearance and View options › Density. Density never changes sile
 | Comfortable | 32 | 50 | 34 | 14/20 | 12/16 |
 
 ### 5.7 Sidebar width
-- **Expanded:** default 264, resizable from 236 to 360.
+- **Expanded:** 383 (owner, 2026-12-22), whatever the text in it. Resizable from 228 to 460.
   - The resize handle is a 6 px hit area centred on the edge line. On hover the line becomes `--vxs-focus` at 60%.
-  - Double-clicking the handle resets the width to 264.
-  - The width is stored per viewer. Migrate `vector.navigation-width.v1`, clamped into 236–360, then save as `vector.sidebar.width.v2`.
+  - Double-clicking the handle resets the width to 383.
+  - The width is stored per viewer. Migrate `vector.navigation-width.v1`, clamped into 228–460, then save as `vector.sidebar.width.v2`.
 - **Collapsed:** 0 by default. The optional slim rail is 52 wide (8.2).
 - **Stage minimum:** the stage never drops below 420. If it would, the sidebar hides.
 
@@ -802,7 +809,7 @@ Under `prefers-reduced-motion: reduce`, every transition becomes an 80 ms opacit
 | **Hover** (row) | Fill `--vxs-row-hover`. Title and icon turn `--vxs-text`. The meta slot swaps to Archive and `⋯` (24 x 24). Verb rows show their shortcut in `--vxs-text-3`. Project tiles become chevrons; host glyphs become chevrons. The title never moves. Pointer cursor: off by default (setting). |
 | **Selected** | Inset pill `--vxs-row-selected`, radius 7, never full-bleed, no side bar. Title in `--vxs-text`, meta in `--vxs-text-2`. A selected child also turns its connector node to `--vxs-text`. `aria-selected="true"`, and `aria-current="page"` for the open session. Selection takes priority over hover. |
 | **Window inactive** | The native material flattens (`followWindow`, and Mica's own behaviour). The selected pill becomes `--vxs-row-selected-inactive`. Status glyphs keep their colours. The orbit pauses after 10 s unfocused. |
-| **Running** | Orbit glyph. The item is in Live. The stage header shows "Agent working". A collapsed parent or project rolls it up. The title stays `--vxs-text-row` unless selected. The meta shows a live relative time. |
+| **Running** | Orbit glyph. The session is in Live, not in its project, while Live draws it (4.3). The stage header shows "Agent working". A collapsed parent or project rolls it up. The title stays `--vxs-text-row` unless selected. The meta shows a live relative time. |
 | **Needs approval / input** | Diamond glyph, title in `--vxs-text`, two-line row with the request in `--vxs-text-2`. First in Live, with the Review pill. Dock / taskbar badge count, one OS notification when unfocused, phone alert, one arrival flash. ⌘⇧J jumps to it. Resolved items leave Live within 300 ms, with a 120 ms fade. |
 | **Unread** | A session that finished while you were elsewhere: trailing 6 px dot and title in `--vxs-text`. Cleared **when the session is opened**, or with Mark as read / Mark all read. It never clears passively. |
 | **Ready to review** | Check-ring glyph. The meta shows the diff when there is one. |
@@ -849,7 +856,7 @@ Turned on in Settings › Appearance › "When the sidebar is hidden: Hide compl
 |---|---|
 | ≥ 1100 | Sidebar and side panel both docked |
 | 900–1099 | Sidebar docked. The side panel opens as an overlay from the right (menu shadow, no scrim) whenever the transcript would fall below 560 |
-| 640–899 | The sidebar follows the collapsed setting (hidden or rail). ⌘B opens it as an **overlay drawer**: 264 wide, solid `--vxs-sidebar`, drawer shadow, `--vxs-scrim`. It closes on Esc, on selecting a row, or on a click on the scrim |
+| 640–899 | The sidebar follows the collapsed setting (hidden or rail). ⌘B opens it as an **overlay drawer**: 383 wide, solid `--vxs-sidebar`, drawer shadow, `--vxs-scrim`. It closes on Esc, on selecting a row, or on a click on the scrim |
 | 560–639 | As above. In addition, the chips wrap to two lines, header actions collapse into `⋯`, and the Live pill shows counts only |
 
 ### 7.4 Phone drawer (phone remote page, viewport < 600)
@@ -938,7 +945,7 @@ Otherwise it returns `'vibrancy'` on Mac and `'mica'` on Windows. Battery power 
 | L3 | Composer: `--vxs-raised` plus border, highlight and shadow |
 | L4 | Menus, popovers, palette, tooltips, drawer: opaque with shadows, portalled to `#vector-overlay-root` |
 
-Grid: `.vxs-shell { display: grid; grid-template-columns: var(--vxs-sb-w, 264px) minmax(0,1fr) auto; height: 100dvh; }`.
+Grid: `.vxs-shell { display: grid; grid-template-columns: var(--vxs-sb-w, 383px) minmax(0,1fr) auto; height: 100dvh; }`.
 
 Collapse:
 - Set `--vxs-sb-w: 0px` once at the start.
@@ -1084,7 +1091,7 @@ All per viewer, in localStorage, with every access wrapped in try/catch.
 
 ## 9. Exact mockup content
 
-The mockup shows the target state after the Hands, Codium and VectorScope merges: dark theme, flush frame, Mac, 1280 x 800, default density, sidebar at 264 px. There are no personal names; the account row says "You".
+The mockup shows the target state after the Hands, Codium and VectorScope merges: dark theme, flush frame, Mac, 1280 x 800, default density, sidebar at 383 px. There are no personal names; the account row says "You".
 
 ### 9.1 Sidebar, top to bottom
 1. **Chrome:** traffic lights · sidebar toggle · Back (enabled) · Forward (disabled) · Agent | Editor, with Agent active.
@@ -1103,25 +1110,27 @@ The mockup shows the target state after the Hands, Codium and VectorScope merges
    | 3 | ◌ running | Vectorscope review · PR #2184 | `vectorscope` glyph, `1m` |
    | 4 | ◌ running | Reproduce Windows packaging limit | `host-cloud` glyph, `4m` |
 
+   - Under item 1, on its second line: "Wants to run pnpm install --frozen-lockfile".
+   - Under item 2, its two children:
+     - ╰• ◌ Swarm worker 2, running, `+142 −18` (node dot in the running colour)
+     - ╰• ✓ Review: Hands Windows fixes, ready to review, `12m` (node dot in the ready colour)
+
 4. **Pinned:** Release 1.99.114 checklist (done, no glyph), `1d`.
 5. **This Mac** (green dot; `+` visible).
    - **[V violet] vector**: no branch chip; meta `4`; expanded.
-     - ◌ Recheck keyboard focus across menu reads, running, `12m`. Expanded parent with two children:
-       - ╰• ◌ Swarm worker 2, running, `+142 −18` (node dot in the running colour)
-       - ╰• ✓ Review: Hands Windows fixes, ready to review, `12m` (node dot in the ready colour)
      - ✓ **Warn on review model evidence**, ready to review, `+318 −32`. **Selected, and the open session.**
      - × Give the packaging dry-run a Windows-sized limit, failed, `2h`. Line 2: "Checks failed · 3".
      - Shorten Windows installer progress copy, done and unread (trailing dot), `3h`.
      - "Show 7 more"
    - **[C teal] vector-codium**: branch chip `codium`; meta `◆ 1`; expanded.
-     - ◆ Fix Codium P8 CI, needs you, `2m`. Line 2: "Wants to run pnpm install --frozen-lockfile".
+     - "1 in Live": its only session, Fix Codium P8 CI, is in Live.
    - **[H ochre] vector-hands**: branch chip `hands`; collapsed; meta `5`.
    - **[V steel] vectordev.ai**: collapsed; meta `2`.
 6. **Cloud computer** (`host-cloud`, green dot, `+`):
    - **Morning queue** (sub-group label, 12/16 weight 600 in text-3), count `1`:
      - ◌ dashed: Upgrade Astro on vectordev.ai, queued, `6:00`.
    - **[V violet] vector**:
-     - ◌ Reproduce Windows packaging limit, running, `4m`.
+     - "1 in Live": Reproduce Windows packaging limit is in Live.
 7. **Footer:** (Y) You · Codium Max [Founding] · `?` · gear. There is no update row in the default mockup. A variant shows "Restart to update to 1.99.114".
 
 ### 9.2 Stage header
@@ -1246,7 +1255,7 @@ None of these is borrowed: another product's name, logo, icon set, palette (no w
 | Token namespace | Column extended `--vx-*` and redefined `--vx-stage` (45 uses) | **New `--vxs-*` under `html[data-shell="signature"]`** | No leaks into other branches (fit judge) |
 | Automations | Column: a new page | **Existing modal in v1** | Less scope |
 | Unread clearing | Signature: after 1.5 s on screen | **When the session is opened**, or via Mark as read | Usability judge |
-| Sidebar width | 256, 264 or 264; minimum 220 / 228 / 232 | **264 default, 236–360** | 236 is the smallest width at which the chrome row fits without collision |
+| Sidebar width | 256, 264 or 264; minimum 220 / 228 / 232 | **383 default, 228–460** | Owner, 2026-12-22: 383, so titles have room. 228 is the smallest width at which the chrome row fits without collision |
 | Keyboard and AT model | Partial in Signature and Card | **Column's:** role=tree, roving tabindex, F6 cycling, ⌘⇧J, aria-description, polite live region | Usability judge graft |
 | Coordinated runs | Only in More | **One Live item each, with a child count**; setup stays in More | Fit judge gap |
 
@@ -1259,7 +1268,7 @@ None of these is borrowed: another product's name, logo, icon set, palette (no w
 3. **⌘B:** rebind it from the Home toggle to show/hide the sidebar.
 4. **Inline Approve in Live:** add it in a later release after a separate safety review. It would apply only to a single permission request with a default, never anything ambiguous.
 5. **Model chip label:** the mockup shows "Auto"; the real list comes from Vector's model picker.
-6. **Duplication:** live sessions appear in both Live and their project tree. The alternative is to remove them from the tree while they are live, which hides their context.
+6. **Duplication:** decided by the owner on 2026-12-22. A session is listed once: in Live while Live draws it, otherwise at its own place (4.3).
 7. **Palette cast:** the faint violet cast is a single token change if the owner prefers pure neutral or warm.
 
 ## 14. Risks

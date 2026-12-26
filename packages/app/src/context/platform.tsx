@@ -1,5 +1,5 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
-import type { AsyncStorage, SyncStorage } from "@solid-primitives/storage"
+import type { AsyncStorage, PersistenceSyncAPI, SyncStorage } from "@solid-primitives/storage"
 import type { Accessor } from "solid-js"
 import type { DesktopMenuAction } from "../desktop-menu"
 import type { ServerConnection } from "./server"
@@ -34,6 +34,16 @@ type DesktopOS = "macos" | "windows" | "linux"
  */
 export type PhoneAlertsPlatform = {
   send(alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }): Promise<{ sent: boolean }>
+}
+
+/**
+ * Which of Codium's 80% usage alerts this computer has sent, kept by the desktop's main process for every window and
+ * across restarts. `claim` is true for the one window that may send the alert `key` names; `release` gives back one that
+ * did not go.
+ */
+export type UsageAlertsPlatform = {
+  claim(key: string): Promise<boolean>
+  release(key: string): Promise<void>
 }
 
 /** Vector Remote on this computer, as the desktop's main process reports it (WP A41; Settings → Remote is A42). */
@@ -81,6 +91,15 @@ export type RemotePlatform = {
   /** Whether a phone started a session's turn or the review that raised this ask. */
   isPhoneTurn(sessionIDs: string[], review?: RemoteReviewAsk): Promise<boolean>
   onChange(callback: (status: RemoteStatus) => void): () => void
+}
+
+/** What the desktop window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+
+export type WindowMaterialPlatform = {
+  /** Says what the page wants. The answer comes through `onChange`, and again whenever the window changes by itself. */
+  set(design: { signature: boolean; translucent: boolean }): Promise<void>
+  onChange(callback: (material: WindowMaterial) => void): () => void
 }
 
 export type EverywherePreferencesPlatform = {
@@ -172,6 +191,37 @@ export type OpsPlatform = {
   merge(input: OpsMergeRequest): Promise<{ ok: true; message: string } | { ok: false; code?: string; message: string }>
 }
 
+/** How the main process answers a cloud computer action; a refusal carries vectordev.ai's code and words. */
+export type HostedActionResultLike = { ok: true } | { ok: false; status?: number; code?: string; message: string }
+
+/** Where the Cloud computer pane draws the screen, in the app's own CSS pixels. */
+export type HostedPaneBounds = { x: number; y: number; width: number; height: number }
+
+/** What the computer's viewer page says; any words of its own that Vector does not know are `lost`. */
+export type HostedPanePhase = "connecting" | "live" | "handed-back" | "ended" | "expired" | "lost"
+
+export type HostedPaneState = {
+  id: string
+  mode: "view" | "control"
+  phase: HostedPanePhase
+  /** The side panel's shortcut was pressed on the screen: the app has the keyboard again. */
+  returned?: boolean
+}
+
+/**
+ * The live screen inside the Cloud computer pane (Signature): a native view the main process places over the pane.
+ * The app names a run and a rectangle and hears a phase; the link and the computer's address stay in the main process.
+ */
+export type HostedPanePlatform = {
+  /** Asks for a fresh link and shows it at `bounds`; a second call for the run replaces its view. */
+  open(input: { id: string; mode: "view" | "control"; bounds: HostedPaneBounds }): Promise<HostedActionResultLike>
+  place(input: { id: string; bounds: HostedPaneBounds; visible: boolean }): void
+  /** Gives the screen the keyboard: only in control, and only while it shows. */
+  focus(id: string): void
+  close(id: string): void
+  onChange(listener: (state: HostedPaneState) => void): () => void
+}
+
 /**
  * The cloud computer through the desktop's main process (WP A56): the composer's "Run on my cloud computer", the bar
  * above the composer and the live view window. No token reaches the app.
@@ -184,10 +234,11 @@ export type HostedPlatform = {
     { ok: true; body: Record<string, unknown> } | { ok: false; status?: number; code?: string; message: string }
   >
   /** Opens the session's live view in its own sandboxed window: watch, or control during a take-over. */
-  liveView(input: {
-    id: string
-    mode: "view" | "control"
-  }): Promise<{ ok: true } | { ok: false; status?: number; code?: string; message: string }>
+  liveView(input: { id: string; mode: "view" | "control" }): Promise<HostedActionResultLike>
+  /** Closes that window if it can type on the computer. Whether one was closed. Older desktops have none. */
+  endControl?(id: string): Promise<boolean>
+  /** The live screen beside the chat; a shell without it opens the window. */
+  pane?: HostedPanePlatform
   /**
    * Asks for the session's files and opens the download in the browser once they are packed; `expiresAt` is when its
    * link stops working.
@@ -255,6 +306,12 @@ type PlatformBase = {
   /** Stable platform window identity for window-scoped persistence */
   windowID?: string
 
+  /** This copy of the app shows one part of a session: the browser in its own window, or the chat over the page. */
+  surface?: "browser" | "chat"
+
+  /** Keeps a saved store the same in the main window and in a second copy of the app (desktop only). */
+  syncStore?: (storage: string | undefined, key: string) => PersistenceSyncAPI | undefined
+
   /** Application-global desktop updater */
   updater?: UpdaterPlatform
 
@@ -282,6 +339,9 @@ type PlatformBase = {
    * Notifications offers the phone events and quiet hours only where it exists.
    */
   phoneAlerts?: PhoneAlertsPlatform
+
+  /** The memory of the 80% usage alerts sent (desktop only, like the plan read behind them). */
+  usageAlerts?: UsageAlertsPlatform
 
   /** Vector Remote on this computer (desktop only; WP A41): pairing, the paired phones and "Disconnect all phones". */
   remote?: RemotePlatform
@@ -318,8 +378,14 @@ type PlatformBase = {
   /** Parse markdown to HTML using native parser (desktop only, returns unprocessed code blocks) */
   parseMarkdown?(markdown: string): Promise<string>
 
+  /** The system's own material behind the sidebar (desktop only; the main window). */
+  windowMaterial?: WindowMaterialPlatform
+
   /** Webview zoom level (desktop only) */
   webviewZoom?: Accessor<number>
+
+  /** Makes the window's zoom the new design's UI scaling; undefined gives today's zoom back, at 100 % (desktop only) */
+  setWebviewZoom?(scale: number | undefined): void
 
   /** Get whether native pinch/Ctrl-scroll zoom gestures are enabled (desktop only) */
   getPinchZoomEnabled?(): Promise<boolean> | boolean
@@ -332,6 +398,13 @@ type PlatformBase = {
 
   /** Turn the daily usage counts check-in on or off (desktop only) */
   setUsageSharing?(enabled: boolean): Promise<void>
+
+  /** Settings › Browser › Profile: the saved profile of Vector's own browser (desktop only). */
+  browserProfile?: {
+    remembers(): Promise<boolean>
+    setRemember(remember: boolean): Promise<void>
+    clear(): Promise<void>
+  }
 
   /**
    * What Vector does when its last window closes (desktop only): see BackgroundMode. Nothing when this computer has no

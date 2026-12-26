@@ -1,7 +1,18 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import { reply } from "../utils/mock-server"
-import { card, child, openFinished, openTasks, posts, rootID, setup, task, type Setup } from "../utils/multiagent"
+import {
+  card,
+  child,
+  confirm,
+  openFinished,
+  openTasks,
+  posts,
+  rootID,
+  setup,
+  task,
+  type Setup,
+} from "../utils/multiagent"
 
 // Tasks pane controls (5.I.3, 5.I.4): Move to background (route 2), the batch note on an engine without taskPromote,
 // Resume for helpers a restart interrupted (route 3) from the dock and the pane, and an isolated child's Merge and
@@ -54,7 +65,7 @@ test("a batch on an engine without taskPromote says why it cannot move", async (
   })
   await app.open()
   const panel = await openTasks(page)
-  const batchCard = panel.locator("article.vector-bg-tasks-card").filter({ hasText: "CSV parser" })
+  const batchCard = panel.getByRole("article").filter({ hasText: "CSV parser" })
   await expect(batchCard).toContainText("This engine can move a single subagent, not a batch")
   await expect(batchCard.getByRole("button", { name: "Move to background" })).toHaveCount(0)
   expect(posts(app.capture.tasks, /background$/)).toHaveLength(0)
@@ -115,7 +126,7 @@ test("the pane's interrupted section resumes every interrupted helper through ro
   const app = await setup(page, interruptedSetup())
   await app.open()
   const panel = await openTasks(page)
-  const section = panel.locator(".vector-bg-tasks-interrupted")
+  const section = panel.getByRole("region", { name: "Interrupted when Vector restarted", exact: true })
   await expect(section.getByRole("heading", { name: "Interrupted when Vector restarted" })).toBeVisible()
   await expect(section).toContainText("Port the lexer")
   await expect(section).toContainText("Write the parser docs")
@@ -162,6 +173,8 @@ test("Merge needs a second click and lists the paths that conflict", async ({ pa
   await worktree.getByRole("button", { name: "Merge", exact: true }).click()
   await expect(worktree.getByRole("button", { name: "Confirm merge", exact: true })).toBeVisible()
   expect(posts(app.capture.tasks, tasksRoute(`${isolatedID}/merge`))).toHaveLength(0)
+  // Two quick presses are one: the second counts once the button could be read.
+  await page.waitForTimeout(500)
   await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
 
   await expect.poll(() => posts(app.capture.tasks, tasksRoute(`${isolatedID}/merge`)).length).toBe(1)
@@ -182,6 +195,8 @@ test("Discard needs a second click", async ({ page }) => {
   await worktree.getByRole("button", { name: "Discard", exact: true }).click()
   await expect(worktree.getByRole("button", { name: "Confirm discard", exact: true })).toBeVisible()
   expect(posts(app.capture.tasks, tasksRoute(`${isolatedID}/discard`))).toHaveLength(0)
+  // Two quick presses are one: the second counts once the button could be read.
+  await page.waitForTimeout(500)
   await worktree.getByRole("button", { name: "Confirm discard", exact: true }).click()
 
   await expect.poll(() => posts(app.capture.tasks, tasksRoute(`${isolatedID}/discard`)).length).toBe(1)
@@ -203,8 +218,7 @@ test("a merge refused with 403 says only the server owner can merge", async ({ p
   await app.open()
   const item = await openFinished(await openTasks(page), "Rewrite the tokenizer")
   const worktree = item.locator(".vector-bg-tasks-worktree")
-  await worktree.getByRole("button", { name: "Merge", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
+  await confirm(worktree, "Merge")
 
   await expect(worktree.getByRole("alert")).toHaveText(
     "Only the server owner can merge or discard a subagent's worktree.",

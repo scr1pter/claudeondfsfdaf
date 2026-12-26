@@ -1,3 +1,4 @@
+import { runWithOwner } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 
 // What Vector learned from each message of a session, from the engine's memory.learned events, for the "Learned 2
@@ -39,7 +40,9 @@ const watched = new WeakSet<object>()
 export function watchLearned(events: Events) {
   if (watched.has(events)) return
   watched.add(events)
-  events.on("memory.learned", (event) => record(event.properties))
+  // Outside the component that asked first: the stream drops a component's listeners when it leaves the screen, as the
+  // composer does for an ask or another session, and nobody would listen again.
+  runWithOwner(null, () => events.on("memory.learned", (event) => record(event.properties)))
 }
 
 export type ChipItem = {

@@ -22,7 +22,11 @@ export type FollowupBackend = {
 
 export type FollowupLocks = Pick<LockManager, "request">
 
-export type FollowupChange = { server: string; session: string }
+/** `claims`: the items on their way by then. They are told along, as a window can read the queue once they are gone. */
+export type FollowupChange = { server: string; session: string; claims?: readonly { id: string; messageID: string }[] }
+
+export const claimsOf = (queue: FollowupQueue | undefined) =>
+  (queue?.items ?? []).flatMap((item) => (item.claim ? [{ id: item.id, messageID: item.claim.messageID }] : []))
 
 export type FollowupChannel = {
   post(change: FollowupChange): void
@@ -45,6 +49,14 @@ export type FollowupUpdate = (
 
 export function queueKey(server: string, session: string) {
   return `queue:${encodeURIComponent(server)}:${encodeURIComponent(session)}`
+}
+
+/** The queue a localStorage key holds. */
+function queueOf(key: string | null): FollowupChange | undefined {
+  const start = `${FOLLOWUP_STORAGE}:queue:`
+  if (!key?.startsWith(start)) return undefined
+  const [server, session] = key.slice(start.length).split(":").map(decodeURIComponent)
+  return server && session ? { server, session } : undefined
 }
 
 function parse(raw: string | null) {
@@ -159,7 +171,8 @@ export function createFollowupStore(input: {
           if (index[server]?.[session] !== undefined)
             await input.backend.setItem(INDEX_KEY, JSON.stringify(withCount(index, server, session, 0)))
         }
-        const announced = { server, session }
+        const claims = claimsOf(queue)
+        const announced = { server, session, ...(claims.length ? { claims } : {}) }
         input.channel?.post(announced)
         notify(announced)
         return queue
@@ -241,10 +254,19 @@ export function broadcastChannel(name = CHANNEL): FollowupChannel | undefined {
       const handler = (event: MessageEvent) => {
         const data = event.data as Partial<FollowupChange> | undefined
         if (typeof data?.server === "string" && typeof data.session === "string")
-          listener({ server: data.server, session: data.session })
+          listener({ server: data.server, session: data.session, claims: data.claims })
+      }
+      // The message can come before this window can read what the other one wrote to localStorage. This event does not.
+      const stored = (event: StorageEvent) => {
+        const change = queueOf(event.key)
+        if (change) listener(change)
       }
       channel.addEventListener("message", handler)
-      return () => channel.removeEventListener("message", handler)
+      globalThis.addEventListener("storage", stored)
+      return () => {
+        channel.removeEventListener("message", handler)
+        globalThis.removeEventListener("storage", stored)
+      }
     },
     close: () => channel.close(),
   }

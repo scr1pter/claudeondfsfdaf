@@ -1,0 +1,210 @@
+/* Settings › Keyboard shortcuts (Settings-More page=keys). */
+html[data-shell="signature"] [data-vxs-shortcuts] {
+  padding-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="tools"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"] {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+  height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  transition: border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"]:focus-within {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="space"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="glyph"] {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+  pointer-events: none;
+}
+
+/* Larger click targets: the box grows with its 42 px input, and the glyph stays in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-shortcuts] [data-part="search"] {
+  height: 44px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-shortcuts] [data-part="glyph"] {
+  top: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"] input {
+  display: block;
+  width: 100%;
+  height: 26px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px 0 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+/* The field's border shows its focus; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"] input:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="search"] input::-webkit-search-cancel-button {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="empty"] {
+  margin: 16px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="group"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="group"] h2 {
+  margin: 0 0 8px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="card"] {
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="row"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0 8px 0 14px;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="row"] + [data-part="row"] {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="row"] > [data-part="title"] {
+  flex: 1;
+  min-width: 0;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="key"] {
+  flex: none;
+  min-width: 48px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="key"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="key"][data-unassigned] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="key"][aria-pressed="true"] {
+  border-color: var(--vxs-active-border);
+  background: var(--vxs-active-fill);
+  color: var(--vxs-accent-text);
+}
+
+@layer base {
+  html[data-shell="signature"] [data-vxs-shortcuts] [data-part="key"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+/* "Shortcut already in use", at the foot of the page. */
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="conflict"] {
+  position: fixed;
+  z-index: 25;
+  left: var(--vxs-stage-left, 0px);
+  right: 0;
+  bottom: 24px;
+  margin: 0 auto;
+  width: 400px;
+  max-width: calc(100% - var(--vxs-stage-left, 0px) - 64px);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  box-shadow: var(--vxs-menu-shadow);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="mark"] {
+  flex: none;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="words"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="heading"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-shortcuts] [data-part="description"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}

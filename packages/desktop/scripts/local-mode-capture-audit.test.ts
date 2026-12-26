@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { auditLocalCapture, capturePackets, type CapturePacket, type CaptureWorkload } from "./local-mode-capture-audit"
+import { bundleCapture } from "./local-mode-capture-bundle"
 
 const start = 1_800_000_000_000
 const event = (index: number): LocalMode.Event => ({
@@ -146,3 +150,14 @@ describe("Local packet evidence", () => {
     ).toBe(false)
   })
 })
+
+test("the workload's copy of the app has every value the desktop build puts in", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "vector-capture-bundle-"))
+  try {
+    await bundleCapture(directory)
+    // The desktop build replaces these words; in a file Electron runs by itself there is no import.meta.env.
+    expect((await Bun.file(path.join(directory, "capture.mjs")).text()).match(/import\.meta\.env[.\w]*/g)).toBeNull()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 30_000)

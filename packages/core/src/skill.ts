@@ -5,9 +5,12 @@ import path from "path"
 import { Context, Effect, Layer, Schema, Types } from "effect"
 import { Skill } from "@vectordevai/schema/skill"
 import { AgentV2 } from "./agent"
+import { Config } from "./config"
 import { ConfigMarkdown } from "./config/markdown"
 import { FSUtil } from "./fs-util"
+import { Location } from "./location"
 import { PermissionV2 } from "./permission"
+import { heldReason } from "./review/holdback"
 import { AbsolutePath } from "./schema"
 import { SkillDiscovery } from "./skill/discovery"
 import { State } from "./state"
@@ -58,6 +61,13 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const discovery = yield* SkillDiscovery.Service
     const fs = yield* FSUtil.Service
+    const location = yield* Location.Service
+    const allowed = (yield* Config.Service).allowed
+    // Outside git the project's folder is the file system's root, which holds the person's own skills too.
+    const repository =
+      location.project.directory === path.parse(location.project.directory).root
+        ? location.directory
+        : location.project.directory
 
     const state = State.create<Data, Draft>({
       initial: () => ({ sources: [] }),
@@ -76,9 +86,24 @@ const layer = Layer.effect(
       const directories = source.type === "directory" ? [source.path] : yield* discovery.pull(source.url)
       for (const directory of directories) {
         const files = yield* fs
-          .glob("{*.md,**/SKILL.md}", { cwd: directory, absolute: true, include: "file", symlink: true, dot: true })
+          // Beside the ordinary engine a skill is what it takes for one: the approval of changed files covers no other.
+          .glob(allowed ? "**/SKILL.md" : "{*.md,**/SKILL.md}", {
+            cwd: directory,
+            absolute: true,
+            include: "file",
+            symlink: true,
+            dot: true,
+          })
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
         for (const filepath of files.toSorted()) {
+          // A repository's skill file keeps the read rule of the file it links to; the link's name does not say what it
+          // holds. The person's own skills may link to any file.
+          const held = (file: string) => heldReason(path.relative(repository, file)) !== undefined
+          if (FSUtil.contains(repository, filepath) && !held(filepath)) {
+            const real = yield* fs.realPath(filepath).pipe(Effect.catch(() => Effect.succeed(filepath)))
+            if (held(real)) continue
+          }
+          if (allowed && !allowed(filepath)) continue
           const content = yield* fs.readFileStringSafe(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
           if (!content) continue
           const markdown = ConfigMarkdown.parseOption(content)
@@ -129,4 +154,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [SkillDiscovery.node, FSUtil.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [SkillDiscovery.node, FSUtil.node, Location.node, Config.node],
+})

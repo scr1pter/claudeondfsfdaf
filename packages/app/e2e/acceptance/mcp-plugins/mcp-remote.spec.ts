@@ -1,5 +1,5 @@
 import { rmSync, writeFileSync } from "node:fs"
-import { expect, newProject, openProject, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import { expect, newProject, openProject, pickMode, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
 import {
   enterSession,
   addRemote,
@@ -7,14 +7,16 @@ import {
   closeDialog,
   credentialText,
   fakeBrowser,
-  flip,
   integrationStore,
   integrationText,
+  mcpField,
   mcpRow,
   mcpStatus,
   openMcpDialog,
   remoteMcp,
+  removeRow,
   removeServer,
+  signIn,
   toast,
   token,
   toolNames,
@@ -65,7 +67,7 @@ test("a remote server takes its bearer token from an environment variable of the
   const dialog = await openMcpDialog(page)
   await addRemote(dialog, "remote", remote.url, "ACCEPTANCE_MCP_TOKEN")
   await expect(toast(page, "MCP connected")).toBeVisible()
-  await expect(mcpRow(dialog, "remote")).toContainText("connected")
+  await expect(mcpRow(dialog, "remote")).toContainText(/connected/i)
   await expect.poll(async () => (await mcpStatus(project)).remote?.status).toBe("connected")
   // The store keeps a reference to the variable, never the token; the server got the token itself.
   expect(integrationStore(project)?.mcp?.remote).toMatchObject({
@@ -81,6 +83,7 @@ test("a remote server takes its bearer token from an environment variable of the
 
   await closeDialog(dialog)
   await model.tool("remote_echo", { text: word }, "The remote server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Call the remote echo with ${word}`)
   await waitForReply(page, "The remote server answered.")
   const [ask, after] = await model.chats()
@@ -89,8 +92,7 @@ test("a remote server takes its bearer token from an environment variable of the
   expect(remote.calls().map((item) => JSON.parse(item.body ?? "{}").params?.arguments)).toEqual([{ text: word }])
 
   const again = await openMcpDialog(page)
-  await mcpRow(again, "remote").getByRole("button", { name: "Remove", exact: true }).click()
-  await mcpRow(again, "remote").getByRole("button", { name: "Remove server?", exact: true }).click()
+  await removeRow(mcpRow(again, "remote"))
   await expect(mcpRow(again, "remote")).toHaveCount(0)
   expect(integrationStore(project)?.mcp?.remote).toBeUndefined()
 })
@@ -115,7 +117,7 @@ test("the form refuses an invalid variable name, the engine a plain-HTTP public 
   expect(Object.keys(await mcpStatus(project))).not.toContain("refused")
   expect(integrationStore(project)?.mcp?.refused).toBeUndefined()
   // What was typed stays for the user to correct.
-  await expect(dialog.getByPlaceholder("https://your-mcp-server.example/mcp")).toHaveValue("http://mcp.example.com/mcp")
+  await expect(mcpField(dialog, "remote", "URL")).toHaveValue("http://mcp.example.com/mcp")
 })
 
 test("a server that needs OAuth shows needs auth, and its switch signs in through the browser with PKCE", async ({
@@ -133,15 +135,14 @@ test("a server that needs OAuth shows needs auth, and its switch signs in throug
   await addRemote(dialog, "secure", remote.url)
   await expect(toast(page, "Authorization required")).toBeVisible()
   const row = mcpRow(dialog, "secure")
-  await expect(row).toContainText("needs auth")
+  await expect(row).toContainText(/needs auth/i)
   expect((await mcpStatus(project)).secure?.status).toBe("needs_auth")
   // The engine found the issuer from the server's 401.
   expect(remote.requests.some((item) => item.path.startsWith("/.well-known/oauth-protected-resource"))).toBe(true)
 
-  // The switch starts sign-in: the engine opens the issuer's authorization page, and the browser comes back to the
+  // The switch (Authorize in the new design) starts sign-in: the engine opens the issuer's authorization page, and the browser comes back to the
   // engine's callback with the code.
-  await flip(row)
-  await expect(row).toContainText("connected")
+  await expect(await signIn(dialog, "secure")).toContainText(/connected/i)
   await expect.poll(async () => (await mcpStatus(project)).secure?.status).toBe("connected")
   const opened = fakeBrowser().links().slice(links)
   expect(opened).toHaveLength(1)
@@ -162,32 +163,25 @@ test("a server that needs OAuth shows needs auth, and its switch signs in throug
 
   await closeDialog(dialog)
   await model.tool("secure_echo", { text: word }, "The signed-in server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Call the signed-in echo with ${word}`)
   await waitForReply(page, "The signed-in server answered.")
   expect(allText((await model.chats())[1])).toContain(`secure echoed: ${word}`)
 
   // Remove drops the credentials with the server: added again, it needs sign-in again.
   const again = await openMcpDialog(page)
-  await mcpRow(again, "secure").getByRole("button", { name: "Remove", exact: true }).click()
-  await mcpRow(again, "secure").getByRole("button", { name: "Remove server?", exact: true }).click()
+  await removeRow(mcpRow(again, "secure"))
   await expect(toast(page, "Integration removed")).toBeVisible()
   await expect(mcpRow(again, "secure")).toHaveCount(0)
   expect(credentialText()).not.toContain(access)
   await addRemote(again, "secure", remote.url)
-  await expect(mcpRow(again, "secure")).toContainText("needs auth")
-  await mcpRow(again, "secure").getByRole("button", { name: "Remove", exact: true }).click()
-  await mcpRow(again, "secure").getByRole("button", { name: "Remove server?", exact: true }).click()
+  await expect(mcpRow(again, "secure")).toContainText(/needs auth/i)
+  await removeRow(mcpRow(again, "secure"))
   await expect(mcpRow(again, "secure")).toHaveCount(0)
 })
 
-// Known claim extensibility#App MCP OAuth: the engine opens the sign-in page on its own computer and waits up to five
-// minutes for the callback; when it cannot open a browser it publishes mcp.browser.open.failed, which nothing in the app
-// subscribes to, so the user never sees the link.
-// Repro: add a remote server that needs OAuth on an engine whose computer has no browser (here the fake browser exits
-// 3, as xdg-open does with none), click its switch in the MCP dialog: the row stays on "needs auth", no link or
-// message appears, and the authenticate request hangs.
+// Here the fake browser exits 3, as xdg-open does on a computer without one.
 test("on an engine that cannot open a browser, the switch shows the sign-in link to open", async ({ page }) => {
-  test.fail(true, "bug: the app never shows the MCP sign-in link when the engine cannot open a browser")
   const project = await newProject("mcp-remote-nobrowser")
   const remote = await serve({ label: "secure", oauth: true })
   leftovers.push({ project, name: "secure" })
@@ -196,9 +190,9 @@ test("on an engine that cannot open a browser, the switch shows the sign-in link
   await enterSession(page)
   const dialog = await openMcpDialog(page)
   await addRemote(dialog, "secure", remote.url)
-  await expect(mcpRow(dialog, "secure")).toContainText("needs auth")
+  await expect(mcpRow(dialog, "secure")).toContainText(/needs auth/i)
 
-  await flip(mcpRow(dialog, "secure"))
+  await signIn(dialog, "secure")
   await expect.poll(() => fakeBrowser().links().some((link) => link.startsWith(`${remote.base}/authorize`))).toBe(true)
   // A user without a browser on that computer needs the link itself.
   await expect(page.getByText(`${remote.base}/authorize`).or(page.locator(`a[href^="${remote.base}/authorize"]`)).first()).toBeVisible()

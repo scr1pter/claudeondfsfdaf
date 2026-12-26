@@ -21,6 +21,22 @@ test("the whole catalog is read as its schema decodes it, into a copy", () => {
   expect(providers?.openai.models["gpt-5"].limit).not.toBe(catalog.openai.models["gpt-5"].limit)
 })
 
+// A package of a model's own that names no address asks the company it is made for, with the key of the provider.
+test("a model with OpenAI's or Anthropic's package has an address, unless its provider is that company", async () => {
+  const shipped = await Bun.file(new URL("../../web/public/models/api.json", import.meta.url)).json()
+  const unaddressed = Object.entries(ModelCatalog.normalizePackages(shipped)).flatMap(([id, provider]) =>
+    Object.entries(provider.models).flatMap(([model, info]) => {
+      const npm = info.provider?.npm ?? provider.npm
+      const own = { "@ai-sdk/openai": "openai", "@ai-sdk/anthropic": "anthropic" }[npm ?? ""]
+      return own && own !== id && !(info.provider?.api ?? provider.api) ? [`${id}/${model}`] : []
+    }),
+  )
+  expect(unaddressed).toEqual([])
+  expect(ModelCatalog.normalizePackages(shipped)["cloudflare-ai-gateway"].models["openai/gpt-4.1"].provider?.npm).toBe(
+    undefined,
+  )
+})
+
 // One of everything a catalog can hold, with a property the schema does not name at every level.
 const cost = { extra: 1, input: 1, output: 2.5, cache_read: 0, cache_write: 3 }
 const everything = {
@@ -39,6 +55,7 @@ const everything = {
         temperature: true,
         tool_call: true,
         interleaved: { field: "reasoning_content", extra: 1 },
+        reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "high"] }],
         cost: {
           ...cost,
           tiers: [{ ...cost, tier: { type: "context", size: 200_000, extra: 1 } }],
@@ -122,6 +139,23 @@ test("whatever stands in any place of a catalog, it is read as its schema decode
   })
   expect(read.length).toBeGreaterThan(places.length)
   for (const item of read) expect(answer(item.providers)).toStrictEqual(answer(Result.getOrThrow(decode(item.value))))
+})
+
+test("a model's efforts are the ones its entry lists, weakest first, whatever else stands there", () => {
+  const efforts = (reasoning_options: unknown) => {
+    const models = { m: { ...everything.one.models.m, reasoning_options } }
+    return ModelCatalog.efforts(Result.getOrThrow(decode({ one: { ...everything.one, models } })).one.models.m)
+  }
+
+  expect(efforts([{ type: "effort", values: ["max", "high", "low"] }])).toEqual(["low", "high", "max"])
+  expect(efforts([{ type: "effort", values: ["high", "none"] }])).toEqual(["none", "high"])
+  expect(efforts([{ type: "effort", values: ["low"] }, { type: "toggle" }])).toEqual(["none", "low"])
+  expect(efforts([{ type: "budget_tokens", min: 128, max: 32_768 }])).toEqual([])
+  expect(efforts([])).toEqual([])
+  expect(
+    efforts([null, "low", { type: "effort", values: "low" }, { type: "effort", values: [null, 3, "high"] }]),
+  ).toEqual(["high"])
+  for (const odd of [undefined, null, "low", { type: "toggle" }]) expect(efforts(odd)).toBeUndefined()
 })
 
 test("a catalog that cannot be read is refused with the schema's own reason", () => {

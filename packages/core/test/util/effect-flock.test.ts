@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import { spawn } from "child_process"
 import fs from "fs/promises"
 import path from "path"
@@ -22,9 +22,10 @@ function sleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms))
 }
 
+// Not followed: a lock is a link, and one whose folder is gone is still there.
 async function exists(file: string) {
   return fs
-    .stat(file)
+    .lstat(file)
     .then(() => true)
     .catch(() => false)
 }
@@ -119,7 +120,7 @@ const testLayer = AppNodeBuilder.build(EffectFlock.node, [[Global.node, testGlob
 // File system faults
 // ---------------------------------------------------------------------------
 
-type FaultMethod = "makeDirectory" | "remove" | "writeFileString"
+type FaultMethod = "makeDirectory" | "remove" | "writeFileString" | "symlink"
 
 type Fault = {
   readonly method: FaultMethod
@@ -134,6 +135,26 @@ type Fault = {
 function fault(method: FaultMethod, file: string, code: string, times = Infinity): Fault {
   return { method, path: file, code, times, hits: 0 }
 }
+
+/** A file system without links: the lock dir is made first and its owner written into it after. */
+function noLinks(lockDir: string) {
+  return fault("symlink", lockDir, "EPERM")
+}
+
+// The lock links with fs/promises itself, as Effect's file system cannot make a Windows junction.
+const withLinkFaults = (faults: Fault[]) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const original = fs.symlink
+      return spyOn(fs, "symlink").mockImplementation((target, file, type) => {
+        const found = faults.find((item) => item.method === "symlink" && item.path === String(file))
+        if (!found) return original(target, file, type)
+        found.hits++
+        return Promise.reject(Object.assign(new Error(`${found.code}: injected`), { code: found.code }))
+      })
+    }),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  )
 
 // The reason Effect's Node file system gives each code (handleErrnoException in @effect/platform-node-shared). EPERM,
 // ENOTEMPTY and every other code become Unknown.
@@ -210,6 +231,7 @@ function withFaults(
     let hit = false
     const start = Date.now()
     const exit = yield* Effect.gen(function* () {
+      yield* withLinkFaults(list)
       const flock = yield* EffectFlock.Service
       yield* flock.withLock(
         Effect.sync(() => {
@@ -218,7 +240,7 @@ function withFaults(
         key,
         dir,
       )
-    }).pipe(Effect.provide(faultyLayer(...list)), Effect.exit)
+    }).pipe(Effect.scoped, Effect.provide(faultyLayer(...list)), Effect.exit)
     const elapsed = Date.now() - start
     const lockDirLeft = yield* Effect.promise(() => exists(lockDir))
     const breakerLeft = yield* Effect.promise(() => exists(lockDir + ".breaker"))
@@ -579,6 +601,7 @@ describe("util.effect-flock", () => {
         Effect.gen(function* () {
           const result = yield* withFaults(`eflock:mkdir-${code}`, ({ lockDir }) => [
             fault("makeDirectory", lockDir, code, 1),
+            noLinks(lockDir),
           ])
           expect(result.text).toBe("")
           expect(result.hit).toBe(true)
@@ -593,6 +616,7 @@ describe("util.effect-flock", () => {
       Effect.gen(function* () {
         const result = yield* withFaults("eflock:mkdir-stuck", ({ lockDir }) => [
           fault("makeDirectory", lockDir, "EPERM"),
+          noLinks(lockDir),
         ])
         expect(Exit.isFailure(result.exit)).toBe(true)
         expect(result.hit).toBe(false)
@@ -609,6 +633,7 @@ describe("util.effect-flock", () => {
       Effect.gen(function* () {
         const result = yield* withFaults("eflock:mkdir-denied", ({ lockDir }) => [
           fault("makeDirectory", lockDir, "EACCES"),
+          noLinks(lockDir),
         ])
         expect(result.text).toContain("PermissionDenied")
         expect(result.hit).toBe(false)
@@ -713,6 +738,7 @@ describe("util.effect-flock", () => {
       Effect.gen(function* () {
         const result = yield* withFaults("eflock:compromised-message", ({ lockDir }) => [
           fault("writeFileString", path.join(lockDir, "heartbeat"), "EEXIST", 1),
+          noLinks(lockDir),
         ])
         expect(result.hit).toBe(false)
         const error = Exit.isFailure(result.exit) ? Cause.squash(result.exit.cause) : undefined
@@ -730,6 +756,7 @@ describe("util.effect-flock", () => {
       Effect.gen(function* () {
         const result = yield* withFaults("eflock:compromised-write", ({ lockDir }) => [
           fault("writeFileString", path.join(lockDir, "meta.json"), "ENOSPC", 1),
+          noLinks(lockDir),
         ])
         const error = Exit.isFailure(result.exit) ? Cause.squash(result.exit.cause) : undefined
         expect(error).toBeInstanceOf(EffectFlock.LockCompromisedError)
@@ -746,6 +773,7 @@ describe("util.effect-flock", () => {
         const result = yield* withFaults("eflock:compromised-left", ({ lockDir }) => [
           fault("writeFileString", path.join(lockDir, "heartbeat"), "EEXIST", 1),
           fault("remove", lockDir, "EACCES"),
+          noLinks(lockDir),
         ])
         const error = Exit.isFailure(result.exit) ? Cause.squash(result.exit.cause) : undefined
         expect(error).toBeInstanceOf(EffectFlock.LockCompromisedError)

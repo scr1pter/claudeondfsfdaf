@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { readFollowup, readStopScope, restoredSettings } from "./settings"
+import { readFollowup, readSignature, readStopScope, restoredSettings } from "./settings"
 
 // A store saved before the editor settings existed has no editor block at all.
 const defaults = restoredSettings({} as Parameters<typeof restoredSettings>[0])
@@ -47,4 +47,20 @@ test("only an explicit all makes Stop include helpers", () => {
   expect(readStopScope("all")).toBe("all")
   expect(readStopScope("turn")).toBe("turn")
   for (const value of [undefined, null, "", "helpers", "ALL", 1]) expect(readStopScope(value)).toBe("turn")
+})
+
+test("the Signature shell has no stored default, and a reset keeps what was chosen, on or off", () => {
+  expect(defaults.shell).toEqual({})
+  const reset = (shell: Parameters<typeof readSignature>[0]) =>
+    restoredSettings({ editor: defaults.editor, ...(shell ? { shell } : {}) }).shell
+  for (const byDefault of [false, true]) {
+    // An old saved file has no shell group.
+    expect(readSignature(reset(undefined), byDefault)).toBe(byDefault)
+    // What builds before `signatureChoice` stored: on was chosen, off was only the default of the day.
+    expect(readSignature(reset({ signature: true }), byDefault)).toBe(true)
+    expect(readSignature(reset({ signature: false }), byDefault)).toBe(byDefault)
+    for (const chosen of [true, false])
+      for (const signature of [undefined, true, false])
+        expect(readSignature(reset({ signature, signatureChoice: chosen }), byDefault)).toBe(chosen)
+  }
 })

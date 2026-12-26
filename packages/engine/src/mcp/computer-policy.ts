@@ -34,7 +34,7 @@ const RUNNER_OPTIONS = [
 /** Config.computer contains company policy only; user and project sources are stripped by Config. */
 export function refusal(command: readonly string[], policy: ConfigComputerV1.Info | undefined) {
   if (!ComputerCommunity.restricted(policy) || !communityCommand(command)) return
-  return `${Hands.NAME} is the supported path for computer use. Your company's computer policy does not allow the community computer-control MCP.`
+  return `${Hands.NAME} is the supported path to let Vector use this computer. Your company's computer policy does not allow the community computer-control MCP.`
 }
 
 /**

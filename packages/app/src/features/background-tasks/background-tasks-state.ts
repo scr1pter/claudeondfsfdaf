@@ -1,4 +1,5 @@
 import { createStore } from "solid-js/store"
+import { readSignatureMirror } from "@/signature/flag"
 
 /*
  * Panel state shared by the header button, the pane, the inline chips and the
@@ -17,8 +18,11 @@ const DISMISSED_KEY = "vector.backgroundTasks.dismissed.v1:"
 const DISMISSED_LIMIT = 200
 
 /** Docked pane: a flush 320px column like the Changes panel, with no gap (see background-tasks.css). */
-const DOCKED_RESERVE = "320px"
+export const DOCKED_WIDTH = 320
+const DOCKED_RESERVE = `${DOCKED_WIDTH}px`
 const EXPANDED_RESERVE = "clamp(320px, 46vw, 720px)"
+/** The new design: no more than the chat can spare beside its least 280px (MIN_CHAT_WIDTH). tasks.css has the same. */
+const SPARED_RESERVE = "clamp(320px, min(calc(46vw / var(--vxs-zoom, 1)), calc(100% - 280px)), 720px)"
 
 type Layout = { open: boolean; floating: boolean; expanded: boolean }
 
@@ -33,19 +37,19 @@ function storage() {
 }
 
 /**
- * The pane floats by default. A v1 layout carries over only `open` and
+ * The pane floats by default; in the new design it is docked, as its boards draw it. A v1 layout carries over only `open` and
  * `expanded`: its `floating: false` was written for everyone who ever opened
  * the pane, not chosen, so the move to v2 drops it and v1 is removed.
  */
 export function loadLayout(): Layout {
-  const fallback: Layout = { open: false, floating: true, expanded: false }
+  const fallback: Layout = { open: false, floating: !readSignatureMirror(), expanded: false }
   try {
     const raw = storage()?.getItem(LAYOUT_KEY)
     if (raw) return parseLayout(raw)
     const legacy = storage()?.getItem(LEGACY_LAYOUT_KEY)
     if (!legacy) return fallback
     storage()?.removeItem(LEGACY_LAYOUT_KEY)
-    const layout = { ...parseLayout(legacy), floating: true }
+    const layout = { ...parseLayout(legacy), floating: fallback.floating }
     storage()?.setItem(LAYOUT_KEY, JSON.stringify(layout))
     return layout
   } catch {
@@ -62,7 +66,11 @@ function parseLayout(raw: string): Layout {
   }
 }
 
-const [store, setStore] = createStore<Layout & { reveal?: RevealTarget }>({ ...loadLayout(), reveal: undefined })
+const [store, setStore] = createStore<Layout & { reveal?: RevealTarget; crowded: boolean }>({
+  ...loadLayout(),
+  reveal: undefined,
+  crowded: false,
+})
 
 let nonce = 0
 
@@ -82,20 +90,29 @@ function update(patch: Partial<Layout>) {
   persist()
 }
 
+// Which design is on can be known only after this module loaded (the first start), so a pane nobody has opened yet
+// takes its place when it opens.
+const place = () => (storage()?.getItem(LAYOUT_KEY) ? {} : { floating: loadLayout().floating })
+
 export const backgroundTasksPane = {
   opened: () => store.open,
-  floating: () => store.floating,
+  floating: () => store.floating || store.crowded,
+  /** The person popped it out: their own choice, which is saved. */
+  poppedOut: () => store.floating,
+  /** The row has no room for it beside the chat, so it floats (the new design; session.tsx says so). */
+  crowded: () => store.crowded,
+  setCrowded: (crowded: boolean) => setStore("crowded", crowded),
   expanded: () => store.expanded,
-  open: () => update({ open: true }),
+  open: () => update({ ...place(), open: true }),
   close: () => update({ open: false }),
-  toggle: () => update({ open: !store.open }),
+  toggle: () => update({ ...place(), open: !store.open }),
   setFloating: (floating: boolean) => update({ floating }),
   setExpanded: (expanded: boolean) => update({ expanded }),
   /** The last chip-driven request to show a card; the pane consumes it and clears it. */
   reveal: () => store.reveal,
   revealCard(cardKey: string, phaseKey?: string) {
     nonce += 1
-    setStore({ open: true, reveal: { cardKey, phaseKey, nonce } })
+    setStore({ ...place(), open: true, reveal: { cardKey, phaseKey, nonce } })
     persist()
   },
   clearReveal: () => setStore("reveal", undefined),
@@ -104,8 +121,14 @@ export const backgroundTasksPane = {
    * conversation width in session.tsx. Undefined while closed or floating.
    */
   dockedReserve(): string | undefined {
-    if (!store.open || store.floating) return undefined
-    return store.expanded ? EXPANDED_RESERVE : DOCKED_RESERVE
+    if (!store.open || store.floating || store.crowded) return undefined
+    if (!store.expanded) return DOCKED_RESERVE
+    return readSignatureMirror() ? SPARED_RESERVE : EXPANDED_RESERVE
+  },
+  /** The same in px, in a window this wide. */
+  dockedWidth(windowWidth: number) {
+    if (!store.open || store.floating || store.crowded) return 0
+    return store.expanded ? Math.min(720, Math.max(DOCKED_WIDTH, windowWidth * 0.46)) : DOCKED_WIDTH
   },
 }
 

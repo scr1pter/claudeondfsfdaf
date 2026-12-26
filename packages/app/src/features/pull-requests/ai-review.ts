@@ -76,7 +76,7 @@ import {
   type ModelSubject,
 } from "@vectordevai/core/review/model-evidence"
 import { packChanges, verifyHeadFiles } from "@vectordevai/core/review/pack"
-import { reviewPermissionRules } from "@vectordevai/core/review/permission"
+import { reviewPermissionRules, reviewUnreadable } from "@vectordevai/core/review/permission"
 import { decideRoute, type RouteRefusal } from "@vectordevai/core/review/privacy"
 import { REDACTED, redactSecrets } from "@vectordevai/core/review/redact"
 import {
@@ -563,6 +563,26 @@ export function workflowModel(
   return { ...chosen, warnings: [source, ...notes] }
 }
 
+// What model evidence says about the model a review in the app would run on, before it runs. Empty unless the open
+// project's review settings opt in ("modelEvidence": "warn", VS-07).
+export function reviewModelNotes(model: ReviewModel, config: ReviewConfig, now = Date.now()) {
+  if (config.modelEvidence !== "warn") return []
+  const triage = config.triageModel && config.triageModel !== modelName(model) ? config.triageModel : undefined
+  return modelEvidenceNotes(
+    assessReview({
+      review: subjectOf(model),
+      scope: evidenceScope({
+        adapter: "desktop",
+        config,
+        ...(triage ? { triage } : {}),
+        ...(config.privacy === "zdr" ? { route: "zdr" as const } : {}),
+      }),
+      now,
+    }),
+    { choice: false },
+  )
+}
+
 export type WorkflowModel = { model: string; keys: string[]; reason?: string; warnings?: string[] }
 
 function workflowChoice(
@@ -606,6 +626,35 @@ function fallbackReviewModel(catalog: readonly ReviewModel[]) {
     catalog.find((item) => item.costKind === "free") ??
     catalog.find((item) => item.providerID !== ModelPlanStatus.PROVIDER_ID)
   )
+}
+
+/**
+ * The models a review on `chosen` runs on: review.json's cheaper triageModel runs the review and security passes, and
+ * the double-check stays on the review model. WP A35: on Vector Codium without a triageModel the review runs the plan's
+ * review pair, a same-lab pair runs one pass, and the panel adds a judge from a third lab (review.json's judgeModel, or
+ * the plan's panel judge). `named` is the triageModel review.json sets, when it is connected.
+ */
+export function reviewersOf(
+  chosen: ReviewModel,
+  config: Pick<ReviewConfig, "triageModel" | "judgeModel" | "panel">,
+  catalog: readonly ReviewModel[],
+) {
+  const named = config.triageModel ? pickReviewModel([config.triageModel], catalog) : undefined
+  const panelJudge = config.panel && config.judgeModel ? pickReviewModel([config.judgeModel], catalog) : undefined
+  const pair = chosen.providerID === ModelPlanStatus.PROVIDER_ID && !named
+  const role = (name: string) =>
+    catalog.find((item) => item.providerID === ModelPlanStatus.PROVIDER_ID && item.review?.includes(name))
+  return {
+    named,
+    ...reviewModels({
+      model: chosen,
+      ...(named ? { triage: named } : {}),
+      ...(panelJudge ? { judge: panelJudge } : {}),
+      panel: config.panel,
+      ...(pair ? { codium: { triage: role("triage"), confirm: role("confirm"), panelJudge: role("panelJudge") } } : {}),
+      auto: chosen.providerID === ModelPlanStatus.PROVIDER_ID && chosen.modelID === ModelPlanStatus.AUTO_ID,
+    }),
+  }
 }
 
 // The first candidate that is a connected, supported provider model.
@@ -1063,8 +1112,6 @@ export async function runReview(input: ReviewRunInput, client: ReviewClient): Pr
   const configured = pickReviewModel([config.model], catalog)
   const agentModel = configured ? undefined : pickReviewModel(input.preferredModels ?? [], catalog)
   const chosen = configured ?? agentModel ?? fallbackReviewModel(catalog)
-  // review.json's cheaper model runs the review and security passes; the double-check stays on the review model.
-  const named = config.triageModel ? pickReviewModel([config.triageModel], catalog) : undefined
   if (!chosen)
     throw new Error(
       withSurfaceNotes(
@@ -1074,20 +1121,8 @@ export async function runReview(input: ReviewRunInput, client: ReviewClient): Pr
         config,
       ),
     )
-  // WP A35: on Vector Codium without a triageModel the review runs the plan's review pair, a same-lab pair runs one
-  // pass, and the panel adds a judge from a third lab (review.json's judgeModel, or the plan's panel judge).
-  const panelJudge = config.panel && config.judgeModel ? pickReviewModel([config.judgeModel], catalog) : undefined
-  const pair = chosen.providerID === ModelPlanStatus.PROVIDER_ID && !named
-  const role = (name: string) =>
-    catalog.find((item) => item.providerID === ModelPlanStatus.PROVIDER_ID && item.review?.includes(name))
-  const picked = reviewModels({
-    model: chosen,
-    ...(named ? { triage: named } : {}),
-    ...(panelJudge ? { judge: panelJudge } : {}),
-    panel: config.panel,
-    ...(pair ? { codium: { triage: role("triage"), confirm: role("confirm"), panelJudge: role("panelJudge") } } : {}),
-    auto: chosen.providerID === ModelPlanStatus.PROVIDER_ID && chosen.modelID === ModelPlanStatus.AUTO_ID,
-  })
+  const picked = reviewersOf(chosen, config, catalog)
+  const named = picked.named
   const model = picked.model
   const triage = picked.triage
   const judge = picked.judge
@@ -2036,25 +2071,52 @@ function previousFindings(selection: Selection): Finding[] {
 // The suggestion as an edit, when every line it replaces is a head line the diff shows, so the edit can be checked
 // against the file before it is applied.
 function fixOf(index: AnchorIndex, finding: Finding): ReviewFix | undefined {
-  if (finding.suggestion === undefined || finding.side !== "RIGHT") return undefined
   const file = lookupFile(index, finding.path)?.file
   if (!file) return undefined
-  const end = Math.max(finding.line, finding.endLine ?? finding.line)
-  const known = new Map(
-    file.hunks.flatMap((hunk) =>
-      hunk.lines.flatMap((line) => (line.kind === "del" ? [] : [[line.newLine!, line.text] as const])),
+  return fixAt(
+    file.path,
+    finding,
+    new Map(
+      file.hunks.flatMap((hunk) =>
+        hunk.lines.flatMap((line) => (line.kind === "del" ? [] : [[line.newLine!, line.text] as const])),
+      ),
     ),
   )
+}
+
+/** The same for a review that kept no diff, where the finding quotes every line its suggestion replaces. */
+export function quotedFix(finding: Finding) {
+  return fixAt(
+    finding.path,
+    finding,
+    new Map(
+      (finding.quotes ?? [])
+        .filter((quote) => quote.side === "RIGHT" && (!quote.path || quote.path === finding.path))
+        .flatMap((quote) =>
+          quote.code
+            .replace(/\r\n?/g, "\n")
+            .replace(/\n$/, "")
+            .split("\n")
+            .map((text, offset) => [quote.line + offset, text] as const),
+        ),
+    ),
+  )
+}
+
+/** `known`: the file's lines the review is sure of, by their number. */
+function fixAt(path: string, finding: Finding, known: ReadonlyMap<number, string>): ReviewFix | undefined {
+  if (finding.suggestion === undefined || finding.side !== "RIGHT") return undefined
+  const end = Math.max(finding.line, finding.endLine ?? finding.line)
   const before = Array.from({ length: end - finding.line + 1 }, (_, offset) => known.get(finding.line + offset))
   if (before.some((line) => line === undefined)) return undefined
-  // The diff's own context lines next to the edit, nearest first, up to the first line the diff does not show.
+  // The known lines next to the edit, nearest first, up to the first one that is not known.
   const around = (step: number, from: number) =>
     Array.from({ length: FIX_CONTEXT }, (_, offset) => known.get(from + step * offset)).reduce<string[]>(
       (out, line, offset) => (line === undefined || out.length < offset ? out : [...out, line]),
       [],
     )
   return {
-    path: file.path,
+    path,
     line: finding.line,
     endLine: end,
     above: around(-1, finding.line - 1).toReversed(),
@@ -2095,6 +2157,7 @@ const MAX_NEW_FILES = 500
 const MAX_DIFF_CHARS = 64 * 1024 * 1024
 
 export type WorkingTreeChanges = { files: number; additions: number; deletions: number }
+export type WorkingTreeFile = { file: string; additions: number; deletions: number; status?: string }
 
 // What the panel shows before a review of uncommitted changes, from the engine's status of the checkout. Undefined
 // when the engine cannot say.
@@ -2102,12 +2165,23 @@ export async function workingTreeChanges(
   client: Pick<ReviewClient, "vcs">,
   directory: string,
 ): Promise<WorkingTreeChanges | undefined> {
-  const result = await client.vcs?.status?.({ directory })
-  if (!result?.data) return undefined
+  const files = await workingTreeFiles(client, directory)
+  return files && workingTreeTotals(files)
+}
+
+// The same read, file by file.
+export async function workingTreeFiles(
+  client: Pick<ReviewClient, "vcs">,
+  directory: string,
+): Promise<WorkingTreeFile[] | undefined> {
+  return (await client.vcs?.status?.({ directory }))?.data
+}
+
+export function workingTreeTotals(files: readonly WorkingTreeFile[]): WorkingTreeChanges {
   return {
-    files: result.data.length,
-    additions: result.data.reduce((total, file) => total + file.additions, 0),
-    deletions: result.data.reduce((total, file) => total + file.deletions, 0),
+    files: files.length,
+    additions: files.reduce((total, file) => total + file.additions, 0),
+    deletions: files.reduce((total, file) => total + file.deletions, 0),
   }
 }
 
@@ -2153,7 +2227,10 @@ async function relatedCode(
         line: match.line_number,
         text: match.lines.text.trim().slice(0, MAX_HIT_CHARS),
       }))
-      .filter((hit) => !ignored(hit.path) && !(hit.path === symbol.path && hit.line === symbol.line))
+      .filter(
+        (hit) =>
+          !ignored(hit.path) && !reviewUnreadable(hit.path) && !(hit.path === symbol.path && hit.line === symbol.line),
+      )
       .slice(0, MAX_HITS)
     return hits.length ? [{ symbol: symbol.name, path: symbol.path, hits }] : []
   })
@@ -2702,7 +2779,8 @@ export function verificationChip(verification: NonNullable<ReviewOutcomeLite["ve
 
 // What each pass of a finished review spent, one line each. Dollars show only when the review as a whole has a price;
 // otherwise subscription passes show tokens, while Codium passes show only their plan label.
-export function passLines(outcome: Pick<ReviewOutcomeLite, "passes" | "cost">) {
+// `name` words a pass's model; without it a line holds the provider and the model's id.
+export function passLines(outcome: Pick<ReviewOutcomeLite, "passes" | "cost">, name?: (model: string) => string) {
   return (outcome.passes ?? []).map((pass) => {
     const codium =
       pass.costKind === "codium" ||
@@ -2713,9 +2791,11 @@ export function passLines(outcome: Pick<ReviewOutcomeLite, "passes" | "cost">) {
       : outcome.cost?.kind === "priced"
     return [
       PASS_LABEL[pass.name],
-      pass.model.startsWith(`${Billing.CODIUM_PROVIDER_ID}/`)
-        ? `Vector Codium · ${pass.model.slice(Billing.CODIUM_PROVIDER_ID.length + 1)}`
-        : pass.model,
+      name
+        ? name(pass.model)
+        : pass.model.startsWith(`${Billing.CODIUM_PROVIDER_ID}/`)
+          ? `Vector Codium · ${pass.model.slice(Billing.CODIUM_PROVIDER_ID.length + 1)}`
+          : pass.model,
       ...(pass.costUsd !== undefined && !codium && (priced || (pass.costKind === "unknown" && pass.costUsd > 0))
         ? [`${formatUsd(pass.costUsd)}${pass.costKind === "unknown" ? " + unpriced" : ""}`]
         : []),
@@ -2953,6 +3033,7 @@ export function rememberedRules() {
       saved.set(key, { rules, id: id.catch(() => undefined) })
       return id
     },
+    has: (key: string) => saved.has(key),
     async undo(key: string) {
       const entry = saved.get(key)
       if (!entry) return

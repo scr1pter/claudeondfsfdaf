@@ -1,0 +1,50 @@
+/* Icon button (BLEND 2.5): 24 or 28 square, radius 6 / 7, 14 px icon. */
+html[data-shell="signature"] [data-component="vxs-icon-button"] {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+  font: inherit;
+  cursor: default;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-icon-button"][data-size="28"] {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-component="vxs-icon-button"][data-tone="quiet"] {
+  color: var(--vxs-icon-quiet);
+}
+
+html[data-shell="signature"] [data-component="vxs-icon-button"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component="vxs-icon-button"]:active,
+html[data-shell="signature"] [data-component="vxs-icon-button"][data-open],
+html[data-shell="signature"] [data-component="vxs-icon-button"][data-expanded],
+html[data-shell="signature"] [data-component="vxs-icon-button"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-icon-button"]:disabled,
+html[data-shell="signature"] [data-component="vxs-icon-button"][data-disabled] {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+  pointer-events: none;
+}

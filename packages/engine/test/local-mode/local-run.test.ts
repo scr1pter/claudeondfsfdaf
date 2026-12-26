@@ -903,6 +903,9 @@ describe("a Vector Local run", () => {
     }
   })
 
+  // A conversation that a summary can shorten: under 4,096 tokens none is written, whatever the provider counts.
+  const long = "and more ".repeat(2_500)
+
   // What a request to the model server carries, for routing the fake server's replies by step.
   const says = (text: string) => (hit: { body: Record<string, unknown> }) =>
     JSON.stringify(hit.body.messages ?? []).includes(text)
@@ -939,7 +942,7 @@ describe("a Vector Local run", () => {
                 sessionID: chat.id,
                 agent: "build",
                 model: small,
-                parts: [{ type: "text", text: "be thorough: migrate the app to the new router across 40 files" }],
+                parts: [{ type: "text", text: `be thorough: migrate the app to the new router across 40 files ${long}` }],
               })
               const judge = (yield* harness.sessions.children(chat.id)).map((child) => child.id)
               expect(judge).toHaveLength(1)
@@ -1272,7 +1275,7 @@ describe("a Vector Local run", () => {
                 sessionID: chat.id,
                 agent: "build",
                 model: small,
-                parts: [{ type: "text", text: `read ${start}` }],
+                parts: [{ type: "text", text: `read ${start} ${long}` }],
                 size: "standard",
                 judge: "off",
               }),

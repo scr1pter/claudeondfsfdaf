@@ -34,21 +34,22 @@ export function releaseCaveatEntry(
 ) {
   if (!record(document) || !Array.isArray(document.releases)) throw new Error("The release changelog is invalid.")
   const entries = document.releases.filter((entry: unknown) => record(entry) && entry.tag === tag)
-  if (entries.length !== 1) throw new Error("The release needs exactly one changelog entry.")
+  // A practice build may come before the notes of its version are written, but two entries are always a mistake.
+  if (entries.length !== 1 && !(preview && !entries.length))
+    throw new Error("The release needs exactly one changelog entry.")
   if (!preview) return entries[0]
   const environment = preview.environment
   if (
     environment.RELEASE_DRY_RUN !== "true" ||
     environment.REQUESTED_UNSIGNED !== "true" ||
-    environment.RELEASE_PRERELEASE !== "false" ||
-    environment.VECTOR_CHANNEL !== "prod" ||
+    !["false prod", "true beta"].includes(`${environment.RELEASE_PRERELEASE} ${environment.VECTOR_CHANNEL}`) ||
     environment.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-    environment.GITHUB_REF !== "refs/heads/hands" ||
+    (environment.GITHUB_REF !== "refs/heads/main" && environment.GITHUB_REF !== "refs/heads/redesign") ||
     !environment.GITHUB_REPOSITORY ||
     environment.EVENT_REPOSITORY !== environment.GITHUB_REPOSITORY
   )
     throw new Error(
-      "Hands draft notes require an explicit unsigned same-repository stable artifacts-only dispatch on hands.",
+      "Hands draft notes require an explicit unsigned same-repository artifacts-only dispatch on main or redesign.",
     )
   return preview.entry
 }

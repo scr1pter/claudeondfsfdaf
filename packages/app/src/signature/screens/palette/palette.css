@@ -1,0 +1,266 @@
+/* The search palette (U23; Search board 586-641). Centred over the stage, 96 px from the top. */
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-palette="frame"][data-vxs-palette] {
+  align-items: flex-start;
+  padding: 96px 16px 16px calc(var(--vxs-stage-left, 0px) + 16px);
+}
+
+html[data-shell="signature"] [data-vxs-screen="palette"] {
+  pointer-events: auto;
+  width: min(640px, 100%);
+  max-height: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  box-shadow: var(--vxs-menu-shadow);
+  color: var(--vxs-text);
+  font-size: 13px;
+  line-height: 18px;
+  outline: none;
+}
+/* The older sheets set geometricPrecision on every element, which draws small text a pixel higher than the board. */
+html[data-shell="signature"] [data-vxs-screen="palette"],
+html[data-shell="signature"] [data-vxs-screen="palette"] * {
+  text-rendering: auto;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"][data-expanded] {
+  animation: vxs-ov-pop-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
+}
+/* The board dims the window and does not blur it. */
+html[data-shell="signature"] [data-vxs="scrim"]:has(+ [data-vxs-palette]) {
+  backdrop-filter: none;
+}
+
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="field"] {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--vxs-text);
+  caret-color: var(--vxs-text);
+  font-size: 14px;
+  line-height: 22px;
+  letter-spacing: 0;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+/* The board draws no ring: the field is the only place the focus can be, and its caret shows it. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-screen="palette"] input:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="scope"] {
+  flex: none;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  font-size: 12px;
+  line-height: 16px;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="scope"] button {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="scope"] button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="scope"] button:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="results"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 4px 8px;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="results"][data-more] {
+  mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="none"] {
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="heading"] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px 4px;
+  background: var(--vxs-menu);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-screen="palette"] [role="option"] {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--vxs-text);
+  /* Under a sticky heading a row would only half show. */
+  scroll-margin: 28px 0 20px;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [role="option"][aria-selected="true"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] b {
+  font-weight: 600;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="glyph"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="glyph"][data-state="running"] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="glyph"][data-state="needs"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="glyph"][data-state="failed"] {
+  color: var(--vxs-failed);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="glyph"][data-state="ready"] {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="name"],
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="detail"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="name"] {
+  flex: none;
+  max-width: 60%;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="detail"] {
+  flex: 0 1 auto;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-kind="session"] [data-slot="name"],
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-kind="artifact"] [data-slot="name"] {
+  flex: 0 1 auto;
+  max-width: none;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-kind="setting"] [data-slot="name"] {
+  max-width: 50%;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="path"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+}
+/* The folder gives way first; a name longer than the row is cut at its end. */
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="path"] [data-slot="name"] {
+  max-width: 100%;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="space"] {
+  flex: 1 1 0;
+  min-width: 8px;
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="tag"] {
+  flex: none;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 500;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="project"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="time"] {
+  flex: none;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="palette"] [data-slot="spoken"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

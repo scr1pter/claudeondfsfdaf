@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { beforeEach, describe, expect, mock, test } from "bun:test"
 import { ServerScope } from "./server-scope"
 
 type PersistTestingType = typeof import("./persist").PersistTesting
@@ -6,6 +6,10 @@ type PersistType = typeof import("./persist").Persist
 type RemovePersistedType = typeof import("./persist").removePersisted
 
 class MemoryStorage implements Storage {
+  /** How many characters of values fit. */
+  room = Infinity
+  /** A key that can no longer be written. */
+  stuck: string | undefined
   private values = new Map<string, string>()
   readonly events: string[] = []
   readonly calls = { get: 0, set: 0, remove: 0 }
@@ -33,7 +37,9 @@ class MemoryStorage implements Storage {
     this.calls.set += 1
     this.events.push(`set:${key}`)
     if (key.startsWith("vector.quota")) throw new DOMException("quota", "QuotaExceededError")
-    if (key.startsWith("vector.throw")) throw new Error("storage set failed")
+    if (key.startsWith("vector.throw") || key === this.stuck) throw new Error("storage set failed")
+    const others = [...this.values].reduce((sum, [name, held]) => (name === key ? sum : sum + held.length), 0)
+    if (others + value.length > this.room) throw new DOMException("quota", "QuotaExceededError")
     this.values.set(key, value)
   }
 
@@ -51,7 +57,8 @@ let persistTesting: PersistTestingType
 let Persist: PersistType
 let removePersisted: RemovePersistedType
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/platform", () => ({
     usePlatform: () => ({ platform: "web" }),
   }))
@@ -60,10 +67,12 @@ beforeAll(async () => {
   persistTesting = mod.PersistTesting
   Persist = mod.Persist
   removePersisted = mod.removePersisted
-})
+}
 
 beforeEach(() => {
   storage.clear()
+  storage.room = Infinity
+  storage.stuck = undefined
   storage.events.length = 0
   storage.calls.get = 0
   storage.calls.set = 0
@@ -89,7 +98,45 @@ describe("persist localStorage resilience", () => {
     persistTesting.localStorageWithPrefix("vector.quota.evict").setItem("value", '{"value":1}')
 
     expect(storage.getItem("vector.followup.dat:queue:server:ses_1")).toBe("x".repeat(1000))
-    expect(storage.getItem("vector.small")).toBeNull()
+    expect(storage.events).toContain("remove:vector.small")
+    expect(storage.events).not.toContain("remove:vector.followup.dat:queue:server:ses_1")
+  })
+
+  test("a value that never fits costs no other draft or setting", () => {
+    storage.setItem("vector.draft.other.dat:draft:prompt", "words nobody sent yet")
+    storage.setItem("vector.global.dat:settings", "{}")
+    persistTesting.localStorageWithPrefix("vector.quota.picture").setItem("draft:prompt", "x".repeat(1000))
+
+    expect(storage.getItem("vector.draft.other.dat:draft:prompt")).toBe("words nobody sent yet")
+    expect(storage.getItem("vector.global.dat:settings")).toBe("{}")
+    expect(storage.getItem("vector.quota.picture:draft:prompt")).toBeNull()
+  })
+
+  test("the words saved before a value that never fits stay, also when something else cannot be put back", () => {
+    const workspace = persistTesting.localStorageWithPrefix("vector.workspace.picture.dat")
+    workspace.setItem("session:1:prompt", "look at this")
+    workspace.setItem("session:2:prompt", "other words")
+    storage.setItem("vector.stuck", "x".repeat(50))
+    storage.stuck = "vector.stuck"
+    storage.room = 100
+    workspace.setItem("session:1:prompt", `look at this${"p".repeat(200)}`)
+
+    expect(storage.getItem("vector.workspace.picture.dat:session:1:prompt")).toBe("look at this")
+    expect(storage.getItem("vector.workspace.picture.dat:session:2:prompt")).toBe("other words")
+    // This window saves nothing more there, and still reads them.
+    expect(workspace.getItem("session:1:prompt")).toBe("look at this")
+    expect(workspace.getItem("session:2:prompt")).toBe("other words")
+  })
+
+  test("a value that fits once there is room takes it from the largest others only", () => {
+    storage.setItem("vector.large", "x".repeat(60))
+    storage.setItem("vector.small", "y")
+    storage.room = 100
+    persistTesting.localStorageWithPrefix("vector.next").setItem("value", "z".repeat(80))
+
+    expect(storage.getItem("vector.next:value")).toBe("z".repeat(80))
+    expect(storage.getItem("vector.large")).toBeNull()
+    expect(storage.getItem("vector.small")).toBe("y")
   })
 
   test("disables only the failing scope when storage throws", () => {

@@ -1136,10 +1136,12 @@ export async function stopHostedSession(account: string, id: unknown, options: S
   if (record.state === "ended") return sessionView(record)
   try {
     return sessionView(await endHostedSession(record, "stopped", options))
-  } catch {
+  } catch (error) {
     // The provider did not answer: the session stays stopping and the reaper finishes the stop.
     const current = await readSessionRecord(record.id, options.fetcher)
-    return sessionView(current ?? record)
+    if (current?.state === "stopping" || current?.state === "ended") return sessionView(current)
+    // Nothing will finish a stop that was never recorded, so the person hears that it did not go through.
+    throw error
   }
 }
 

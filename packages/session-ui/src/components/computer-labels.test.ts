@@ -5,12 +5,15 @@ import { dict } from "@vectordevai/ui/i18n/en"
 import {
   agentNote,
   computerLabel,
+  computerNeedsVision,
   computerRing,
   computerRun,
+  computerRunLine,
   computerRunTitle,
   computerShot,
   computerStepStatus,
   computerSteps,
+  computerThumbs,
   ringPoint,
   type ComputerStep,
   type Translate,
@@ -264,6 +267,7 @@ describe("computerSteps", () => {
       user: `Couldn't use Numbers: Numbers is blocked in Settings › ${Hands.NAME}.`,
       company: `Couldn't use Numbers: Your company doesn't allow ${Hands.NAME} to use Numbers.`,
       denied: "Couldn't use Numbers: The user said no to Numbers for this conversation.",
+      unknown: `Couldn't use Numbers: Vector can't tell which app this is, so ${Hands.NAME} can't use it.`,
     } satisfies Record<ComputerApps.BlockReason, string>
     for (const reason of ComputerApps.BlockReason.literals)
       expect(
@@ -732,5 +736,63 @@ describe("agentNote", () => {
   test("keeps lines and strips control and bidi characters", () => {
     expect(agentNote("  Opening \u202eNumbers\u0007\r\nthen saving\u200b  ")).toBe("Opening Numbers\nthen saving")
     expect(agentNote(42)).toBe("")
+  })
+})
+
+describe("the Signature row", () => {
+  const click = toolPart("p1", completed({ action: "click", app: NUMBERS }, { actions: [{}, {}, {}, {}] }))
+  const running = toolPart("p2", {
+    status: "running",
+    input: {},
+    metadata: { action: "type", app: NUMBERS },
+    time: { start: 1500 },
+  })
+  const stopped = toolPart(
+    "p3",
+    completed({ action: "type", app: NUMBERS, code: "stopped" }, {}, { start: 2000, end: 108_000 }),
+  )
+
+  test("the desktop's word wins while it holds the run", () => {
+    const live = { text: "Typing in Numbers", held: false }
+    expect(computerRunLine([click, running], { active: true, live, t })).toEqual({
+      state: "running",
+      text: "Typing in Numbers",
+      total: "4 actions",
+    })
+    expect(computerRunLine([click], { active: true, live: { text: "Needs you", held: true }, t }).state).toBe("held")
+  })
+
+  test("without it the last step's own label stands, with what became of it", () => {
+    const line = computerRunLine([click, running], { active: true, t })
+    expect(line).toEqual({ state: "running", text: labels(running.state).at(-1)!, total: "4 actions" })
+    const refused = toolPart("p4", completed({ action: "type", app: NUMBERS, code: "denied" }))
+    expect(computerRunLine([refused], { active: false, t }).text).toContain(computerStepStatus("failed", t)!)
+  })
+
+  test("a stopped run says how long it took, and a finished one its actions too", () => {
+    expect(computerRunLine([click, stopped], { active: false, t })).toMatchObject({ state: "stopped", total: "1m 48s" })
+    expect(computerRunLine([click], { active: false, t })).toMatchObject({ state: "done", total: "4 actions · 1s" })
+  })
+
+  test("the last two pictures keep the number and label of their own call", () => {
+    const picture = (id: string, action: string) => {
+      const state = completed({ action, app: NUMBERS })
+      const file = { id, sessionID: "s1", messageID: "m1", type: "file" as const, mime: "image/png", url: `data:${id}` }
+      return toolPart(id, state.status === "completed" ? { ...state, attachments: [file] } : state)
+    }
+    const thumbs = computerThumbs([picture("a", "click"), click, picture("b", "type"), picture("c", "scroll")], t)
+    expect(thumbs.map((thumb) => [thumb.step, thumb.image?.url])).toEqual([
+      [3, "data:b"],
+      [4, "data:c"],
+    ])
+    expect(thumbs[1]!.label).toBe("Scrolled in Numbers")
+    expect(computerThumbs([click, running], t)).toEqual([])
+  })
+
+  test("a run says that it needs a model that can see only when the engine recorded it", () => {
+    const refused = completed({ action: "scroll", app: NUMBERS, code: "unsupported_action" })
+    const blind = completed({ action: "scroll", app: NUMBERS, code: "unsupported_action", needs: "vision" })
+    expect(computerNeedsVision([toolPart("a", refused)])).toBe(false)
+    expect(computerNeedsVision([toolPart("a", blind), toolPart("b", completed({ action: "click" }))])).toBe(true)
   })
 })

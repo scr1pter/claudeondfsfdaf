@@ -605,6 +605,33 @@ describe("workflow runtime persistence and accounting", () => {
     }),
   )
 
+  it.instance("reruns a child that Stop reached after the scheduler, in the session it has", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const first = yield* f.execute()
+      yield* SubagentLifecycle.write(f.sessions, f.calls[0].child, { status: "cancelled" })
+      yield* f.save({
+        ...first.state,
+        nodes: [
+          {
+            ...first.state.nodes[0],
+            status: "running",
+            final: false,
+            execution: "producer",
+            output: undefined,
+            outputMessageID: undefined,
+            settledOrder: undefined,
+            pendingLaunch: { key: f.calls[0].marker.key, verifier: false, round: 0 },
+          },
+        ],
+      })
+      const resumed = yield* f.execute()
+      expect(resumed.outcome).toBe("completed")
+      expect(f.calls.map((call) => call.child)).toEqual([f.calls[0].child, f.calls[0].child])
+      expect(resumed.state.usage.launched).toBe(1)
+    }),
+  )
+
   it.instance("releases an unused launch reservation when no child was created", () =>
     Effect.gen(function* () {
       const f = yield* fixture()
@@ -1216,6 +1243,9 @@ describe("workflow runtime persistence and accounting", () => {
         }
       }).pipe(Effect.forkChild({ startImmediately: true }))
       yield* clock.adjust("61 seconds")
+      // A jump wakes only a runner that sleeps. One in the middle of a round sleeps after it, or has just written the
+      // checkpoint of the state before it, so the clock goes on until the next heartbeat.
+      yield* clock.adjust("1 second").pipe(Effect.andThen(Effect.sleep("10 millis")), Effect.forever, Effect.forkChild)
       yield* awaitWithTimeout(Deferred.await(waitingSeen), "Resumed same-ID child was not observed waiting")
       yield* Deferred.succeed(releaseSecond, undefined)
       yield* awaitWithTimeout(Deferred.await(secondFinished), "Second child did not persist completion")

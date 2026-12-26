@@ -9,6 +9,7 @@ import { Global } from "@vectordevai/core/global"
 import { SkillPlugin } from "@vectordevai/core/plugin/skill"
 import { Permission } from "@/permission"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { Config } from "@/config/config"
 import { FrontmatterError } from "@vectordevai/core/v1/config/error"
 import { ConfigMarkdown } from "@/config/markdown"
@@ -96,6 +97,8 @@ type ScanState = {
 }
 
 export interface Interface {
+  /** Whether this directory's skills have been read. The first read may pull the `skills.urls` in config. */
+  readonly loaded: () => Effect.Effect<boolean>
   readonly get: (name: string) => Effect.Effect<Info | undefined>
   readonly require: (name: string) => Effect.Effect<Info, NotFoundError>
   readonly all: () => Effect.Effect<Info[]>
@@ -199,11 +202,16 @@ const discoverSkills = Effect.fnUntraced(function* (
       yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "global" })
     }
 
-    const trusted = yield* config.trust()
+    const trusted = yield* config.running()
     const upDirs = !trusted.trusted
       ? []
       : yield* fsys
-          .up({ targets: externalDirs, start: directory, stop: worktree })
+          .up({
+            targets: externalDirs,
+            start: directory,
+            stop: worktree,
+            skip: NetworkPath.skip([directory, worktree]),
+          })
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
 
     for (const root of upDirs) {
@@ -280,6 +288,10 @@ const layer = Layer.effect(
         )
       }),
     )
+    const loaded = Effect.fn("Skill.loaded")(function* () {
+      return yield* InstanceState.has(discovered)
+    })
+
     const state = yield* InstanceState.make(
       Effect.fn("Skill.state")(function* () {
         const s: State = { skills: {}, dirs: new Set() }
@@ -324,7 +336,7 @@ const layer = Layer.effect(
       return list.filter((skill) => Permission.evaluate("skill", skill.name, agent.permission).action !== "deny")
     })
 
-    return Service.of({ get, require, all, dirs, available })
+    return Service.of({ loaded, get, require, all, dirs, available })
   }),
 )
 

@@ -1,18 +1,22 @@
-import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 
 export type HelpTurn = { role: "user" | "assistant"; content: string }
+/** `held` says zero data retention kept the question here, so it is not part of what a later question sends. */
+type HelpAnswer = { reply?: string; error?: string; held?: boolean }
 type HelpApi = {
-  askHelpAssistant?: (input: { messages: HelpTurn[]; context: string }) => Promise<{ reply?: string; error?: string }>
+  askHelpAssistant?: (input: { messages: HelpTurn[]; context: string }) => Promise<HelpAnswer>
 }
 
-export const ZDR_REFUSAL =
-  "The help assistant is off while zero data retention is on, because it sends your question to vectordev.ai. The Vector docs answer most questions without it."
-
 // The help assistant is a model behind vectordev.ai that no zero data retention agreement covers, so nothing is sent
-// while the engine reports zero data retention on. Desktop routes through the main process; the web build is
-// same-origin.
-export async function askAssistant(messages: HelpTurn[], context: string, zdr: ZdrStatus | undefined) {
-  if (zdr?.enabled) return { error: ZDR_REFUSAL }
+// until the engine, asked now, says zero data retention is off. Desktop routes through the main process, which asks
+// again; the web build is same-origin.
+export async function askAssistant(
+  messages: HelpTurn[],
+  context: string,
+  hold: () => Promise<ZdrCopy.Hold | undefined>,
+): Promise<HelpAnswer> {
+  const held = await hold()
+  if (held) return { error: ZdrCopy.outside("help-assistant", held), held: true }
   const api = (globalThis.window as unknown as { api?: HelpApi } | undefined)?.api
   if (api?.askHelpAssistant) return api.askHelpAssistant({ messages, context })
 

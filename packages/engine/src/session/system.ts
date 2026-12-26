@@ -1,4 +1,5 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Context, Effect, Layer } from "effect"
 
 import { InstanceState } from "@/effect/instance-state"
@@ -97,8 +98,8 @@ export function subagentAvailability(input: {
   /** True in a subagent's own session, that is, one with a parent session. */
   nested?: boolean
 }): SubagentAvailability {
-  const denied = (name: string) =>
-    Permission.evaluate("task", name, input.permission, input.session ?? []).action === "deny"
+  const rules = Permission.joined(input.permission, input.session)
+  const denied = (name: string) => Permission.evaluate("task", name, rules).action === "deny"
   const permitted = input.agents
     .filter((agent) => agent.mode !== "primary" && agent.name !== GENERAL_SUBAGENT && !denied(agent.name))
     .map((agent) => agent.name)
@@ -229,22 +230,17 @@ export const COMPLETION_POLICY = [
   "</completion_policy>",
 ].join("\n")
 
-// Agrees with the vector_cloud tool's description: the model reads both, and a
-// system prompt that contradicts a tool usually wins.
-export const VECTOR_CLOUD_POLICY = [
-  "<vector_cloud_policy>",
-  "Vector Cloud is this project's backend and hosting: Vercel hosts the app and Supabase stores its data. No other host or database exists in Vector Cloud. If the user asks for one, say so, and never switch providers on your own.",
-  "Before building authentication, accounts, persistence or other database-backed features, run vector_cloud database_status. If a database is connected, prepare it (prepare_database, or prepare_auth for sign-in) and build against it. If none is connected, offer create_database (a new Supabase project on the user's account, created only after they confirm) or linking their existing Supabase project with supabase_projects and link_database (or in Vector Cloud > Database). Never invent credentials.",
-  "Manage the linked Supabase project (migrations, SQL, auth settings and users, storage buckets, Edge Functions and their secrets, logs, security advisors) through vector_cloud instead of sending the user to the Supabase dashboard.",
-  "Do Vercel and Supabase account work with vector_cloud, not with the vercel or supabase command-line tools in the shell: those skip Vector's release checks, and a shell command that deploys or changes an account asks the user every time too. Local work such as vercel dev or supabase start is fine.",
-  "Publish previews by default: vector_cloud publish makes a preview release unless you pass production: true. Ask the user before any production release, naming the Vercel project. Report the URL and the check results.",
-  "When a publish fails, use the failed checks and log lines in the result to fix the project, then publish a preview again. When a live production release is broken, first offer vector_cloud rollback, which returns production to the last release that served it and passed Vector's checks, then investigate with the logs action.",
-  "After a user-facing feature is built and verified, offer a preview publish when Vercel is linked; when it is not, say what to connect in Vector Cloud > Connections.",
-  "Never ask for secret values (tokens, keys, passwords) in the chat. Name the variable or account that is needed and send the user to Vector Cloud > Environment variables or Vector Cloud > Connections to add it there; vector_cloud set_env without a value copies a stored value to Vercel. Never show or repeat environment variable values, and do not read .env files to get them.",
-  "</vector_cloud_policy>",
+// Agrees with the terminal policy: a sign-in happens in a terminal, and the user types it.
+export const DEPLOY_POLICY = [
+  "<deploy_policy>",
+  "When the user asks to deploy or publish, use what the repository already uses: push to the branch its host deploys, or run the host's own command line in the shell (vercel, supabase, ...). If that needs a sign-in, open it in a terminal and let the user finish it there. Vector has no hosting or deploy page of its own, so never say one is needed.",
+  "Publish a preview unless the user asked for production, and ask before any production release, a push included, naming the Vercel project. Report the address and the result.",
+  "Never ask for secret values in the chat and never show them: name the variable instead.",
+  "</deploy_policy>",
 ].join("\n")
 
-// Agrees with the terminal tool's description, as the cloud policy above agrees with vector_cloud's.
+// Agrees with the terminal tool's description: the model reads both, and a system prompt that contradicts a tool
+// usually wins.
 export const TERMINAL_POLICY = [
   "<terminal_policy>",
   "Use the terminal tool for anything that keeps running or waits for input: dev servers, watchers, REPLs, installers that ask questions, ssh. Open it with the command, wait for the line that says it is ready, then read its output as you work. The shell tool is for commands that finish.",
@@ -396,7 +392,9 @@ const layer = Layer.effect(
               "</computer_policy>",
             ].join("\n"),
           offered("terminal") && TERMINAL_POLICY,
-          offered("vector_cloud") && VECTOR_CLOUD_POLICY,
+          // A subagent reports to its parent, which deploys and asks the user. A run on GitHub Actions has nobody to ask,
+          // and a step of its own pushes the work.
+          changes && !nested && offered("bash") && !GithubAgents.onActionsRunner(process.env) && DEPLOY_POLICY,
           changes &&
             [
               "<process_safety_policy>",
@@ -440,7 +438,7 @@ const layer = Layer.effect(
         permission?: PermissionV1.Ruleset,
         internal?: string,
       ) {
-        const ruleset = Permission.merge(agent.permission, permission ?? [])
+        const ruleset = Permission.joined(agent.permission, permission)
         const listed = yield* MCP.modelCatalog(
           mcp,
           ReviewMcp.restrictsModel(internal) || (yield* ReviewMcp.blocked),

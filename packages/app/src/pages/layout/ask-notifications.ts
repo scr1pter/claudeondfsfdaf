@@ -38,7 +38,9 @@ export function useAskNotificationAlerts(input: {
       preferences: () => ({
         permissions: settings.notifications.permissions(),
         agent: settings.notifications.agent(),
-        permissionSound: settings.sounds.permissionsEnabled(),
+        // A second copy of the app hears the same requests: only the main window makes a sound or raises a toast.
+        permissionSound: !platform.surface && settings.sounds.permissionsEnabled(),
+        toasts: !platform.surface,
       }),
       copy(kind, session, directory) {
         const values = {

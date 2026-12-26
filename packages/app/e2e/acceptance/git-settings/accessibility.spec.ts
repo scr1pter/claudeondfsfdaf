@@ -1,12 +1,15 @@
-import type { Page } from "@playwright/test"
-import { expect, openHome, openSettings, test } from "../helpers"
-import { savedSettings, setSwitch, settingsSwitch } from "./support"
+import type { Locator, Page } from "@playwright/test"
+import { expect, openHome, openSettings, setSwitch, settingsPanel, settingsSwitch, test } from "../helpers"
+import { signature } from "../../utils/app"
+import { savedSettings } from "./support"
 
 // Feature 76: Settings > Accessibility. UI scaling, high contrast, reduced motion, visible focus indicators and larger
 // click targets apply at once (context/settings.tsx writes them onto <html>, the CSS in index.css and
 // vector-premium.css reads them) and are kept in the browser's settings.v3, so they survive a reload.
 
 const root = (page: Page) => page.locator("html")
+/** The scale the page shows beside its slider. */
+const scale = (panel: Locator) => panel.locator('.settings-v2-range-value, [data-vxs-scale] [data-part="value"]')
 
 /** What the page's own styles make of the settings, read from the real computed styles of every visible button. */
 function measure(page: Page) {
@@ -14,10 +17,12 @@ function measure(page: Page) {
     const html = getComputedStyle(document.documentElement)
     const buttons = [...document.querySelectorAll("button")].filter((button) => button.getClientRects().length > 0)
     const styles = buttons.map((button) => getComputedStyle(button))
+    const now = document.documentElement.dataset.shell === "signature"
     return {
-      fontSize: parseFloat(html.fontSize),
-      textWeak: html.getPropertyValue("--text-weak").trim(),
-      vxText: html.getPropertyValue("--vx-text").trim(),
+      // As it is drawn: the new design scales the whole page, not its root's font size.
+      fontSize: parseFloat(html.fontSize) * Number(html.zoom || 1),
+      textWeak: html.getPropertyValue(now ? "--vxs-text-2" : "--text-weak").trim(),
+      vxText: html.getPropertyValue(now ? "--vxs-text" : "--vx-text").trim(),
       buttons: buttons.length,
       tall: styles.filter((style) => style.minHeight === "42px").length,
       slowest: Math.max(0, ...styles.map((style) => Math.max(...style.transitionDuration.split(",").map(parseFloat)))),
@@ -27,6 +32,7 @@ function measure(page: Page) {
 
 test("each Accessibility setting changes the page at once and is still on after a reload", async ({ page }) => {
   await openHome(page)
+  const now = await signature(page)
   const before = await measure(page)
   // The defaults: 100%, no high contrast, motion on, focus indicators on, normal targets.
   await expect(root(page)).toHaveAttribute("data-vector-high-contrast", "false")
@@ -38,15 +44,15 @@ test("each Accessibility setting changes the page at once and is still on after 
   expect(before.slowest).toBeGreaterThan(0.05)
 
   const settings = await openSettings(page, "Accessibility")
-  const panel = settings.getByRole("tabpanel", { name: "Accessibility" })
+  const panel = settingsPanel(settings, "Accessibility")
   await expect(panel.getByRole("heading", { name: "Readable by default" })).toBeVisible()
 
   // UI scaling: the slider moves in 5% steps with the keyboard; the label and the page's root font size follow.
   const slider = panel.getByRole("slider")
-  await expect(panel.locator(".settings-v2-range-value")).toHaveText("100%")
+  await expect(scale(panel)).toHaveText("100%")
   await slider.focus()
   for (const _ of [1, 2, 3, 4, 5]) await page.keyboard.press("ArrowRight")
-  await expect(panel.locator(".settings-v2-range-value")).toHaveText("125%")
+  await expect(scale(panel)).toHaveText("125%")
   await expect.poll(async () => (await measure(page)).fontSize).toBe(17.5)
 
   // High contrast raises the text tokens to the high-contrast ramp.
@@ -54,7 +60,7 @@ test("each Accessibility setting changes the page at once and is still on after 
   await expect(root(page)).toHaveAttribute("data-vector-high-contrast", "true")
   const contrast = await measure(page)
   expect(contrast.vxText.toLowerCase()).toBe("#ffffff")
-  expect(contrast.textWeak.toLowerCase()).toBe("#e0dae5")
+  expect(contrast.textWeak.toLowerCase()).toBe(now ? "#e4e2e9" : "#e0dae5")
   expect(contrast.textWeak).not.toBe(before.textWeak)
 
   // Reduced motion: transitions stop.
@@ -73,24 +79,29 @@ test("each Accessibility setting changes the page at once and is still on after 
     .toBeGreaterThan(0.5)
 
   // Visible focus indicators: on by default, a keyboard-focused control gets a 2px outline 3px out; off, it does not.
-  const back = settings.getByRole("button", { name: "Back" })
+  // In the new design high contrast, on since above, makes it 3px wide.
+  const shown = now ? "solid 3px 3px" : "solid 2px 3px"
+  const back = settings.getByRole("button", { name: /^Back( to Vector)?$/ })
   const outline = () =>
     back.evaluate((element) => {
       const style = getComputedStyle(element)
-      return `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset}`
+      // As it is drawn: the new design's scale applies to the ring too.
+      const scale = Number(getComputedStyle(document.documentElement).zoom || 1)
+      const drawn = (length: string) => `${Math.round(parseFloat(length) * scale)}px`
+      return `${style.outlineStyle} ${drawn(style.outlineWidth)} ${drawn(style.outlineOffset)}`
     })
   await back.focus()
   await page.keyboard.press("Shift+Tab")
   await page.keyboard.press("Tab")
   await expect(back).toBeFocused()
-  expect(await outline()).toBe("solid 2px 3px")
+  expect(await outline()).toBe(shown)
   await setSwitch(panel, "Visible focus indicators", false)
   await expect(root(page)).toHaveAttribute("data-vector-focus-indicators", "false")
   await back.focus()
   await page.keyboard.press("Shift+Tab")
   await page.keyboard.press("Tab")
   await expect(back).toBeFocused()
-  expect(await outline()).not.toBe("solid 2px 3px")
+  expect(await outline()).not.toBe(shown)
 
   // The browser keeps them.
   expect((await savedSettings(page))?.accessibility).toEqual({
@@ -103,15 +114,16 @@ test("each Accessibility setting changes the page at once and is still on after 
 
   // After a reload the page comes back with every one of them, and the page shows them as set.
   await page.reload()
-  await expect(page.locator("[data-vector-home]")).toBeVisible()
+  // Home, or Settings, where the new design still is.
+  await expect(page.locator('[data-vector-home], [data-vxs-settings="root"]')).toBeVisible()
   await expect(root(page)).toHaveAttribute("data-vector-high-contrast", "true")
   await expect(root(page)).toHaveAttribute("data-vector-reduce-animations", "true")
   await expect(root(page)).toHaveAttribute("data-vector-focus-indicators", "false")
   await expect(root(page)).toHaveAttribute("data-vector-larger-targets", "true")
   expect((await measure(page)).fontSize).toBe(17.5)
   const again = await openSettings(page, "Accessibility")
-  const reopened = again.getByRole("tabpanel", { name: "Accessibility" })
-  await expect(reopened.locator(".settings-v2-range-value")).toHaveText("125%")
+  const reopened = settingsPanel(again, "Accessibility")
+  await expect(scale(reopened)).toHaveText("125%")
   await expect(settingsSwitch(reopened, "High contrast mode")).toBeChecked()
   await expect(settingsSwitch(reopened, "Reduced motion")).toBeChecked()
   await expect(settingsSwitch(reopened, "Visible focus indicators")).not.toBeChecked()
@@ -124,10 +136,69 @@ test("each Accessibility setting changes the page at once and is still on after 
   await setSwitch(reopened, "Larger click targets", false)
   await reopened.getByRole("slider").focus()
   for (const _ of [1, 2, 3, 4, 5]) await page.keyboard.press("ArrowLeft")
-  await expect(reopened.locator(".settings-v2-range-value")).toHaveText("100%")
+  await expect(scale(reopened)).toHaveText("100%")
   const after = await measure(page)
   expect(after.fontSize).toBe(14)
   expect(after.textWeak).toBe(before.textWeak)
   expect(after.tall).toBe(0)
   expect(after.slowest).toBeGreaterThan(0.05)
+})
+
+test("the settings sidebar works from the keyboard, and a click in its search field stays there", async ({ page }) => {
+  await openHome(page)
+  const settings = await openSettings(page, "Accessibility")
+  const back = settings.getByRole("button", { name: /^Back( to Vector)?$/ })
+  const search = settings.getByRole("searchbox", { name: "Search settings" })
+  // The new design's sections are plain buttons: Tab goes through them, and Enter opens one.
+  const now = await signature(page)
+  const section = (name: string) =>
+    now
+      ? settings.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
+      : settings.getByRole("tab", { name, exact: true })
+  const panel = settingsPanel(settings, "Accessibility")
+
+  // Tab goes from Back to the search field, the open section and its page; the arrows move between sections.
+  await panel.getByRole("slider").focus()
+  await back.focus()
+  await expect(back).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(search).toBeFocused()
+  await page.keyboard.press("Tab")
+  if (now) {
+    // The first section, whichever this computer has, then one after the other down to the page.
+    await expect(settings.locator("[data-settings-page]").first()).toBeFocused()
+    await expect(section("Accessibility")).toHaveAttribute("aria-current", "page")
+    await section("Accessibility").focus()
+    await page.keyboard.press("Shift+Tab")
+    await expect(section("Notifications")).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(settingsPanel(settings, "Notifications")).toBeVisible()
+    await expect(section("Notifications")).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(section("Accessibility")).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(panel).toBeVisible()
+    await settings.locator("[data-settings-page]").last().focus()
+  }
+  if (!now) {
+    await expect(section("Accessibility")).toBeFocused()
+    await page.keyboard.press("ArrowUp")
+    await expect(section("Notifications")).toBeFocused()
+    await expect(settings.getByRole("tabpanel", { name: "Notifications" })).toBeVisible()
+    await page.keyboard.press("ArrowDown")
+    await expect(section("Accessibility")).toBeFocused()
+  }
+  await page.keyboard.press("Tab")
+  await expect(panel.locator(":focus")).toHaveCount(1)
+
+  // One click from the page puts the caret in the field: what is typed next lands there, and Home moves within it.
+  await search.click()
+  await page.keyboard.type("memory")
+  await expect(search).toHaveValue("memory")
+  await expect(section("Memory")).toBeVisible()
+  await expect(section("Accessibility")).toBeHidden()
+  await page.keyboard.press("Home")
+  await page.keyboard.type("my ")
+  await expect(search).toHaveValue("my memory")
+  await expect(panel).toBeVisible()
 })

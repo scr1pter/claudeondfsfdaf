@@ -1,30 +1,9 @@
-import { Component, For, Show, createResource, createSignal } from "solid-js"
-import {
-  clearSpendPolicyCache,
-  spendLimitsApi,
-  type SpendLimitSet,
-  type SpendLimitsApi,
-  type SpendPolicy,
-} from "@/features/economics/spend-limits-api"
-import {
-  LIMIT_FIELDS,
-  SCOPE_NOTES,
-  columnWarnAt,
-  parseUsd,
-  parseWarnAt,
-  recentRunMeta,
-  summaryLine,
-  withLimit,
-  withWarnAt,
-  type LimitKey,
-} from "./spend-limits-model"
+import { Component, For, Show } from "solid-js"
+import { spendLimitsApi, type SpendLimitsApi } from "@/features/economics/spend-limits-api"
+import { LIMIT_FIELDS, SCOPE_NOTES, recentRunMeta, summaryLine } from "./spend-limits-model"
+import { SPEND_COLUMNS, useSpendLimits, warnAtText } from "./use-spend-limits"
 import { COST } from "@/features/local/local-model"
 import "./settings-v2.css"
-
-const COLUMNS: readonly { key: keyof SpendPolicy; title: string }[] = [
-  { key: "interactive", title: "While you watch" },
-  { key: "unattended", title: "Left alone" },
-]
 
 // Bound to the desktop spend ledger. The web build has no ledger, so the
 // settings navigation hides this page there; the fallback covers a direct link.
@@ -53,39 +32,7 @@ export const SettingsSpendLimitsV2: Component = () => {
 }
 
 function SpendLimitsPanel(props: { api: SpendLimitsApi }) {
-  const [error, setError] = createSignal("")
-  const [policy, { mutate }] = createResource(() => props.api.limits())
-  const [summary, { refetch: refetchSummary }] = createResource(() => props.api.status())
-  const [recent] = createResource(() => props.api.recent(20))
-  // A Warn at typed into a column with no cap yet, applied to its first cap.
-  const [pending, setPending] = createSignal<Partial<Record<keyof SpendPolicy, number>>>({})
-
-  const save = async (column: keyof SpendPolicy, next: SpendLimitSet) => {
-    setError("")
-    const saved = await props.api.setLimits({ [column]: next }).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : "Vector could not save the limit.")
-      return undefined
-    })
-    if (!saved) return
-    mutate(saved)
-    clearSpendPolicyCache()
-    void refetchSummary()
-  }
-
-  const setLimit = (column: keyof SpendPolicy, key: LimitKey, text: string) => {
-    const parsed = parseUsd(text)
-    if (!parsed.ok) return setError("Enter a dollar amount above zero, or leave the field empty for no limit.")
-    void save(column, withLimit(policy()?.[column] ?? {}, key, parsed.usd, pending()[column]))
-  }
-
-  const setWarnAt = (column: keyof SpendPolicy, text: string) => {
-    const parsed = parseWarnAt(text)
-    if (!parsed.ok) return setError("Enter a percentage between 1 and 100, or leave the field empty for 80%.")
-    setPending((current) => ({ ...current, [column]: parsed.warnAt }))
-    const set = policy()?.[column] ?? {}
-    if (Object.keys(set).length === 0) return setError("")
-    void save(column, withWarnAt(set, parsed.warnAt))
-  }
+  const { error, policy, summary, recent, pending, setLimit, setWarnAt } = useSpendLimits(props.api)
 
   return (
     <>
@@ -126,7 +73,7 @@ function SpendLimitsPanel(props: { api: SpendLimitsApi }) {
       </div>
 
       <div class="settings-v2-section-grid">
-        <For each={COLUMNS}>
+        <For each={SPEND_COLUMNS}>
           {(column) => (
             <div class="settings-v2-card">
               <div class="settings-v2-card-head">
@@ -199,9 +146,4 @@ function SpendLimitsPanel(props: { api: SpendLimitsApi }) {
       </div>
     </>
   )
-}
-
-function warnAtText(set: SpendLimitSet | undefined, pendingWarnAt: number | undefined) {
-  const warnAt = (set ? columnWarnAt(set) : undefined) ?? pendingWarnAt
-  return warnAt === undefined ? "" : `${Math.round(warnAt * 100)}%`
 }

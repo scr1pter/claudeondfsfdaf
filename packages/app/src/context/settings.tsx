@@ -1,6 +1,7 @@
 import { createStore, reconcile } from "solid-js/store"
 import { createEffect, createMemo } from "solid-js"
 import { createSimpleContext } from "@vectordevai/ui/context"
+import { signatureByDefault } from "@/signature/default.js"
 import { persisted } from "@/utils/persist"
 
 /** The events a computer may alert the account's phones about (WP A38; A41 sends them, end to end encrypted). */
@@ -117,6 +118,11 @@ export interface Settings {
     autoApprove: boolean
   }
   codium: { alert80: boolean }
+  /**
+   * The Signature shell; read only through useSignature(). `signatureChoice` is what the person chose, and there is
+   * none until they do. Builds before it stored `signature` for everyone: true was a choice, false only the default.
+   */
+  shell: { signature?: boolean; signatureChoice?: boolean }
   notifications: NotificationSettings
   sounds: SoundSettings
   accessibility: {
@@ -131,6 +137,8 @@ export const monoDefault = "System Mono"
 export const sansDefault = "System Sans"
 export const terminalDefault = "JetBrainsMono Nerd Font Mono"
 export const newLayoutDesignsDefault = true
+/** The Signature shell for everyone who has not chosen. The settings store no default. */
+export const SIGNATURE_DEFAULT = signatureByDefault
 
 const monoFallback =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'
@@ -182,6 +190,7 @@ export function terminalFontFamily(font: string | undefined) {
 }
 
 const defaultSettings: Settings = {
+  shell: {},
   general: {
     launchOnStartup: false,
     reopenLastProject: true,
@@ -280,10 +289,17 @@ const defaultSettings: Settings = {
 
 // What Restore default settings leaves: the defaults, except that Vector Tab stays off for someone who switched it off.
 // Its suggestions spend the selected model's tokens, and the reset button gives no warning that it would turn them on.
-export function restoredSettings(current: Pick<Settings, "editor">): Settings {
+export function restoredSettings(current: Pick<Settings, "editor"> & { shell?: Partial<Settings["shell"]> }): Settings {
   const next = structuredClone(defaultSettings)
+  // The shell is not a preference the reset button should flip back: what was chosen stays, on or off.
+  next.shell = { ...current.shell }
   if (current.editor?.aiAutocomplete === false) next.editor.aiAutocomplete = false
   return next
+}
+
+/** Whether the Signature shell is on for a saved `shell` group: what the person chose, or else the default. */
+export function readSignature(shell: Partial<Settings["shell"]> | undefined, byDefault = SIGNATURE_DEFAULT) {
+  return shell?.signatureChoice ?? (shell?.signature === true || byDefault)
 }
 
 /** Quiet hours as saved, or null when they are off or not valid. */
@@ -362,7 +378,9 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       )
       root.style.setProperty("--vector-ui-font-size", `${appearance.fontSize}px`)
       root.style.setProperty("--vector-ui-scale", `${uiScale}`)
-      root.style.setProperty("--vector-ui-computed-font-size", `${appearance.fontSize * uiScale}px`)
+      // The new design scales the whole window (signature/ui-scale.tsx): larger text on top of that would scale twice.
+      const fontScale = readSignature(store.shell) ? 1 : uiScale
+      root.style.setProperty("--vector-ui-computed-font-size", `${appearance.fontSize * fontScale}px`)
       root.style.setProperty("--vector-radius-control", appearance.roundedCorners ? "999px" : "12px")
       root.style.setProperty("--vector-radius-panel", appearance.roundedCorners ? "26px" : "12px")
       root.style.setProperty("--vector-radius-card", appearance.roundedCorners ? "18px" : "8px")
@@ -540,6 +558,12 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
           setStore("general", "newLayoutDesigns", true)
         },
       },
+      shell: {
+        signature: createMemo(() => readSignature(store.shell)),
+        setSignature(value: boolean) {
+          setStore("shell", "signatureChoice", value)
+        },
+      },
       visibility: {
         fileTree: visible(showFileTree),
         search: visible(showSearch),
@@ -672,7 +696,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
         quietHours: createMemo(() => validQuietHours(store.notifications?.quietHours)),
         setQuietHours(value: QuietHours | null) {
-          setStore("notifications", "quietHours", value === null ? null : validQuietHours(value))
+          const hours = validQuietHours(value)
+          // Only null turns them off: a range that is not one leaves what is saved.
+          if (value !== null && !hours) return
+          setStore("notifications", "quietHours", hours)
         },
       },
       sounds: {

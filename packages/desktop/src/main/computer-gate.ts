@@ -440,37 +440,10 @@ function sameTarget(inspect: Computer.InspectResult, hit: Computer.HitResult) {
   return true
 }
 function isPaste(step: Computer.Step, inspect: Computer.InspectResult) {
-  const key = step.kind === "key" ? ComputerKeys.resolve(step.combo, inspect.layout) : undefined
-  const menu =
-    key &&
-    inspect.focusedMenuShortcuts?.find((item) => {
-      const candidate = ComputerKeys.resolve(item.combo, inspect.layout)
-      return candidate?.key === key.key && candidate.modifiers.join("+") === key.modifiers.join("+")
-    })
-  return (
-    !!(
-      inspect.scope === "app-menu" &&
-      step.kind === "click" &&
-      inspect.menuShortcut &&
-      ComputerKeys.pasteCombo(inspect.menuShortcut)
-    ) ||
-    !!(
-      inspect.scope !== "app-menu" &&
-      inspect.app.platform === "windows" &&
-      step.kind === "click" &&
-      inspect.menu?.shortcut &&
-      ComputerKeys.pasteCombo(inspect.menu.shortcut)
-    ) ||
-    !!(
-      key &&
-      ((key.key === "v" && key.modifiers.some((value) => value === "control" || value === "meta")) ||
-        (key.key === "insert" && key.modifiers.includes("shift")))
-    ) ||
-    !!(
-      (step.kind === "click" || menu || key?.key === "enter" || key?.key === "space") &&
-      /^paste\b/i.test(menu?.label ?? inspect.element?.label ?? "")
-    )
-  )
+  return ComputerSensitive.pastes(step, inspect, {
+    layout: inspect.layout,
+    focusedMenuShortcuts: inspect.focusedMenuShortcuts,
+  })
 }
 function editsText(step: Computer.Step, inspect: Computer.InspectResult) {
   if (step.kind === "type" || isPaste(step, inspect)) return true

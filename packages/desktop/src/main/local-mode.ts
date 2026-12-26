@@ -4,6 +4,7 @@ import type { App, CommandLine, Debugger, Session, WebContents } from "electron"
 import { Option, Schema } from "effect"
 import { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalEvent } from "@vectordevai/schema/local-event"
+import { ServerEvent } from "@vectordevai/schema/server-event"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalStartup } from "@vectordevai/core/local-mode/startup"
@@ -11,7 +12,7 @@ import { holdDebugger } from "./debugger-hold"
 import { decideChromium, egressFilter, type EgressFilter, type Target } from "./egress-filter"
 import { engineEventSource } from "./keep-awake"
 import { companyAuthorities, trustCompanyCertificates, type WaitingAuthority } from "./local-certificates"
-import { desktopLocalFolders, resolveDesktopLocal } from "./local-policy"
+import { desktopLocalFolders, readBeforeWrites, resolveDesktopLocal } from "./local-policy"
 
 // Vector Local in the desktop app (plan sections 4.2, 4.3.6, 4.7 and 4.9). Desktop main resolves the policy before
 // app.whenReady from the folders its engine reads (local-policy.ts), and from then on:
@@ -24,7 +25,9 @@ import { desktopLocalFolders, resolveDesktopLocal } from "./local-policy"
 //   and when they differ it uses the stricter of the two and says so; a change applies to Chromium at once where it
 //   can (WebRTC, spellcheck dictionaries, the agent browser's peer connections and WebTransport), and DNS prefetching
 //   and QUIC, which only a start sets, say a restart is needed; and it sends what its own windows and requests did to
-//   the engine's network log (POST /local/egress/report), so "What Vector sent" lists the desktop's requests too;
+//   the engine's network log (POST /local/egress/report), so "What Vector sent" lists the desktop's requests too,
+//   also while only zero data retention is on, which this process reads from its own folders as the engine does
+//   (local-policy.ts);
 // - on the first run, with no company policy and no model connected, the requests Vector makes for itself at start
 //   (the usage check-in, the update check, the dictation model's pre-warm, release notes, and in the engine the model
 //   catalog's refresh, the free models and plans catalogs and the provider policy) wait until the person has chosen
@@ -436,14 +439,20 @@ const same = (left: readonly string[], right: readonly string[]) =>
  * minute, uses the stricter of the two, and tells `changed` the policy in effect each time it changes. Turning Vector
  * Local on or off in the app therefore applies here within moments. A change to the user's config that would loosen
  * Vector Local waits for the owner in the engine (`held`); this process reads the file as it is, which is no
- * disagreement: the engine's stricter policy applies until the owner lets the change apply. It also sends this
- * process's network log lines to the engine's log. Returns how to stop.
+ * disagreement: the engine's stricter policy applies until the owner lets the change apply. While the engine does not
+ * answer, and before each git that stages, commits or pushes (policyNow), what this process reads itself applies where
+ * it is stricter. It also sends this process's network log lines to the engine's log. Returns how to stop.
  */
 export function connectDesktopLocal(input: {
   readonly engine: Engine
   readonly log: (message: string, data?: unknown) => void
   /** This process's own policy, from its folders. Without it, the policy in effect when it connected. */
   readonly own?: () => LocalMode.Policy
+  /**
+   * Zero data retention, read again from its folders with each comparison: while it is on, this process logs its own
+   * requests. Without it, what it was when it connected stays.
+   */
+  readonly zdr?: () => Egress.Zdr
   /** The engine's event stream; without it, the engine's own /global/event. */
   readonly events?: (signal: AbortSignal) => AsyncIterable<{ readonly payload: { readonly type: string } }>
   /** The policy in effect, each time it changes. */
@@ -456,9 +465,24 @@ export function connectDesktopLocal(input: {
   const fetch = input.fetch ?? globalThis.fetch
   const start = Egress.policy()
   const own = input.own ?? (() => start)
+  const readZdr = () => {
+    const next = input.zdr?.()
+    if (next && JSON.stringify(next) !== JSON.stringify(Egress.zdr())) Egress.configureZdr(next)
+  }
+  const apply = (next: LocalMode.Policy) => {
+    if (JSON.stringify(next) === JSON.stringify(Egress.policy())) return
+    const applied = Egress.configure(next)
+    input.changed?.(applied)
+  }
+  const tighten = () => {
+    const stricter = policyMismatch(own(), Egress.policy())?.stricter
+    if (stricter) apply(stricter)
+  }
+  const release = readBeforeWrites(tighten)
   const compare = async () => {
+    readZdr()
     const engine = await readEngineStatus(input.engine, fetch)
-    if (!engine) return
+    if (!engine) return tighten()
     const mine = own()
     const mismatch = policyMismatch(mine, engine.policy)
     const waiting = mismatch && engine.held && policyMismatch(mine, engine.held.proposed) === undefined
@@ -467,10 +491,7 @@ export function connectDesktopLocal(input: {
       input.log("vector local", { mismatch: message ?? "none" })
       state.mismatch = message
     }
-    const next = mismatch?.stricter ?? mine
-    if (JSON.stringify(next) === JSON.stringify(Egress.policy())) return
-    const applied = Egress.configure(next)
-    input.changed?.(applied)
+    apply(mismatch?.stricter ?? mine)
   }
   const first = compare()
   const timer = setInterval(() => void compare(), input.interval ?? RECHECK)
@@ -481,6 +502,7 @@ export function connectDesktopLocal(input: {
       input.events ??
       engineEventSource({ url: input.engine.url, username: "vector", password: input.engine.password }).events,
     compare,
+    readZdr,
     signal: stopping.signal,
     retry: input.retry ?? EVENTS_RETRY,
   })
@@ -508,16 +530,19 @@ export function connectDesktopLocal(input: {
     compare,
     stop() {
       clearInterval(timer)
+      release()
       stopping.abort()
       forward.stop()
     },
   }
 }
 
-// Compares at each local.updated event, and again after each reconnect, for what changed while the stream was down.
+// Compares at each local.updated event, reads zero data retention when the engine reloads, and compares again after each
+// reconnect, for what changed while the stream was down.
 async function watchEngineLocal(input: {
   readonly events: (signal: AbortSignal) => AsyncIterable<{ readonly payload: { readonly type: string } }>
   readonly compare: () => Promise<void>
+  readonly readZdr: () => void
   readonly signal: AbortSignal
   readonly retry: number
   readonly delay?: number
@@ -527,6 +552,8 @@ async function watchEngineLocal(input: {
     for await (const event of input.events(input.signal)) {
       heard.any = true
       if (event.payload.type === LocalEvent.Updated.type) await input.compare().catch(() => undefined)
+      // The engine reloads its instances when zero data retention changes, and says so with no event of its own.
+      if (event.payload.type === ServerEvent.Disposed.type) input.readZdr()
     }
   } catch {
     // The stream dropped: the engine restarted, or the connection did. It is opened again below.

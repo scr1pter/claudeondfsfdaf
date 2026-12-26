@@ -12,6 +12,7 @@ import { beforeAdmit, afterSettle, type GatewayHookOptions } from "./model-plan-
 import { requireEntitlement, requireUsableSnapshot, reconcileOnDemand } from "./codium-entitlements.js"
 import { readDisabledSet } from "./codium-switches.js"
 import { CODIUM_TIER_MODELS } from "./codium-catalog.js"
+import { billablePrompt, largestRequest } from "./codium-reservations.js"
 import { usdToMicroCeil } from "./codium-pool.js"
 import { modelSpendStale } from "./codium-spend-ledger.js"
 import {
@@ -27,6 +28,7 @@ import {
 import { stripeRecord } from "./model-plan-stripe.js"
 import { ApiError, json, readJson, requireMethod, type ApiRequest, type ApiResponse } from "./http.js"
 import { requireUnrevokedCliToken } from "./revocation.js"
+import { afterResponse } from "./usage.js"
 
 const MAX_BYTES = 4_500_000
 export async function requireModelPlanUser(request: ApiRequest, fetcher: typeof fetch = fetch, now = Date.now()) {
@@ -107,6 +109,8 @@ export function modelPlanRequest(body: unknown, models: readonly ModelPlanModel[
   const maximum = body.max_tokens ?? body.max_completion_tokens ?? Math.min(8192, model.maxOutputTokens)
   if (typeof maximum !== "number" || !Number.isSafeInteger(maximum) || maximum < 1)
     throw new ApiError(400, "MODEL_PLAN_OUTPUT", "The requested response length is invalid.")
+  // A longer reply than the model's largest request allows is lowered to it, never refused.
+  const output = Math.min(maximum, largestRequest(model).output)
   // With require_parameters, OpenRouter routes only to endpoints that accept every option sent, so a model whose
   // endpoints refuse some options keeps only the ones they accept.
   const options = model.options ?? MODEL_PLAN_OPTIONS
@@ -148,8 +152,8 @@ export function modelPlanRequest(body: unknown, models: readonly ModelPlanModel[
     // Catalog policy owns effort; client overrides cannot silently increase spend or change reviewed quality.
     reasoning: model.reasoningEffort ? { effort: model.reasoningEffort } : undefined,
     ...(model.outputTokenParameter === "max_completion_tokens"
-      ? { max_completion_tokens: Math.min(maximum, model.maxOutputTokens) }
-      : { max_tokens: Math.min(maximum, model.maxOutputTokens) }),
+      ? { max_completion_tokens: output }
+      : { max_tokens: output }),
     stream: true,
     stream_options: { include_usage: true },
     plugins: ["web", "file-parser", "response-healing", "context-compression", "auto-router", "pareto-router"].map(
@@ -172,9 +176,11 @@ export function modelPlanRequest(body: unknown, models: readonly ModelPlanModel[
  * and instructions share across a session, the latest user message, and the end of the conversation, which moves
  * with every tool result. When the system prompt comes as several messages, Vector's stable block of tools and
  * instructions first, the end of that first message is marked too, so a new session reads it from the cache. Four
- * is the most a request may mark, and the gateway drops every client marker, including any on tools.
+ * is the most a request may mark, and the gateway drops every client marker, including any on tools. For Gemini only the
+ * end of the conversation is marked: OpenRouter uses its last marker, and a second one is reported to count the prompt
+ * twice.
  */
-function cacheBreakpoints(messages: Record<string, unknown>[], style?: "openai") {
+function cacheBreakpoints(messages: Record<string, unknown>[], style: ModelPlanModel["cacheStyle"]) {
   const text = (message: Record<string, unknown>) =>
     typeof message.content === "string"
       ? message.content.length > 0
@@ -182,9 +188,13 @@ function cacheBreakpoints(messages: Record<string, unknown>[], style?: "openai")
   const leading = messages.findIndex((message) => message.role !== "system" && message.role !== "developer")
   const system = leading === -1 ? messages.length : leading
   const marked = [
-    ...(system > 1 ? [0] : []),
-    system - 1,
-    messages.findLastIndex((message) => message.role === "user" && text(message)),
+    ...(style === "google"
+      ? []
+      : [
+          ...(system > 1 ? [0] : []),
+          system - 1,
+          messages.findLastIndex((message) => message.role === "user" && text(message)),
+        ]),
     messages.findLastIndex(text),
   ].filter((index) => index >= 0 && text(messages[index]!))
   return messages.map((message, index) => {
@@ -208,12 +218,12 @@ function cacheBreakpoints(messages: Record<string, unknown>[], style?: "openai")
 }
 
 /**
- * Rejects a request the model's context window cannot hold and returns its estimated input tokens. The credit check
- * does not use them: it holds the model's largest request (modelPlanRequestCredits), so a refusal never depends on the
- * request's size. The gateway has no tokenizer, so it estimates tokens as Vector's clients do, at four bytes of
- * content per token. A JSON escape stands for one character the model reads, so only the bytes it adds are left out:
- * one for \n, \" or \\, five for \u0001. Counting each byte as a token rejected conversations at about a quarter of
- * the window the catalog lists.
+ * Rejects a request the model's context window cannot hold, or one past the model's largest request (LARGEST_REQUESTS),
+ * and returns its estimated input tokens and the most its prompt may bill (billablePrompt). The amount set aside and the
+ * second limit here use the latter, which is counted once. The gateway has no tokenizer, so it estimates tokens as
+ * Vector's clients do, at four bytes of content per token. A JSON escape stands for one character the model reads, so
+ * only the bytes it adds are left out: one for \n, \" or \\, five for \u0001. Counting each byte as a token rejected
+ * conversations at about a quarter of the window the catalog lists.
  */
 export function requireModelPlanContext<T extends { max_tokens?: number; max_completion_tokens?: number }>(
   body: T,
@@ -224,10 +234,13 @@ export function requireModelPlanContext<T extends { max_tokens?: number; max_com
   const escapes = (text.match(/\\(?:u[0-9a-fA-F]{4}|.)/g) ?? []).reduce((total, escape) => total + escape.length - 1, 0)
   const inputTokens = Math.ceil((bytes - escapes) / 4)
   const output = body.max_tokens ?? body.max_completion_tokens
-  if (output === undefined || inputTokens + output > model.contextLength) throw contextError()
+  const largest = largestRequest(model)
+  if (output === undefined || inputTokens + output > largest.window || output > largest.output) throw contextError()
+  const prompt = billablePrompt(body)
+  if (largest.prompt !== undefined && prompt > largest.prompt) throw contextError()
   if (model.promptTokenLimit !== undefined && promptBound(text, bytes, escapes) >= model.promptTokenLimit)
     throw contextError()
-  return inputTokens
+  return { inputTokens, prompt }
 }
 
 /**
@@ -262,7 +275,7 @@ export async function streamModelPlanResponse(
     throw new ApiError(
       402,
       "MODEL_PLAN_CAPACITY",
-      "Your Codium credits or provider capacity are currently unavailable. Check your balance or retry later.",
+      "This model is temporarily unavailable. Retry later or choose another included model.",
     )
   if (upstream.status === 429)
     throw new ApiError(429, "MODEL_PLAN_BUSY", "This model is busy. Retry shortly or choose another included model.")
@@ -377,11 +390,27 @@ function contextRefused(body: string) {
 /** Explicit trusted dependencies for local fakes; production uses the captured active catalog and qualification. */
 export type ModelPlanGatewayOptions = GatewayHookOptions & ModelPlanCatalogOptions
 
-export async function handleModelPlanChat(
+/**
+ * The settlement and the services' hooks run after the answer has ended. Vercel may freeze a function then, which would
+ * leave the request counting at its full reservation for the rest of the period, so the platform is told to wait for
+ * all of it.
+ */
+export function handleModelPlanChat(
   request: ApiRequest,
   response: ApiResponse,
   fetcher: typeof fetch = fetch,
   options: ModelPlanGatewayOptions = {},
+) {
+  const handled = serveModelPlanChat(request, response, fetcher, options)
+  afterResponse(handled)
+  return handled
+}
+
+async function serveModelPlanChat(
+  request: ApiRequest,
+  response: ApiResponse,
+  fetcher: typeof fetch,
+  options: ModelPlanGatewayOptions,
 ) {
   const controller = new AbortController()
   const close = () => controller.abort()
@@ -442,7 +471,7 @@ export async function handleModelPlanChat(
     // A tier variant is its own route: it is qualified again before anything is reserved for it.
     if (!qualify(effective)) throw modelUnavailable()
     state.model = effective
-    requireModelPlanContext(body, effective)
+    const counted = requireModelPlanContext(body, effective)
     const toolNames =
       stripeRecord(raw) && Array.isArray(raw.tools)
         ? raw.tools.flatMap((tool: unknown) =>
@@ -455,7 +484,10 @@ export async function handleModelPlanChat(
         : []
     await beforeAdmit(caller, { snapshot: current, model: effective, toolNames }, options)
     if (controller.signal.aborted) throw new ApiError(499, "MODEL_PLAN_CANCELLED", "The request was cancelled.")
-    const reservation = (options.reservation ?? modelPlanReservation)(effective, current.plan)
+    const reservation = (options.reservation ?? modelPlanReservation)(effective, current.plan, {
+      prompt: counted.prompt,
+      output: Number("max_tokens" in body ? body.max_tokens : body.max_completion_tokens),
+    })
     if (
       !Number.isSafeInteger(reservation.attemptMicro) ||
       reservation.attemptMicro < 1 ||

@@ -29,6 +29,8 @@ export type QueueInput = {
   trace?: Trace
   onSend?: (prompt: RunPrompt) => void
   onNewSession?: () => void | Promise<void>
+  /** The newest message of a conversation that was there before this terminal: a prompt's ID never sorts before it. */
+  newestMessageID?: () => Promise<string | undefined>
   run: (prompt: RunPrompt, signal: AbortSignal) => Promise<void>
 }
 
@@ -162,13 +164,13 @@ export async function runPromptQueue(input: QueueInput): Promise<void> {
             continue
           }
 
+          const newest = prompt.mode !== "shell" && input.newestMessageID ? await input.newestMessageID() : undefined
+          if (state.closed) continue
+          const own = prompt.messageID ?? queued?.messageID ?? MessageID.ascending()
           const sent =
             prompt.mode === "shell"
               ? prompt
-              : {
-                  ...prompt,
-                  messageID: prompt.messageID ?? queued?.messageID ?? MessageID.ascending(),
-                }
+              : { ...prompt, messageID: newest && own < newest ? MessageID.after(newest) : own }
           state.active = sent
 
           emit(

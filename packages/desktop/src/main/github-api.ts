@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
+import { APPLE_STUB, execGit, gitInstallHint } from "./git"
 
 // GitHub's REST and GraphQL APIs, called with the user's own GitHub sign-in. The Pull Requests panel, Vectorscope
 // and the CI view use these instead of the GitHub CLI, so nothing has to be installed. This module stays free of
@@ -24,6 +23,14 @@ export class GithubRequestError extends Error {
     readonly status: number,
   ) {
     super(message)
+  }
+}
+
+/** The repository has no address on GitHub. Nothing went wrong, so the app knows this by its name and shows no error. */
+export class NoGithubRemoteError extends Error {
+  override name = "NoGithubRemoteError"
+  constructor() {
+    super("This repository isn't connected to GitHub yet. Add a GitHub remote to it, then try again.")
   }
 }
 
@@ -125,6 +132,14 @@ export function pickBaseRemote(remotes: { name: string; url: string }[]) {
 
 export async function gitRemotes(cwd: string) {
   const result = await git(["config", "--get-regexp", "^remote\\..*\\.url$"], cwd)
+  // It ends with 1 where nothing is set, and so does the stub of a Mac that has no git.
+  if (result.failed && APPLE_STUB.test(result.stderr)) throw new Error(gitInstallHint("darwin"))
+  if (result.failed && result.code !== 1)
+    throw new Error(result.stderr.trim() || "Git could not read this repository's remotes. Try again.")
+  // `git config` reads a repository that belongs to someone else as if there were none, and says nothing. Any other
+  // command names the setting that lets git read it, in every language.
+  const checked = result.failed ? await git(["rev-parse", "--git-dir"], cwd) : undefined
+  if (checked?.stderr.includes("safe.directory")) throw new Error(checked.stderr.trim())
   return result.stdout.split(/\r?\n/).flatMap((line) => {
     const match = line.trim().match(/^remote\.(.+)\.url\s+(\S+)$/)
     return match ? [{ name: match[1], url: match[2] }] : []
@@ -132,15 +147,7 @@ export async function gitRemotes(cwd: string) {
 }
 
 export async function git(args: string[], cwd: string) {
-  return new Promise<{ stdout: string; stderr: string; failed: boolean }>((resolve) => {
-    execFile(
-      "git",
-      args,
-      { cwd, env: untrustedChildEnvironment(), timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
-      (error, stdout, stderr) =>
-        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), failed: Boolean(error) }),
-    )
-  })
+  return execGit(args, { cwd, timeoutMs: 15_000 })
 }
 
 // Keeps only the last maxBytes of a body that can run to hundreds of megabytes (an Actions job log), without ever

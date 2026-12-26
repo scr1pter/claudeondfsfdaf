@@ -6,14 +6,15 @@ import * as http from "node:http"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Event } from "electron"
-import { app, dialog, powerSaveBlocker, session, webContents } from "electron"
+import type { Event, MessageBoxOptions } from "electron"
+import { app, dialog, powerMonitor, powerSaveBlocker, session, webContents } from "electron"
 
 import { Deferred, Effect, Fiber } from "effect"
 import contextMenu from "electron-context-menu"
 
 import type { ServerReadyData } from "../preload/types"
 import { checkAppExists, resolveAppPath } from "./apps"
+import { clearOldAppCache } from "./app-cache"
 import { CHANNEL } from "./constants"
 import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
@@ -28,18 +29,25 @@ import {
   spawnLocalServer,
   type SidecarListener,
 } from "./server"
+import { createOpenAgain } from "./open-again"
+import { askOn, atMost, createQuitQuestion, createShutdownNotice, leavingStops } from "./quit-question"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import {
   getLastFocusedWindow,
   getMainWindow,
   getMainWindows,
+  isAppQuitting,
   isTrustedRendererUrl,
+  opensInSignature,
   registerRendererProtocol,
+  setDesignHandler,
+  setLeavingHandler,
   setRelaunchHandler,
   setAppQuitting,
   setBackgroundColor,
   setDockIcon,
   restoreMainWindows,
+  watchSystemLook,
 } from "./windows"
 import { createWslServersController } from "./wsl/servers"
 import { registerWslIpcHandlers } from "./wsl/ipc"
@@ -61,41 +69,66 @@ import {
   watchFirstRun,
 } from "./local-mode"
 import type { WaitingAuthority } from "./local-certificates"
-import { readDesktopLocal } from "./local-policy"
+import { readLocalMemory } from "./local-memory"
+import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
-import { setActivityTargets } from "./browser-agent"
-import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
+import { setActivityTargets, setLeaving } from "./browser-agent"
+import { forgetSignIns, watchOrigins } from "./browser-data"
+import { SPLIT_CACHE } from "./cookie-import/own-pages"
+import { getBrowserWatchers } from "./browser-window"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
-import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
+import { loggedAddress } from "./security-redaction"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
-import { backgroundModeStatus, requestQuit } from "./background-mode"
+import {
+  clearQuitRequest,
+  createWorkWatch,
+  requestQuit,
+  runsInProgress,
+  watchWithoutWindows,
+  workInProgress,
+} from "./background-mode"
+import { openTerminalAgents } from "./external-agents"
+import { settlingWork } from "./parallel-workspaces"
 import {
   onScheduledAgentRunFinished,
   onScheduledAgentsChanged,
   runNextScheduledAgent,
   scheduledAgentWorkState,
   setAllScheduledAgentsPaused,
+  stopScheduledAgents,
 } from "./scheduled-agents"
-import { createTray, destroyTray, notifyScheduledRunFinished, updateTray } from "./tray"
+import {
+  createTray,
+  destroyTray,
+  forgetNotices,
+  noticeShown,
+  notifyScheduledRunFinished,
+  notifyStillWorking,
+  updateTray,
+} from "./tray"
 import { startComputer, type ComputerRuntime } from "./computer-startup"
 import { electronComputerDeps } from "./computer-electron"
 import { setComputerService } from "./computer-ipc"
 import { createComputerLifecycle } from "./computer-lifecycle"
-import { engineEventSource, setDesktopWorkBlocker, startKeepAwake } from "./keep-awake"
+import {
+  desktopRunCount,
+  engineEventSource,
+  onDesktopRunsChanged,
+  setDesktopWorkBlocker,
+  startKeepAwake,
+} from "./keep-awake"
+import { followEngines } from "./session-work"
 import { remoteLink, startRemote, stopRemote, waitingForEverywhereJobs } from "./remote-runtime"
 import { startVault, stopVault } from "./vault-runtime"
 import { getStore } from "./store"
 import { USAGE_STORE } from "./store-keys"
 import { createUsageCheckin, usageCheckinEndpoint } from "./usage-checkin"
+import { Hands } from "@vectordevai/schema/hands"
 import { UsageReport } from "@vectordevai/schema/usage-report"
+import { APP_NAMES } from "../shared/app-names"
 
-const APP_NAMES: Record<string, string> = {
-  dev: "Vector Dev",
-  beta: "Vector Beta",
-  prod: "Vector",
-}
 const APP_IDS: Record<string, string> = {
   dev: "ai.vector.app.dev",
   beta: "ai.vector.app.beta",
@@ -127,7 +160,7 @@ function useEnvProxy() {
 
 async function routeDeepLinks(urls: string[]) {
   if (urls.length === 0) return
-  const remaining = await handleCloudOAuthDeepLinks(await vectorAccount.consume(urls))
+  const remaining = await vectorAccount.consume(urls)
   logger.log("deep links routed", {
     received: urls.length,
     handled: urls.length - remaining.length,
@@ -230,6 +263,7 @@ const main = Effect.gen(function* () {
   let sidecarsStopping: Promise<void> | undefined
   const stopSidecars = () => {
     if (sidecarsStopping) return sidecarsStopping
+    stopScheduledAgents()
     unregisterManagedAccount()
     stopRemote()
     stopVault()
@@ -237,14 +271,19 @@ const main = Effect.gen(function* () {
     setDesktopWorkBlocker(undefined)
     // Hands first releases input and closes its overlays, then stops its helper and bridge (INV-R3, INV-T3).
     const hands = computerLifecycle.stop()
-    sidecarsStopping = Promise.allSettled([
-      hands,
-      killSidecar(),
-      stopBrowserBridge(),
-      stopCloudBridge(),
-      wslServers.stopAll(),
-    ]).then(() => {})
+    // The engines end within six seconds; whatever hangs all the same must not keep Vector from quitting.
+    sidecarsStopping = atMost(
+      Promise.allSettled([hands, killSidecar(), stopBrowserBridge(), wslServers.stopAll()]),
+      15_000,
+    )
     return sidecarsStopping
+  }
+  // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage file
+  // instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so only trust it
+  // when this executable is inside APPDIR.
+  const appImage = () => {
+    const appDir = process.env.APPDIR
+    return appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
   }
   const relaunch = () => {
     // A relaunch ends this process, so it counts as an explicit quit: without
@@ -253,17 +292,17 @@ const main = Effect.gen(function* () {
     requestQuit()
     setAppQuitting()
     void stopSidecars().finally(() => {
-      // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage
-      // file instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so
-      // only trust it when this executable is inside APPDIR. The new instance gets only the vector:// links this
-      // launch was given that no page has handled yet: a handled one would open again, and one a page took but never
-      // opened (startup failed before the app's layout mounted) would be lost.
-      const appDir = process.env.APPDIR
-      const appImage = appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
-      app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage))
+      // The new instance gets only the vector:// links this launch was given that no page has handled yet: a handled
+      // one would open again, and one a page took but never opened (startup failed before the app's layout mounted)
+      // would be lost.
+      app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage()))
       app.exit(0)
     })
   }
+  const openAgain = createOpenAgain((links) => {
+    const argv = [...process.argv, ...links]
+    app.relaunch(relaunchOptions(argv, links, appImage()) ?? { args: argv.slice(1) })
+  })
 
   logger.log("app starting", {
     version: app.getVersion(),
@@ -281,8 +320,8 @@ const main = Effect.gen(function* () {
   if (!app.isPackaged) {
     app.commandLine.appendSwitch("password-store", "basic")
   }
-  const features = app.commandLine.getSwitchValue("enable-features")
-  app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
+  const features = [jsCallStackFeature, SPLIT_CACHE, app.commandLine.getSwitchValue("enable-features")]
+  app.commandLine.appendSwitch("enable-features", features.filter(Boolean).join(","))
   if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", "9222")
 
   if (!app.requestSingleInstanceLock()) {
@@ -309,6 +348,7 @@ const main = Effect.gen(function* () {
 
   app.on("second-instance", (_event: Event, argv: string[]) => {
     const urls = argv.filter((arg: string) => arg.startsWith("vector://"))
+    if (openAgain.asked(urls)) return
     if (urls.length) void routeDeepLinks(urls)
     // A main window only: never a hidden helper window such as the research browsers' host.
     const win = getMainWindow()
@@ -323,16 +363,68 @@ const main = Effect.gen(function* () {
 
   app.on("open-url", (event: Event, url: string) => {
     event.preventDefault()
+    if (openAgain.asked([url])) return
     void routeDeepLinks([url])
   })
-  // On Windows and Linux the link that starts Vector arrives as an argument, not through second-instance or open-url.
-  // It waits in the queue until a window's page loads.
-  void routeDeepLinks(launchDeepLinks(process.argv, process.platform))
+  // The links Vector starts with wait in the queue until a window's page loads.
+  void routeDeepLinks(launchDeepLinks(process.argv))
 
   let quitting = false
   let quitFinished = false
   let quitPending = false
+  // Everything background mode weighs, read when it is needed. A session's turn counts whoever started it: this
+  // computer, a paired phone, a workspace or a swarm.
+  const workState = () => {
+    const engines = [keepAwake?.sessions() ?? { working: 0, waiting: 0 }, ...wslWork.sessions()]
+    return {
+      ...scheduledAgentWorkState(),
+      agents: engines.reduce((sum, engine) => sum + engine.working, desktopRunCount()),
+      agentsWaiting: engines.reduce((sum, engine) => sum + engine.waiting, 0),
+      agentsWorking: runsInProgress(),
+      settling: settlingWork(),
+      terminalAgents: openTerminalAgents(),
+      everywhereWaiting: waitingForEverywhereJobs(),
+      noticeShown: noticeShown(),
+    }
+  }
+  const quitQuestion = createQuitQuestion({
+    ask: (signal) => askToLeave("Quit", workInProgress(workState()), signal),
+    focus: showMainWindow,
+    quit: () => {
+      setAppQuitting()
+      app.quit()
+    },
+    stay: () => {
+      clearQuitRequest()
+      void updateTray()
+      // Without a tray there is no other way back.
+      if (!trayReady && getMainWindows().length === 0) restoreMainWindows()
+    },
+    dropped: clearQuitRequest,
+  })
+  const restartQuestion = createQuitQuestion({
+    ask: (signal) => askToLeave("Restart", workInProgress(workState()), signal),
+    focus: showMainWindow,
+    quit: relaunch,
+    stay: () => {},
+    dropped: () => {},
+  })
+  // The person's own Restart ends the agents at work as Quit does, so it asks as Quit does.
+  const restart = () => {
+    if (workInProgress(workState())) return void restartQuestion.open()
+    relaunch()
+  }
+  setLeavingHandler(() => {
+    quitQuestion.leave()
+    restartQuestion.leave()
+  })
   app.on("before-quit", (event) => {
+    // An update, a restart or the computer shutting down has already said that it is leaving.
+    if (!isAppQuitting() && workInProgress(workState())) {
+      event.preventDefault()
+      void quitQuestion.open()
+      return
+    }
     quitting = true
     // Quitting through the app menu, Cmd+Q, or the updater is just as explicit
     // as the tray's own item, and window-all-closed still fires on the way out.
@@ -342,30 +434,63 @@ const main = Effect.gen(function* () {
       event.preventDefault()
       if (!quitPending) {
         quitPending = true
+        // An update has already stopped the engine by now.
+        if (!sidecarsStopping) openAgain.quits()
         void stopSidecars().finally(() => {
           quitFinished = true
+          openAgain.start()
           app.quit()
         })
       }
     }
   })
 
+  // An outside page, such as a payment page, may ask to stay open; it cannot keep Vector from quitting.
+  app.on("web-contents-created", (_event, contents) => {
+    contents.on("will-prevent-unload", (event) => {
+      if (isAppQuitting()) event.preventDefault()
+    })
+  })
+
   app.on("will-quit", () => {
     quitting = true
+    withoutWindows.stop()
     destroyTray()
     setAppQuitting()
     void stopSidecars()
   })
 
   // With no window open, background mode decides whether Vector stays running.
-  const settleWithoutWindows = () =>
-    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
-      (status) => {
-        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
-        void updateTray()
-        if (!status.keepAlive) app.quit()
-      },
+  const withoutWindows = watchWithoutWindows({
+    windowless: () => getMainWindows().length === 0,
+    state: workState,
+    quit: () => app.quit(),
+    decided: (status) => {
+      logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
+      void updateTray()
+    },
+  })
+  // Work ended or began: the tray says so, and with no window open background mode decides again.
+  const workWatch = createWorkWatch({
+    windows: () => (trayReady ? getMainWindows().length : 1),
+    settle: () => void withoutWindows.settle(),
+  })
+  const workChanged = () => {
+    void updateTray()
+    workWatch.changed()
+  }
+  const wslWork = followEngines({ changed: workChanged })
+  wslServers.subscribe((event) => {
+    if (event.type !== "state") return
+    wslWork.follow(
+      event.state.servers.flatMap((item) =>
+        item.runtime.kind === "ready" && item.runtime.username !== null && item.runtime.password !== null
+          ? [{ url: item.runtime.url, username: item.runtime.username, password: item.runtime.password }]
+          : [],
+      ),
     )
+  })
+  onDesktopRunsChanged(workChanged)
 
   app.on("window-all-closed", () => {
     logger.warn("all windows closed; waiting for explicit activation")
@@ -376,10 +501,14 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
-    settleWithoutWindows()
+    forgetNotices()
+    const work = workInProgress(workState())
+    if (work && !isAppQuitting() && process.platform !== "darwin") notifyStillWorking(work)
+    workWatch.closed()
   })
 
   app.on("activate", () => {
+    if (openAgain.asked()) return
     if (quitting) return
     const win = getMainWindow()
     if (win) {
@@ -396,14 +525,13 @@ const main = Effect.gen(function* () {
   })
 
   app.on("render-process-gone", (_event, webContents, details) => {
-    writeLog("window", "app render process gone", { url: webContents.getURL(), details }, "error")
+    writeLog("window", "app render process gone", { url: loggedAddress(webContents.getURL()), details }, "error")
   })
 
-  setRelaunchHandler(() => {
-    relaunch()
-  })
+  setRelaunchHandler(restart)
 
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+  for (const signal of signals) {
     process.on(signal, () => {
       setAppQuitting()
       void stopSidecars().finally(() => app.exit(0))
@@ -413,6 +541,24 @@ const main = Effect.gen(function* () {
   const serverReady = Deferred.makeUnsafe<ServerReadyData, unknown>()
 
   yield* Effect.promise(() => app.whenReady())
+  // While it starts, Electron puts handlers of its own over these, which quit as a person does: a log-out on Linux would
+  // then meet the question about running agents. Only the first listener of a signal installs the handler, so all of
+  // them are taken off and put back.
+  for (const signal of signals) {
+    const listeners = process.listeners(signal)
+    process.removeAllListeners(signal)
+    listeners.forEach((listener) => process.on(signal, listener))
+  }
+  // Never hold up a computer that is shutting down with the question before quitting.
+  powerMonitor.on(
+    "shutdown",
+    createShutdownNotice({
+      leaving: (now) => {
+        if (now || (!quitting && !sidecarsStopping)) setAppQuitting(now)
+      },
+    }),
+  )
+  void clearOldAppCache(session.defaultSession, getStore(), (message, error) => logger.error(message, error))
   // Before any window or partition loads anything: one Vector Local dispatcher on every Chromium session.
   const chromium = installChromiumLocal({
     app,
@@ -434,21 +580,16 @@ const main = Effect.gen(function* () {
     ),
   )
   // The agent browser's activity reaches every main window, so the app shows it with Preview closed too.
-  setActivityTargets(getMainWindows)
+  setActivityTargets(getBrowserWatchers)
+  setLeaving(isAppQuitting)
+  watchOrigins()
+  // Before any page of the agent browser loads: with "Remember sign-ins" off, what the last run left is cleared.
+  yield* Effect.promise(() =>
+    forgetSignIns().catch((error) => logger.error("could not clear the browser's sign-ins", error)),
+  )
   const browserBridge = yield* Effect.promise(() => startBrowserBridge())
   process.env.VECTOR_BROWSER_BRIDGE_URL = browserBridge.url
   process.env.VECTOR_BROWSER_BRIDGE_TOKEN = browserBridge.token
-  const cloudBridge = yield* Effect.promise(() =>
-    startCloudBridge({
-      workspaces: async () => {
-        const { parallelWorkspaceCloudScopes } = await import("./parallel-workspaces")
-        return parallelWorkspaceCloudScopes()
-      },
-    }),
-  )
-  process.env.VECTOR_CLOUD_BRIDGE_URL = cloudBridge.url
-  process.env.VECTOR_CLOUD_BRIDGE_TOKEN = cloudBridge.token
-  if (forgetRetiredCloudProviders()) logger.log("removed a retired Netlify credential from the cloud vault")
 
   if (!TEST_ONBOARDING && process.env.VECTOR_ENABLE_LEGACY_MIGRATION === "1") migrate()
   yield* Effect.promise(() => cleanupStoreFiles(app.getPath("userData"))).pipe(
@@ -468,12 +609,14 @@ const main = Effect.gen(function* () {
   app.setAsDefaultProtocolClient("vector")
   registerRendererProtocol()
   setDockIcon()
+  watchSystemLook()
   const updater = setupAutoUpdater({ stop: stopSidecars, relaunch })
   const usageSharing = () => getStore(USAGE_STORE).get("enabled") !== false
   registerIpcHandlers({
     killSidecar: () => killSidecar(),
     everywherePreferences: () => server?.everywherePreferences,
     relaunch,
+    restart,
     awaitInitialization: Effect.fnUntraced(
       function* () {
         logger.log("awaiting server ready")
@@ -491,7 +634,7 @@ const main = Effect.gen(function* () {
     checkAppExists: (appName) => checkAppExists(appName),
     resolveAppPath: async (appName) => resolveAppPath(appName),
     updater,
-    showUpdater: () => showUpdaterDialog(updater, true),
+    showUpdater: () => showUpdaterDialog(updater, true, () => workInProgress(workState())),
     setBackgroundColor: (color) => setBackgroundColor(color),
     exportDebugLogs: () => exportDebugLogs(),
     recordFatalRendererError: (error) => writeLog("renderer", "fatal renderer error", { ...error }, "error"),
@@ -557,11 +700,16 @@ const main = Effect.gen(function* () {
           startComputer(electronComputerDeps({ warn: (message, ...fields) => logger.warn(message, ...fields) })),
         )
         .catch((error: unknown) => {
-          logger.error("Computer use could not start", error instanceof Error ? error.name : "Error")
+          logger.error(`${Hands.NAME} could not start`, error instanceof Error ? error.name : "Error")
           return undefined
         }),
     )
     if (sidecarsStopping) return yield* Effect.interrupt
+
+    // A save of the memory file that a crash cut short is finished before the engine reads the file.
+    yield* Effect.promise(() =>
+      readLocalMemory().catch((error: unknown) => logger.warn("could not read the memory file at start", error)),
+    )
 
     logger.log("spawning sidecar", { url })
     // Set once the first health check passes: an exit after that is the engine stopping while Vector runs.
@@ -623,6 +771,7 @@ const main = Effect.gen(function* () {
     const local = connectDesktopLocal({
       engine: { url, password },
       own: () => readDesktopLocal(app.getPath("userData")),
+      zdr: () => readDesktopZdr(app.getPath("userData")),
       changed: () => {
         chromium.apply()
         void wslServers.applyLocalPolicy().catch((error) => logger.error("could not stop WSL for Vector Local", error))
@@ -663,6 +812,7 @@ const main = Effect.gen(function* () {
       blocker,
       // While a paired phone watches, busy sessions keep the computer awake, those waiting on a person included.
       watching: () => remoteLink()?.watching() ?? false,
+      changed: workChanged,
       log: (message, meta) => logger.log(message, meta),
     })
     setDesktopWorkBlocker(blocker)
@@ -737,7 +887,7 @@ const main = Effect.gen(function* () {
   // background-mode keep-alive would leave a process the user can see no window
   // for and has no menu to quit. trayReady gates the keep-alive below on that.
   trayReady = createTray({
-    readState: () => ({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }),
+    readState: workState,
     openVector: () => {
       const win = getMainWindow()
       if (!win) {
@@ -784,22 +934,28 @@ const main = Effect.gen(function* () {
     void updateTray()
     // A run in progress kept Vector running after its last window closed; once it is done, background mode decides
     // again, so "Never" (or "Auto" with nothing else scheduled) quits rather than staying on.
-    if (trayReady && getMainWindows().length === 0) settleWithoutWindows()
+    if (trayReady && getMainWindows().length === 0) void withoutWindows.settle()
   })
 
   const windows = restoreMainWindows()
   if (windows.length) {
-    createMenu({
-      trigger: (id) => {
-        const win = getLastFocusedWindow()
-        if (win) sendMenuCommand(win, id)
-      },
-      checkForUpdates: () => {
-        void showUpdaterDialog(updater, true)
-      },
-      relaunch: () => {
-        relaunch()
-      },
+    const menu = (signature: boolean) => {
+      createMenu({
+        signature,
+        trigger: (id) => {
+          const win = getLastFocusedWindow()
+          if (win) sendMenuCommand(win, id)
+        },
+        checkForUpdates: () => {
+          void showUpdaterDialog(updater, true, () => workInProgress(workState()))
+        },
+        relaunch: restart,
+      })
+      return signature
+    }
+    let shown = menu(opensInSignature())
+    setDesignHandler((signature) => {
+      if (signature !== shown) shown = menu(signature)
     })
   }
 })
@@ -821,6 +977,41 @@ async function askToTrustCertificates(waiting: readonly WaitingAuthority[]) {
     cancelId: 1,
   })
   return answer.response === 0
+}
+
+/** The main window, on screen and in front; opened again when none is. */
+function showMainWindow() {
+  const win = getMainWindow() ?? restoreMainWindows().at(0)
+  if (win?.isMinimized()) win.restore()
+  win?.show()
+  win?.focus()
+  return win
+}
+
+/**
+ * Quitting and restarting end the engine and with it every agent at work, so the person decides. The question belongs to
+ * a window: without one it stops the whole main process on a Mac, where a log-out then waits for it, and may open out of
+ * sight.
+ */
+async function askToLeave(how: "Quit" | "Restart", work = "Agents are working", leaving: AbortSignal) {
+  const options = (signal: AbortSignal): MessageBoxOptions => ({
+    type: "question",
+    title: APP_NAMES[CHANNEL],
+    message: `${how} while agents are working?`,
+    detail: leavingStops(how, work),
+    buttons: ["Keep working", `${how} and stop the work`],
+    defaultId: 0,
+    cancelId: 0,
+    signal,
+  })
+  const win = showMainWindow()
+  const answer = await (win
+    ? askOn(win, leaving, (signal) => dialog.showMessageBox(win, options(signal)), {
+        response: 0,
+        checkboxChecked: false,
+      })
+    : dialog.showMessageBox(options(leaving)))
+  return answer.response === 1
 }
 
 // The certificate authorities company policy or the user's config names changed while Vector runs: its engine trusts

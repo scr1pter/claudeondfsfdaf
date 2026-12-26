@@ -8,13 +8,15 @@ import { Global } from "@vectordevai/core/global"
 import type { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
 import { Config } from "@/config/config"
 import { Sandbox } from "@/tool/shell/sandbox"
+import { LSPClient } from "@/lsp/client"
 import { LSPLaunch, spawn } from "../../src/lsp/launch"
-import { tmpdir } from "../fixture/fixture"
+import { tmpdir, withTestInstance } from "../fixture/fixture"
 import { Effect } from "effect"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { JDTLS } from "@/lsp/server"
 
 const PROBE = path.join(import.meta.dir, "../fixture/offline-probe.ts")
+const FAKE_SERVER = path.join(import.meta.dir, "../fixture/lsp/fake-lsp-server.js")
 const sandbox = Sandbox.sandboxAvailability()
 const linux = process.platform === "linux"
 const darwin = process.platform === "darwin"
@@ -68,6 +70,22 @@ describe("language servers under Vector Local's Web access None", () => {
     if (linux) expect(seen.namespace).not.toBe(readlinkSync("/proc/self/ns/net"))
     if (darwin) expect(seen.code).toBe("EPERM")
     expect(LSPLaunch.refusal()).toBeUndefined()
+  })
+
+  // vscode-languageserver looks for the process id it was given every 3 seconds, and stops once there is none.
+  test.skipIf(!sandbox.supported)("a server is given no process id that is missing in its sandbox", async () => {
+    await using tmp = await tmpdir()
+    for (const web of ["ask", "none"] as const) {
+      setLocal({ enabled: true, web })
+      const server = { process: spawn(process.execPath, [FAKE_SERVER], { cwd: tmp.path }) }
+      const client = await withTestInstance({
+        directory: tmp.path,
+        fn: (instance) => LSPClient.create({ serverID: "fake", server, root: tmp.path, directory: tmp.path, instance }),
+      })
+      const params = await client.connection.sendRequest<{ processId: number | null }>("test/get-initialize-params", {})
+      await client.shutdown()
+      expect(params.processId).toBe(web === "none" ? null : (server.process.pid ?? null))
+    }
   })
 
   test.skipIf(!linux && !darwin)("with Web access Ask a server runs as before, outside the sandbox", async () => {

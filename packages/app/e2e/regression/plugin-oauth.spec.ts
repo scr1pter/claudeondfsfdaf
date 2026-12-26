@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
+import { tabReachesBack } from "../utils/provider-dialogs"
 
 const directory = "C:/Vector/PluginConsent"
 const sessionID = "ses_plugin_consent"
@@ -67,15 +68,26 @@ async function setup(page: Page, approved: boolean) {
   await page.locator('[data-option-key="action:connect-provider"]').click()
 }
 
-test("an older server cannot expose the paused built-in Copilot sign-in", async ({ page }) => {
+test("an older server cannot expose the paused built-in Copilot sign-in", async ({ page, design }) => {
   await setup(page, false)
+  if (design === "new") {
+    const providers = page.getByRole("dialog", { name: "Connect a model", exact: true })
+    await expect(providers.getByRole("button", { name: "Connect OpenAI", exact: true })).toBeVisible()
+    await expect(providers.getByText("Copilot")).toHaveCount(0)
+    return
+  }
   const providers = page.getByRole("dialog", { name: "Connect provider", exact: true })
   await expect(providers).toBeVisible()
   await expect(providers.locator('[data-slot="list-item"][data-key="github-copilot"]')).toHaveCount(0)
   await expect(providers.locator('[data-slot="list-item"][data-key="openai"]')).toBeVisible()
 })
 
-test("a runtime-approved community plugin can complete its supplied OAuth method", async ({ page }) => {
+test("Tab reaches Back and the link in the forms that connect a provider", async ({ page }) => {
+  await setup(page, false)
+  await tabReachesBack(page, { row: "OpenAI", form: "Connect OpenAI" })
+})
+
+test("a runtime-approved community plugin can complete its supplied OAuth method", async ({ page, design }) => {
   const requests: string[] = []
   const consent = Promise.withResolvers<void>()
   await setup(page, true)
@@ -103,7 +115,12 @@ test("a runtime-approved community plugin can complete its supplied OAuth method
     return route.fulfill({ json: true })
   })
   await page.route("**/global/dispose*", (route) => route.fulfill({ json: true }))
-  await page.getByText("GitHub Copilot", { exact: true }).click()
+  // In today's list the whole row is the button; in the new one the row has a button.
+  await (
+    design === "new"
+      ? page.getByRole("button", { name: "Connect GitHub Copilot", exact: true })
+      : page.getByText("GitHub Copilot", { exact: true })
+  ).click()
   const popup = page.waitForEvent("popup")
   await page.getByRole("link", { name: "this link", exact: true }).click()
   const authorization = await popup

@@ -1,10 +1,12 @@
-import { Show, createSignal } from "solid-js"
+import { Show, createSignal, type Accessor } from "solid-js"
 import type { AssistantMessage } from "@vectordevai/sdk/v2/client"
 import { ReplyFooter } from "@vectordevai/session-ui/message-part"
 import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useSDK } from "@/context/sdk"
+import { useChatSettings } from "@/features/chat-settings"
+import { useSignature } from "@/signature/flag"
 import { WORKFLOW_CHIP, changed, chipLabel, insightsPlace } from "./workflow"
 import "./workflow-chip.css"
 
@@ -18,27 +20,20 @@ export function registerWorkflowChip() {
  * Settings > Memory > Workflow insights, and "Stop using learned defaults", which keeps recording runs (Observe only).
  */
 function WorkflowChip(props: { message: AssistantMessage }) {
-  const sdk = useSDK()
-  const dialog = useDialog()
+  const signature = useSignature()
+  // The new design draws its own under the reply (signature/screens/brain/in-session.tsx).
+  return (
+    <Show when={!signature()}>
+      <Chip message={props.message} />
+    </Show>
+  )
+}
+
+function Chip(props: { message: AssistantMessage }) {
+  const chip = createWorkflowActions(() => props.message)
   const [open, setOpen] = createSignal(false)
-  const [notice, setNotice] = createSignal("")
-
-  const stop = async () => {
-    const stopped = await sdk()
-      .client.memory.settings.update({ workflow: "observe" })
-      .then(
-        () => true,
-        () => false,
-      )
-    setNotice(stopped ? WORKFLOW_CHIP.stopped : WORKFLOW_CHIP.failed)
-  }
-
-  const insights = async () => {
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    const { requestMemoryTab } = await import("@/components/settings-v2/memory")
-    requestMemoryTab("workflow")
-    void dialog.show(() => <DialogSettings section="memory" {...insightsPlace(props.message)} />)
-  }
+  const notice = () =>
+    chip.stopped() === undefined ? "" : chip.stopped() ? WORKFLOW_CHIP.stopped : WORKFLOW_CHIP.failed
 
   return (
     <Show when={props.message.workflow}>
@@ -60,10 +55,10 @@ function WorkflowChip(props: { message: AssistantMessage }) {
               <p data-slot="workflow-chip-reason">{workflow().reason}</p>
               <p data-slot="workflow-chip-meta">{WORKFLOW_CHIP.own}</p>
               <div data-slot="workflow-chip-actions">
-                <ButtonV2 size="small" variant="ghost" onClick={() => void insights()}>
+                <ButtonV2 size="small" variant="ghost" onClick={chip.insights}>
                   {WORKFLOW_CHIP.link}
                 </ButtonV2>
-                <ButtonV2 size="small" variant="ghost" onClick={() => void stop()}>
+                <ButtonV2 size="small" variant="ghost" onClick={() => void chip.stop()}>
                   {WORKFLOW_CHIP.stop}
                 </ButtonV2>
               </div>
@@ -78,4 +73,35 @@ function WorkflowChip(props: { message: AssistantMessage }) {
       )}
     </Show>
   )
+}
+
+/** The chip's two actions, in either shell. `stopped` is undefined until Stop was pressed, and false when it failed. */
+export function createWorkflowActions(message: Accessor<AssistantMessage>) {
+  const sdk = useSDK()
+  const dialog = useDialog()
+  const settings = useChatSettings()
+  const [stopped, setStopped] = createSignal<boolean>()
+
+  const stop = async () => {
+    const saved = await sdk()
+      .client.memory.settings.update({ workflow: "observe" })
+      .then(
+        () => true,
+        () => false,
+      )
+    setStopped(saved)
+  }
+
+  const insights = () =>
+    settings("memory", {
+      rest: "memory/workflow",
+      today: async () => {
+        const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+        const { requestMemoryTab } = await import("@/components/settings-v2/memory")
+        requestMemoryTab("workflow")
+        void dialog.show(() => <DialogSettings section="memory" {...insightsPlace(message())} />)
+      },
+    })
+
+  return { stop, stopped, insights }
 }

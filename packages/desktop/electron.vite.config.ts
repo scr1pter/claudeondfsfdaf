@@ -43,6 +43,7 @@ export default defineConfig({
   main: {
     define: {
       "import.meta.env.VECTOR_CHANNEL": JSON.stringify(channel),
+      "import.meta.env.VECTOR_PRACTICE_BUILD": JSON.stringify(process.env.VECTOR_PRACTICE_BUILD === "true"),
       // Enabled only by the verified C9 release build, never by a running desktop's environment.
       VECTOR_COMPUTER_RESET_VERIFIED: JSON.stringify(process.env.VECTOR_COMPUTER_RESET_VERIFIED === "1"),
       VECTOR_COMPUTER_HELPER_SHA256: JSON.stringify(encodeComputerHelperPins(computerHelperHashes)),
@@ -79,6 +80,7 @@ export default defineConfig({
     ],
   },
   preload: {
+    define: { "import.meta.env.VECTOR_CHANNEL": JSON.stringify(channel) },
     build: {
       rollupOptions: {
         input: { index: "src/preload/index.ts", "computer-overlay": "src/preload/computer-overlay.ts" },

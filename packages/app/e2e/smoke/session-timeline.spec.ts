@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 import { trackPageErrors, expectNoSmokeErrors } from "../utils/errors"
@@ -89,31 +89,40 @@ test.describe("smoke: session timeline", () => {
     await expect.poll(positions).toEqual(before)
   })
 
-  test("preserves the timeline gap above the composer", async ({ page }) => {
-    await mockVectorServer(page, {
-      sessions: fixture.sessions,
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
-      pageMessages,
-    })
-    await configureSmokePage(page, fixture.directory)
+  // The room between the last row and the message box: 64 px in the old design, 28 on the new one's board.
+  for (const [design, gap] of [
+    ["old", 64],
+    ["new", 28],
+  ] as const)
+    test.describe(`the ${design} design`, () => {
+      test.use({ design })
 
-    await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
-    await waitForTimelineStable(page)
-    const scroller = timelineScroller(page)
-    await scroller.evaluate((element) => {
-      element.scrollTop = element.scrollHeight
-    })
-    await waitForTimelineStable(page)
+      test("preserves the timeline gap above the composer", async ({ page }) => {
+        await mockVectorServer(page, {
+          sessions: fixture.sessions,
+          provider: fixture.provider,
+          directory: fixture.directory,
+          project: fixture.project,
+          pageMessages,
+        })
+        await configureSmokePage(page, fixture.directory)
 
-    const spacer = scroller.locator('[data-timeline-row="bottom-spacer"]')
-    await expect(spacer).toBeVisible()
-    expect(await spacer.evaluate((element) => element.getBoundingClientRect().height)).toBe(64)
-    await expect
-      .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
-      .toBeLessThanOrEqual(1)
-  })
+        await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
+        await waitForTimelineStable(page)
+        const scroller = timelineScroller(page)
+        await scroller.evaluate((element) => {
+          element.scrollTop = element.scrollHeight
+        })
+        await waitForTimelineStable(page)
+
+        const spacer = scroller.locator('[data-timeline-row="bottom-spacer"]')
+        await expect(spacer).toBeVisible()
+        expect(await spacer.evaluate((element) => element.getBoundingClientRect().height)).toBe(gap)
+        await expect
+          .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+          .toBeLessThanOrEqual(1)
+      })
+    })
 
   test("loads older history when task navigation lands on a short initial page", async ({ page }) => {
     const loaded: string[] = []
@@ -205,7 +214,11 @@ test.describe("smoke: session timeline", () => {
               const bottom = root
                 .querySelector<HTMLElement>('[data-timeline-row="bottom-spacer"]')
                 ?.getBoundingClientRect()
-              samples.push({ ids: visible, last: visible.includes(last), bottomError: bottom?.bottom - view.bottom })
+              samples.push({
+                ids: visible,
+                last: visible.includes(last),
+                bottomError: bottom ? bottom.bottom - view.bottom : undefined,
+              })
               if (!firstPaint && visible.includes(last) && Math.abs((bottom?.bottom ?? Infinity) - view.bottom) <= 1) {
                 firstPaint = true
                 root.querySelectorAll<HTMLElement>("[data-timeline-key]").forEach((row) => {
@@ -322,41 +335,76 @@ test.describe("smoke: session timeline", () => {
     expect(Math.abs(result.bottomError ?? Infinity)).toBeLessThanOrEqual(1)
   })
 
-  test("renders seeded timeline in order while paging through history", async ({ page }) => {
-    const errors = trackPageErrors(page)
-    await mockVectorServer(page, {
-      // The current engine exposes the capabilities route even when every optional flag is off.
-      capabilities: {},
-      sessions: fixture.sessions,
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
-      pageMessages,
+  test.describe("the old design", () => {
+    test.use({ design: "old" })
+
+    test("renders seeded timeline in order while paging through history", async ({ page }) => {
+      const { shell, trigger, subtitle } = await pageThroughHistory(page)
+      // Open, the card's own first line has the command; closed, the row says it.
+      await expect(subtitle).toHaveCount(0)
+      await expect(shell.locator('[data-slot="bash-pre"]')).toContainText("$ bun typecheck")
+      await trigger.click()
+      await expect(trigger).toHaveAttribute("aria-expanded", "false")
+      await expect(subtitle).toHaveText("bun typecheck")
+      await trigger.click()
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
+      await expect(subtitle).toHaveCount(0)
     })
-    await configureSmokePage(page, fixture.directory)
+  })
 
-    await selectHomeProject(page, fixture.project.name)
-    await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
-    await expectSessionReady(page)
-    await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
-    const expectedPartIDs = fixture.expected.targetPartIDs
-    const expectedMessageIDs = fixture.expected.targetMessageIDs
-    await expectSessionTimelineReady(page, expectedPartIDs, expectedMessageIDs, errors)
-    await expectCanScrollToStart(page, expectedPartIDs, expectedMessageIDs, errors)
+  test.describe("the new design", () => {
+    test.use({ design: "new" })
 
-    const shell = page.locator(`[data-timeline-part-id="${fixture.expected.expandedShellPartID}"]`)
-    const shellTrigger = shell.locator('[data-slot="collapsible-trigger"]')
-    const shellSubtitle = shell.locator('[data-slot="basic-tool-tool-subtitle"]')
-    await expect(shellSubtitle).toHaveCount(0)
-    await expect(shell.locator('[data-slot="bash-pre"]')).toContainText("$ bun typecheck")
-    await shellTrigger.click()
-    await expect(shellTrigger).toHaveAttribute("aria-expanded", "false")
-    await expect(shellSubtitle).toHaveText("bun typecheck")
-    await shellTrigger.click()
-    await expect(shellTrigger).toHaveAttribute("aria-expanded", "true")
-    await expect(shellSubtitle).toHaveCount(0)
+    test("renders seeded timeline in order while paging through history", async ({ page }) => {
+      const { shell, trigger, subtitle } = await pageThroughHistory(page)
+      // The row says the command open and closed; only the output comes and goes.
+      const output = shell.locator('[data-slot="bash-pre"]')
+      await expect(subtitle).toHaveText("bun typecheck")
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
+      await expect(output).toContainText("$ bun typecheck")
+      await expect(output).toBeVisible()
+      await trigger.click()
+      await expect(trigger).toHaveAttribute("aria-expanded", "false")
+      await expect(subtitle).toHaveText("bun typecheck")
+      await expect(output).not.toBeVisible()
+      await trigger.click()
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
+      await expect(subtitle).toHaveText("bun typecheck")
+      await expect(output).toBeVisible()
+    })
   })
 })
+
+/** From the start screen into the long session and through all of its history, to its first shell command's card. */
+async function pageThroughHistory(page: Page) {
+  const errors = trackPageErrors(page)
+  await mockVectorServer(page, {
+    // The current engine exposes the capabilities route even when every optional flag is off.
+    capabilities: {},
+    sessions: fixture.sessions,
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    pageMessages,
+  })
+  await configureSmokePage(page, fixture.directory)
+
+  await selectHomeProject(page, fixture.project.name)
+  await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
+  await expectSessionReady(page)
+  await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
+  const expectedPartIDs = fixture.expected.targetPartIDs
+  const expectedMessageIDs = fixture.expected.targetMessageIDs
+  await expectSessionTimelineReady(page, expectedPartIDs, expectedMessageIDs, errors)
+  await expectCanScrollToStart(page, expectedPartIDs, expectedMessageIDs, errors)
+
+  const shell = page.locator(`[data-timeline-part-id="${fixture.expected.expandedShellPartID}"]`)
+  return {
+    shell,
+    trigger: shell.locator('[data-slot="collapsible-trigger"]'),
+    subtitle: shell.locator('[data-slot="basic-tool-tool-subtitle"]'),
+  }
+}
 
 async function configureSmokePage(page: Page, directory: string) {
   await page.addInitScript(() => {
@@ -736,7 +784,18 @@ async function selectHomeProject(page: Page, projectName: string) {
     .locator(".vector-home-project-card")
     .filter({ hasText: new RegExp(projectName, "i") })
     .first()
-  await expectAppVisible(card)
+  // The new design has no Home: "/" starts a session, and the repository is chosen there.
+  const recent = page
+    .getByRole("group", { name: "Recent repositories", exact: true })
+    .getByRole("button", { name: projectName, exact: true })
+  await expectAppVisible(card.or(recent))
+  if (await recent.isVisible()) {
+    await recent.click()
+    await expect(recent).toHaveAttribute("aria-pressed", "true", { timeout: APP_READY_TIMEOUT })
+    await expect(page.getByRole("button", { name: `Repository: ${projectName}`, exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/new-session\?draftId=/)
+    return
+  }
   await card.locator(".vector-home-project-card__main").click()
   await expect(card).toHaveAttribute("data-selected", "true", { timeout: APP_READY_TIMEOUT })
   await expect(page).toHaveURL(/\/$/)
@@ -757,5 +816,5 @@ async function switchSession(page: Page, sessionID: string, title: string) {
 }
 
 async function expectSessionReady(page: Page) {
-  await expectAppVisible(page.getByRole("textbox", { name: /Ask anything/i }))
+  await expectAppVisible(page.getByRole("textbox", { name: /Ask anything|Message Vector/i }))
 }

@@ -25,6 +25,8 @@ import { isNativeSpecialist } from "@vectordevai/core/agent/specialists"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SubagentModel } from "../agent/subagent-model"
+import { PlanGuard } from "@/session/plan-guard"
+import { PlanShell } from "@/session/plan-shell"
 import { SubagentLifecycle } from "./subagent-lifecycle"
 import { Truncate } from "./truncate"
 import { TaskReport } from "./task-report"
@@ -37,6 +39,7 @@ import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { disposing } from "@/effect/instance-registry"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Database } from "@vectordevai/core/database/database"
 import { Provider } from "@/provider/provider"
@@ -565,6 +568,7 @@ export const TaskTool = Tool.define(
                 revision: Schema.Int.check(Schema.isGreaterThan(0)),
                 callerAgent: Schema.String,
                 permissionKey: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+                codium: Schema.Boolean,
                 quiet: Schema.optional(Schema.Boolean),
               }),
             )(ctx.extra[WorkflowMarkers.RUN]).pipe(Effect.mapError(() => new Error("Invalid workflow run marker.")))
@@ -817,6 +821,18 @@ export const TaskTool = Tool.define(
               )
             return []
           }
+          if (
+            params.owned_paths?.some(
+              (owned) =>
+                NetworkPath.away(path.resolve(instance.directory, normalizedPath(owned)), [
+                  instance.directory,
+                  instance.worktree,
+                ]) !== undefined,
+            )
+          )
+            throw new Error(
+              "owned_paths name files and folders of this project, and one of these is on another computer.",
+            )
           const canonical = (owned: string) =>
             normalizedPath(
               path.relative(
@@ -945,7 +961,7 @@ export const TaskTool = Tool.define(
           return yield* Effect.fail(new Error("The workflow's original caller is no longer available."))
         const disabled = Permission.disabled(
           ["task", "workflow"],
-          Permission.merge(currentCaller.permission, currentRoot.permission ?? []),
+          Permission.joined(currentCaller.permission, currentRoot.permission),
         )
         if (disabled.has("task") || disabled.has("workflow"))
           return yield* Effect.fail(new Error("Task or workflow permission is no longer available."))
@@ -957,7 +973,7 @@ export const TaskTool = Tool.define(
             (currentAgent.native && currentAgent.hidden) ||
             Agent.researchTools(subagentType) ||
             Permission.evaluate(id, subagentType, currentCaller.permission).action === "deny" ||
-            Permission.evaluate(id, subagentType, currentCaller.permission, currentRoot.permission ?? []).action ===
+            Permission.evaluate(id, subagentType, Permission.joined(currentCaller.permission, currentRoot.permission)).action ===
               "deny"
           )
             return yield* Effect.fail(new Error("The workflow's caller may no longer launch this agent."))
@@ -994,19 +1010,20 @@ export const TaskTool = Tool.define(
         workflowAgent &&
         (!caller ||
           Permission.evaluate(id, subagentType, caller.permission).action === "deny" ||
-          Permission.evaluate(id, subagentType, caller.permission, policyParent.permission ?? []).action === "deny")
+          Permission.evaluate(id, subagentType, Permission.joined(caller.permission, policyParent.permission)).action === "deny")
       )
         return yield* Effect.fail(new Error("The workflow's caller may no longer launch this agent."))
       // The task permission's pattern "fork" decides forks: denied here, asked below.
       if (
         forking &&
-        Permission.evaluate(id, "fork", caller?.permission ?? [], parent.permission ?? []).action === "deny"
+        Permission.evaluate(id, "fork", Permission.joined(caller?.permission ?? [], parent.permission)).action === "deny"
       )
         return yield* Effect.fail(new Error(SessionFork.denied(ctx.agent)))
       if (!forking && (generalOff || missing || (!requested && !invoked))) {
         // An omitted type means the general Subagent only where the caller may launch it.
+        const rules = Permission.joined(caller?.permission ?? [], parent.permission)
         const denied = (name: string) =>
-          Permission.evaluate(id, name, caller?.permission ?? [], parent.permission ?? []).action === "deny"
+          Permission.evaluate(id, name, rules).action === "deny"
         const permitted = agents
           .filter((item) => item.mode !== "primary" && !denied(item.name))
           .map((item) => item.name)
@@ -1274,10 +1291,13 @@ export const TaskTool = Tool.define(
       ]
       // Plan mode promises no edits, so a subagent it launches takes on its edit rules, which come after the
       // subagent's own. Elsewhere a read-only agent may deliberately hand edits to a subagent that can make them.
-      const inheritedEdits =
-        callerName === "plan" && !forking
+      // A helper of a marked planning conversation is held to reading for good, whichever agent or mode continues it.
+      const inheritedEdits = [
+        ...(callerName === "plan" && !forking
           ? ((yield* agent.get(callerName))?.permission ?? []).filter((rule) => rule.permission === "edit")
-          : []
+          : []),
+        ...(ctx.extra?.[PlanShell.EXTRA] === true ? [PlanGuard.HELD] : []),
+      ]
       const ops = ctx.extra?.promptOps as TaskPromptOps
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
 
@@ -1336,6 +1356,7 @@ export const TaskTool = Tool.define(
                     ...(resumedWorkflow?.role === "run" ? resumedWorkflow.progress : {}),
                     callerAgent: workflowRun.callerAgent,
                     permissionKey: workflowRun.permissionKey,
+                    codium: workflowRun.codium,
                   },
                 },
               }
@@ -1520,7 +1541,7 @@ export const TaskTool = Tool.define(
         // once; every later prompt is a plain follow-up. Each keeps the request shape of that first message, or of the
         // launching step before there is one.
         const forkTurn = Effect.fn("TaskTool.forkTurn")(function* (service: SessionFork.Interface, brief: string) {
-          const since = MessageID.ascending()
+          const since = MessageID.after(yield* sessions.newestMessageID(nextSession.id))
           const known = SubagentLifecycle.read(yield* sessions.get(nextSession.id))?.fork?.from
           const kept =
             known !== undefined &&
@@ -1604,7 +1625,7 @@ export const TaskTool = Tool.define(
             const parts = (yield* ops.resolvePromptParts(turn?.text ?? brief)).filter(
               (part) => part.type !== "agent" && (subagentType !== ResearchRun.RESEARCHER || part.type !== "file"),
             )
-            const since = turn?.since ?? MessageID.ascending()
+            const since = turn?.since ?? MessageID.after(yield* sessions.newestMessageID(nextSession.id))
             // A fork's prompts keep its request shape (5.E.3); its schema is in its text, not a format.
             const shape = turn && {
               ...(turn.shape.system !== undefined ? { system: turn.shape.system } : {}),

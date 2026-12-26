@@ -2,16 +2,24 @@ export type BrowserAgentBounds = { x: number; y: number; width: number; height: 
 
 export type BrowserAgentPageEvent = {
   contextId: string
+  /** The tab in front, which this describes. A tab that just opened has no address yet. */
+  tabId?: string
   url: string
   title: string
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page has just crashed: it is blank until it is loaded again. */
+  crashed?: boolean
+  /** The page did not load, and is blank: Chromium's code for why, and the address. */
+  failed?: { code: number; url: string }
+  /** Stopped after the user's own click or address: a download, or the camera, microphone or location. */
+  refused?: "download" | "device"
 }
 
 /**
  * What the agent's browser for one task is doing, as the desktop tells every main window whether or not a Preview shows
- * it (desktop browser-agent.ts emitActivity). `closed` once it is gone.
+ * it (desktop browser-agent.ts emitActivity). `here` when this window's Preview does, `closed` once it is gone.
  */
 export type BrowserAgentActivity = {
   contextId: string
@@ -20,6 +28,7 @@ export type BrowserAgentActivity = {
   tabs: number
   busy: boolean
   shown: boolean
+  here?: boolean
   closed: boolean
 }
 
@@ -55,6 +64,8 @@ export type BrowserAgentCommand =
   | "openTab"
   | "switchTab"
   | "closeTab"
+  | "setShared"
+  | "setHeld"
   | "readLogs"
 
 export type BrowserAgentInput = {
@@ -62,6 +73,10 @@ export type BrowserAgentInput = {
   command?: BrowserAgentCommand
   url?: string
   allowExternal?: boolean
+  /** The panel opens this address by itself, such as a dev server it found: nothing the user did stands behind it. */
+  auto?: boolean
+  /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
+  focus?: boolean
   selector?: string
   /**
    * A ref_N handle from observePage, for clickRef, typeRef, selectOption and hover, or for inspectDom to name what a
@@ -73,9 +88,15 @@ export type BrowserAgentInput = {
   milliseconds?: number
   deltaY?: number
   bounds?: BrowserAgentBounds
+  /** setBounds: the page is laid out at a device's size and drawn scaled by `zoom`, in corners this round, and in light. */
+  device?: { width: number; height: number; zoom: number; radius: number; light?: boolean }
   visible?: boolean
-  /** A tab handle from listTabs (tab_N), for switchTab and closeTab. */
+  /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
+  /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
+  shared?: boolean
+  /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
+  held?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */
@@ -90,10 +111,20 @@ export type BrowserAgentInput = {
   settle?: boolean
 }
 
-export type BrowserAgentTab = { id: string; url: string; title: string; active: boolean; loading: boolean }
+export type BrowserAgentTab = {
+  id: string
+  url: string
+  title: string
+  active: boolean
+  loading: boolean
+  /** The user keeps this page from Vector (setShared). */
+  private?: boolean
+  /** Who opened the page's site here: the agent only after its asks. Absent once an import took that back. */
+  by?: "agent" | "user"
+}
 
 export type BrowserAgentDialog = {
-  type: "alert" | "confirm" | "prompt" | "beforeunload"
+  type: "alert" | "confirm" | "prompt" | "print" | "beforeunload"
   message: string
   url: string
   at: string
@@ -197,15 +228,4 @@ export function normalizeBrowserUrl(value: string) {
   return `http://${trimmed}`
 }
 
-export function isLocalBrowserUrl(value: string) {
-  try {
-    const url = new URL(value)
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false
-    const host = url.hostname.toLowerCase()
-    return (
-      host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost")
-    )
-  } catch {
-    return false
-  }
-}
+export { isLocalBrowserUrl } from "@vectordevai/schema/local-url"

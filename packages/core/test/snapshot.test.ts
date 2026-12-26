@@ -71,6 +71,62 @@ describe("Snapshot", () => {
     30_000,
   )
 
+  testEffect(Layer.empty).live(
+    "restores a renamed file, and a name with a colon or brackets as that one file",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) =>
+          Effect.gen(function* () {
+            const project = path.join(tmp.path, "project")
+            // Windows has no file names with a colon.
+            const colon = (name: string) => (process.platform === "win32" ? name : `:${name}`)
+            const write = (files: Record<string, string>) =>
+              Effect.promise(() =>
+                Promise.all(Object.entries(files).map((file) => fs.writeFile(path.join(project, file[0]), file[1]))),
+              )
+            yield* Effect.promise(async () => {
+              await fs.mkdir(project)
+              await $`git init`.cwd(project).quiet()
+              await $`git config core.fsmonitor false`.cwd(project).quiet()
+              await fs.writeFile(path.join(project, ".git", "info", "exclude"), `/${colon("kept.txt")}\n`)
+            })
+            yield* write({
+              "old.txt": "same text\n",
+              [colon("c.txt")]: "c0",
+              "d[1].txt": "d0",
+              "d1.txt": "e0",
+              [colon("kept.txt")]: "k0",
+            })
+            yield* Effect.gen(function* () {
+              const snapshot = yield* Snapshot.Service
+              const before = yield* snapshot.capture()
+              yield* write({ [colon("c.txt")]: "c1", "d[1].txt": "d1", [colon("kept.txt")]: "k1" })
+              yield* Effect.promise(() => fs.rename(path.join(project, "old.txt"), path.join(project, "new.txt")))
+              const after = yield* snapshot.capture()
+              if (!before || !after) throw new Error("expected snapshots")
+              const files = yield* snapshot.files({ from: before, to: after })
+              expect(files).toEqual(
+                [colon("c.txt"), "d[1].txt", "new.txt", "old.txt"].map((file) => RelativePath.make(file)),
+              )
+
+              yield* write({ "d1.txt": "by hand" })
+              yield* snapshot.restore({ files: new Map(files.map((file) => [file, before])) })
+              const names = (yield* Effect.promise(() => fs.readdir(project))).filter((name) => name !== ".git")
+              expect(names.toSorted()).toEqual(
+                [colon("c.txt"), colon("kept.txt"), "d1.txt", "d[1].txt", "old.txt"].toSorted(),
+              )
+              expect(yield* read(path.join(project, colon("c.txt")))).toBe("c0")
+              expect(yield* read(path.join(project, "d[1].txt"))).toBe("d0")
+              expect(yield* read(path.join(project, "d1.txt"))).toBe("by hand")
+              expect(yield* read(path.join(project, colon("kept.txt")))).toBe("k1")
+            }).pipe(Effect.provide(snapshotLayer(tmp.path, project)))
+          }),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    30_000,
+  )
+
   testEffect(Layer.empty).live("treats capture outside Git as unavailable", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

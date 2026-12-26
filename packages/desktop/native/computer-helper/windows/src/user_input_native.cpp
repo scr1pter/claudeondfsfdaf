@@ -56,7 +56,7 @@ UserInputEnvironment observe_environment() noexcept {
     if (result.state!=WindowsSurfaceState::ready) return result;
     const auto foreground=GetForegroundWindow(); DWORD pid=0;
     const auto thread=foreground?GetWindowThreadProcessId(foreground,&pid):0;
-    if (!thread || !pid) { result.state=WindowsSurfaceState::unavailable; return result; }
+    if (!thread || !pid) { result.state=WindowsSurfaceState::unavailable; result.no_window=true; return result; }
     winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid)};
     if (!process || WaitForSingleObject(process.get(),0)!=WAIT_TIMEOUT) { result.state=WindowsSurfaceState::unavailable; return result; }
     const auto target=observe_token(process.get());
@@ -134,6 +134,7 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
   std::atomic<bool> attempted{false},closed{false},installed{false},registered{false},alive{false};
   std::atomic<uint64_t> listener_generation{0},context_generation{0};
   std::atomic<UserInputFailure> first_failure{UserInputFailure::none};
+  std::atomic<UserInputLoss> context_loss{UserInputLoss::none};
   UserInputRouteWriteWitness route_write;
 
   void record_failure(UserInputFailure reason)noexcept {auto expected=UserInputFailure::none;(void)first_failure.compare_exchange_strong(expected,reason);}
@@ -146,7 +147,8 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
     if (!context || listener_generation.load()!=first || context_generation.load()!=context) value.alive=false;
     return value;
   }
-  uint64_t invalidate_context() noexcept {
+  uint64_t invalidate_context(UserInputLoss loss) noexcept {
+    context_loss.store(loss); // Before the generation moves, so a reader of the new one finds its cause.
     auto observed=context_generation.load();
     while (observed && observed!=std::numeric_limits<uint64_t>::max()) {
       if (context_generation.compare_exchange_weak(observed,observed+1)) return observed+1;
@@ -156,8 +158,8 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
   UserInputEnvironment environment() noexcept {
     if (closed.load() || !alive.load()) return {WindowsSurfaceState::unavailable,monotonic(),context_generation.load()};
     auto value=observe_environment();
-    if (value.state!=WindowsSurfaceState::ready) (void)invalidate_context();
-    value.context_generation=context_generation.load();
+    if (value.state!=WindowsSurfaceState::ready) (void)invalidate_context(user_input_environment_loss(value));
+    value.context_generation=context_generation.load(); value.moved=context_loss.load();
     return value;
   }
   void sample(UserInputSample value) noexcept {
@@ -166,13 +168,13 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
     // Invalidation metadata cannot calibrate. Hardware/injected packets retain their observed
     // lineage; a concurrent context change must never relabel old input into a new setup scope.
     if (value.kind==UserInputKind::configuration || value.origin==UserInputOrigin::unknown) value.context_generation=current_context;
-    else if (!value.context_generation || value.context_generation!=current_context) { configuration(); return; }
+    else if (!value.context_generation || value.context_generation!=current_context) { configuration(context_loss.load()); return; }
     try { if (receive) receive(std::move(value)); }
     catch (...) { fail(); }
   }
-  void configuration() noexcept {
-    (void)invalidate_context();
-    UserInputSample value; value.listener_generation=listener_generation.load(); value.observed_at_ms=monotonic();
+  void configuration(UserInputLoss loss=UserInputLoss::unknown) noexcept {
+    (void)invalidate_context(loss);
+    UserInputSample value; value.loss=loss; value.listener_generation=listener_generation.load(); value.observed_at_ms=monotonic();
     sample(std::move(value));
   }
   void fail(UserInputFailure reason=UserInputFailure::native_failed) noexcept {
@@ -224,7 +226,7 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
     }
     // ExtraInformation is ULONG32, not MOUSEINPUT.dwExtraInfo's ULONG_PTR64. It is never widened
     // into invented full-marker evidence. No names, values, Unicode translation or persistence.
-    if (value.origin==UserInputOrigin::unknown) (void)invalidate_context();
+    if (value.origin==UserInputOrigin::unknown) (void)invalidate_context(value.loss);
     sample(std::move(value));
   }
   static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam) noexcept {
@@ -239,12 +241,12 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
     if (attachment && attachment->state) {
       const auto state=attachment->state;
       if (message==WM_INPUT) state->raw(wparam,lparam);
-      if (message==WM_INPUT_DEVICE_CHANGE) state->configuration();
+      if (message==WM_INPUT_DEVICE_CHANGE) state->configuration(UserInputLoss::device_changed);
       if (message==WM_NCDESTROY) {
         state->route_write.retire();
         if (!state->closed.load()) {
           state->record_failure(state->installed.load()?UserInputFailure::native_failed:UserInputFailure::native_window);
-          state->configuration();state->fail();
+          state->configuration(UserInputLoss::listener_lost);state->fail();
         }
       }
     }
@@ -276,10 +278,10 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
     for (size_t i=0;i<count && !closed.load() && alive.load();++i) {
       const auto& challenge=queued[i];
       if (!challenge_current(challenge,monotonic())) continue;
-      if (!own_routes(hwnd)) { route_write.retire();record_failure(UserInputFailure::native_route_lost);configuration(); registered.store(false); fail(UserInputFailure::native_route_lost); return; }
+      if (!own_routes(hwnd)) { route_write.retire();record_failure(UserInputFailure::native_route_lost);configuration(UserInputLoss::listener_lost); registered.store(false); fail(UserInputFailure::native_route_lost); return; }
       const auto observed_environment=environment();
       if (closed.load()) continue;
-      if (!own_routes(hwnd)) { route_write.retire();record_failure(UserInputFailure::native_route_lost);configuration(); registered.store(false); fail(UserInputFailure::native_route_lost); return; }
+      if (!own_routes(hwnd)) { route_write.retire();record_failure(UserInputFailure::native_route_lost);configuration(UserInputLoss::listener_lost); registered.store(false); fail(UserInputFailure::native_route_lost); return; }
       // Charge every route/environment query to the original absolute challenge deadline.
       const auto observed=monotonic(); const auto listener=status();
       if (closed.load() || observed<challenge.sent_at_ms || observed>=challenge.deadline_ms) continue;
@@ -352,7 +354,7 @@ struct NativeListener final : std::enable_shared_from_this<NativeListener> {
         if (result==WAIT_FAILED || result==WAIT_ABANDONED_0 || result==WAIT_ABANDONED_0+1) reject(UserInputFailure::native_wait);
         const bool pumped=pump_messages();
         if (WaitForSingleObject(stop_event.get(),0)==WAIT_OBJECT_0) break;
-        if (!closed.load() && !own_routes(hwnd)) { route_write.retire();record_failure(UserInputFailure::native_route_lost);configuration(); registered.store(false); fail(UserInputFailure::native_route_lost); break; }
+        if (!closed.load() && !own_routes(hwnd)) { route_write.retire();record_failure(UserInputFailure::native_route_lost);configuration(UserInputLoss::listener_lost); registered.store(false); fail(UserInputFailure::native_route_lost); break; }
         if (pumped && WaitForSingleObject(health_event.get(),0)==WAIT_OBJECT_0) process_health(hwnd);
         if (WaitForSingleObject(stop_event.get(),0)==WAIT_OBJECT_0) break;
       }

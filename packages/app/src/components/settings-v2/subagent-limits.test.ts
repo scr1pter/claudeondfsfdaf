@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { STRAY_COMMA } from "./spend-limits-model"
 import {
   SUBAGENT_GUEST_LIMITS,
   SUBAGENT_LIMIT_DEFAULTS,
@@ -8,12 +9,22 @@ import {
   parseSubagentLimit,
   parseSubagentLimits,
   readSubagentLimits,
+  subagentLimitPatch,
   subagentLimitsChanged,
   subagentLimitsPatch,
   subagentLimitsResetPatch,
 } from "./subagent-limits"
 
 describe("subagent limits", () => {
+  test("a comma that does not separate thousands is refused in every field", () => {
+    const refused = { ok: false as const, message: STRAY_COMMA }
+    expect(parseSubagentLimit("usd", "0,50")).toEqual(refused)
+    expect(parseSubagentLimit("usd", "0,500")).toEqual(refused)
+    expect(parseSubagentLimit("perRequest", "10,0")).toEqual(refused)
+    expect(parseSubagentLimit("usd", "$1,000.50")).toEqual({ ok: true, value: 1000.5 })
+    expect(parseSubagentLimit("perRequest", "1,000")).toEqual({ ok: true, value: 1000 })
+  })
+
   // The engine's SubagentDefaults (packages/core/src/v1/config/config.ts). The app does not import the config module,
   // which pulls engine-only files into the app's program, so the values are stated here.
   test("defaults are 8 running, 32 per request and $25", () => {
@@ -46,6 +57,12 @@ describe("subagent limits", () => {
     expect(Object.keys(patch)).toEqual(["budget"])
     expect(Object.keys(patch.budget!)).toEqual(["subagents"])
     expect(Object.keys(patch.budget!.subagents!).sort()).toEqual(["per_request", "running", "usd"])
+  })
+
+  test("one limit's patch leaves the other two out", () => {
+    expect(subagentLimitPatch("running", 3)).toEqual({ budget: { subagents: { running: 3 } } })
+    expect(subagentLimitPatch("perRequest", 40)).toEqual({ budget: { subagents: { per_request: 40 } } })
+    expect(subagentLimitPatch("usd", 12.5)).toEqual({ budget: { subagents: { usd: 12.5 } } })
   })
 
   test("ranges: running 1 to 16 and per request 1 to 1000, whole numbers; USD above 0", () => {

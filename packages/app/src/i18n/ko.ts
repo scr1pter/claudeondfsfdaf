@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "추천",
   "command.category.view": "보기",
@@ -271,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "이미지, PDF 또는 텍스트 파일만 첨부할 수 있습니다.",
   "prompt.toast.modelAgentRequired.title": "에이전트 및 모델 선택",
   "prompt.toast.modelAgentRequired.description": "프롬프트를 보내기 전에 에이전트와 모델을 선택하세요.",
+  "prompt.zdr.waiting":
+    "아직 전송되지 않았습니다. Vector가 데이터 무보존 설정에서 무엇이 허용되는지 확인하고 있으며, 확인되면 메시지를 보냅니다. 그 전에 메시지를 변경하면 다시 보내세요.",
+  "prompt.zdr.unknown.title": "메시지가 전송되지 않았습니다",
+  "prompt.zdr.unknown.description":
+    "데이터 무보존이 켜져 있는지 Vector가 확인할 수 없어 메시지가 여기에 남아 있습니다. 다시 보내면 다시 확인합니다.",
+  "prompt.zdr.dropped.description":
+    "보내기 전 확인이 아직 끝나지 않았습니다. 메시지는 작성한 입력란에 남아 있으므로 다시 보낼 수 있습니다.",
   "prompt.toast.worktreeCreateFailed.title": "작업 트리 생성 실패",
   "prompt.toast.sessionCreateFailed.title": "세션 생성 실패",
   "prompt.toast.shellSendFailed.title": "셸 명령 전송 실패",
@@ -290,6 +298,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector가 브라우저에서 로그인 페이지를 열었습니다. 승인하면 Vector 엔진이 다른 컴퓨터에서 실행 중이므로 브라우저가 로드되지 않는 페이지로 이동합니다. 주소 표시줄에서 그 페이지의 전체 주소를 복사해 여기에 붙여 넣으세요.",
   "mcp.signIn.field": "로드되지 않은 페이지의 주소",
+  "mcp.signIn.noBrowser": "Vector가 브라우저를 열지 못했습니다. 로그인하려면 이 컴퓨터에서 다음 링크를 여세요: {{url}}",
+  "mcp.signIn.open": "로그인 페이지 열기",
   "mcp.signIn.openAgain": "로그인 페이지 다시 열기",
   "mcp.signIn.finish": "로그인 완료",
   "mcp.signIn.problem.invalid": "웹 주소가 아닙니다. 브라우저 주소 표시줄의 전체 주소를 붙여 넣으세요.",
@@ -398,10 +408,14 @@ export const dict = {
   "toast.workspace.disabled.title": "작업 공간 비활성화됨",
   "toast.workspace.disabled.description": "사이드바에 메인 작업 트리만 표시됩니다",
   "toast.permissions.autoaccept.on.title": "권한 자동 수락 중",
-  "toast.permissions.autoaccept.on.description":
-    "권한 요청이 자동으로 승인됩니다. Vector Cloud 계정 변경, 민감한 브라우저 작업, 컴퓨터 사용, 반복되는 도구 호출은 계속 확인을 요청합니다.",
+  "toast.permissions.autoaccept.on.description": `권한 요청이 자동으로 승인됩니다. Vercel 및 Supabase 계정 변경, 민감한 브라우저 작업, ${Hands.NAME}, 반복되는 도구 호출은 계속 확인을 요청합니다.`,
   "toast.permissions.autoaccept.off.title": "권한 자동 수락 중지됨",
   "toast.permissions.autoaccept.off.description": "권한 요청에 승인이 필요합니다",
+  "toast.permissions.mode.failed.title": "모드를 변경하지 못했습니다",
+  "toast.permissions.mode.unknown.description":
+    "여기에서 편집과 명령 전에 먼저 묻는지 Vector가 확인하지 못했습니다. 아무것도 보내거나 변경하지 않았습니다. 다시 시도하세요.",
+  "toast.permissions.mode.refused.description":
+    "이 대화는 다른 창이나 다른 컴퓨터에서 Manual로 설정되었습니다. 그곳에서 변경하거나 새 대화를 시작하세요.",
   "toast.model.none.title": "선택된 모델 없음",
   "toast.model.none.description": "이 세션을 요약하려면 공급자를 연결하세요",
   "toast.file.loadFailed.title": "파일 로드 실패",
@@ -725,7 +739,7 @@ export const dict = {
   "settings.permissions.section.tools": "도구",
   "settings.permissions.toast.updateFailed.title": "권한 업데이트 실패",
   "settings.permissions.page.description":
-    "이 폴더에서 {{agent}} 에이전트의 각 도구 규칙으로, 설정과 Vector 기본값에서 정해집니다. 규칙을 바꾸려면 설정 파일의 permission을 편집하세요.",
+    "이 폴더에서 {{agent}} 에이전트의 각 도구 규칙으로, 설정과 Vector 기본값에서 정해집니다. 규칙을 바꾸려면 설정 파일의 permission을 편집하세요. Manual에서는 본인의 설정 파일에서 허용하지 않은 모든 편집과 명령 전에도 Vector가 묻습니다.",
   "settings.permissions.approved.title": "항상 허용됨",
   "settings.permissions.approved.description":
     "이 폴더에서 '항상 허용'으로 답한 항목입니다. Vector를 종료할 때까지 허용됩니다. 다시 묻게 하려면 항목을 제거하세요.",
@@ -787,6 +801,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "셸 샌드박스 밖에서 셸 명령 실행. 항상 허용을 선택하면 샌드박스에 넣을 수 없는 이후의 모든 명령이 묻지 않고 샌드박스 밖에서 실행됩니다",
   "settings.permissions.tool.unsandboxed_terminal.description": "셸 샌드박스 밖에서 터미널 열기. 매번 확인합니다",
+  "session.permission.read.link": "{{name}}은(는) {{target}}에 대한 링크입니다",
   "session.permission.unsandboxed.command": "명령",
   "session.delete.failed.title": "세션 삭제 실패",
   "session.delete.title": "세션 삭제",

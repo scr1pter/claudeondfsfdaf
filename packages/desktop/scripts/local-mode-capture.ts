@@ -5,6 +5,7 @@ import path from "node:path"
 import { Schema } from "effect"
 import { LocalMode } from "@vectordevai/schema/local-mode"
 import { auditLocalCapture, capturePackets, type CaptureWorkload } from "./local-mode-capture-audit"
+import { bundleCapture } from "./local-mode-capture-bundle"
 import desktop from "../package.json"
 
 const output = path.resolve(process.argv[2] ?? "local-capture-evidence")
@@ -170,15 +171,7 @@ try {
     desktopVersion: desktop.version,
   }
   await Bun.write(path.join(root, "input.json"), JSON.stringify(config))
-  const built = await Bun.build({
-    entrypoints: [path.join(import.meta.dir, "local-mode-capture-electron.ts")],
-    target: "node",
-    format: "esm",
-    outdir: root,
-    naming: "capture.mjs",
-    external: ["electron"],
-  })
-  if (!built.success) throw new AggregateError(built.logs, "Capture entry did not bundle")
+  await bundleCapture(root)
   const require = createRequire(import.meta.url)
   const directory = path.dirname(require.resolve("electron/package.json"))
   const binary = path.join(directory, "dist", (await Bun.file(path.join(directory, "path.txt")).text()).trim())

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
+import { openSettings, signature } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -53,7 +54,7 @@ function document(status: "reading" | "searchable") {
 
 // The app against a mocked engine: one session in a repository, its memory empty until a document is added. The
 // mock answers every engine path it does not know with {}, so the memory routes are added after it, to win.
-async function setup(page: Page, items: () => { items: unknown[] }, routes: () => Promise<void>) {
+async function setup(page: Page, items: () => { items: unknown[] }, routes: () => Promise<unknown>) {
   await mockVectorServer(page, {
     directory,
     project: {
@@ -122,23 +123,28 @@ test("adds a Markdown document in Settings and shows it searchable once Vector h
     })
   await setup(page, () => ({ items: [] }), documents)
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Memory", exact: true }).click()
+  const settings = await openSettings(page, "Memory")
   await settings.getByRole("tab", { name: "Documents", exact: true }).click()
-  await expect(settings.locator('[data-component="settings-memory-drop"]')).toContainText("Drop documents here")
+  const on = await signature(page)
+  if (on) await expect(settings.getByRole("button", { name: "Add documents", exact: true })).toBeEnabled()
+  if (!on)
+    await expect(settings.locator('[data-component="settings-memory-drop"]')).toContainText("Drop documents here")
   await expect(settings).toContainText("No documents for this repository yet")
 
-  await settings.locator('[data-component="settings-memory-documents-input"]').setInputFiles({
+  await settings.locator('input[type="file"][multiple]').setInputFiles({
     name: "limits.md",
     mimeType: "text/markdown",
     buffer: Buffer.from("# API limits\n\n## Retries\n\nClients must retry at most 3 times.\n"),
   })
-  const row = settings.locator('[data-component="settings-memory-document"]', { hasText: "API limits" })
-  await expect(row.locator('[data-component="settings-memory-document-status"]')).toHaveText("Searchable", {
-    timeout: 15_000,
-  })
-  await expect(row).toContainText("Structured 4 sections")
+  const row = settings
+    .locator('[data-component="settings-memory-document"], [data-brain="item"]')
+    .filter({ hasText: "API limits" })
+  await expect(
+    on
+      ? row.getByText("read", { exact: true })
+      : row.locator('[data-component="settings-memory-document-status"]').getByText("Searchable", { exact: true }),
+  ).toBeVisible({ timeout: 15_000 })
+  if (!on) await expect(row).toContainText("Structured 4 sections")
   await expect(row).toContainText("Private")
   // The file went up as multipart form data, by its name, and nothing else was sent for it.
   expect(state.uploads).toHaveLength(1)
@@ -146,92 +152,125 @@ test("adds a Markdown document in Settings and shows it searchable once Vector h
   expect(state.uploads[0]).toContain("Clients must retry at most 3 times.")
 })
 
-for (const tab of ["Documents", "Search model"] as const) {
-  for (const outcome of ["ready", "failed"] as const) {
-    test(`${tab} clears the download notice when the model becomes ${outcome}`, async ({ page }) => {
-      const state = {
-        model: "absent" as "absent" | "downloading" | "verifying" | "ready" | "failed",
-        downloads: 0,
-        reads: 0,
-      }
-      const model = () => ({
-        state: state.model,
-        model: "arctic-embed-xs-q8",
-        progress: state.model === "downloading" ? 0.5 : 1,
-        total: 23_686_074,
-        // The model is ready before every document has been embedded. Polling for that work must not keep
-        // a completed download's notice alive.
-        ...(state.model === "ready" ? { embedded: { done: 1, total: 4 } } : {}),
-        ...(state.model === "failed" ? { error: "The model check failed." } : {}),
-        options: [
-          {
-            id: "arctic-embed-xs-q8",
-            label: "Small",
-            description: "Search documents by meaning on this computer.",
-            license: "Apache-2.0",
-            owner: "Snowflake",
-            source: "https://example.test/model",
-            revision: "fixture-revision",
-            bytes: 23_686_074,
-            sha256: "a".repeat(64),
-            installed: state.model === "ready",
+/** An engine whose search model is downloaded when it is asked, and then is what `state.model` says. */
+async function withModel(page: Page) {
+  const state = {
+    model: "absent" as "absent" | "downloading" | "verifying" | "ready" | "failed",
+    downloads: 0,
+    reads: 0,
+  }
+  const model = () => ({
+    state: state.model,
+    model: "arctic-embed-xs-q8",
+    progress: state.model === "downloading" ? 0.5 : 1,
+    total: 23_686_074,
+    // The model is ready before every document has been embedded. Polling for that work must not keep
+    // a completed download's notice alive.
+    ...(state.model === "ready" ? { embedded: { done: 1, total: 4 } } : {}),
+    ...(state.model === "failed" ? { error: "The model check failed." } : {}),
+    options: [
+      {
+        id: "arctic-embed-xs-q8",
+        label: "Small",
+        description: "Search documents by meaning on this computer.",
+        license: "Apache-2.0",
+        owner: "Snowflake",
+        source: "https://example.test/model",
+        revision: "fixture-revision",
+        bytes: 23_686_074,
+        sha256: "a".repeat(64),
+        installed: state.model === "ready",
+      },
+    ],
+  })
+  await setup(
+    page,
+    () => ({ items: [] }),
+    async () => {
+      await page.route(/\/memory\/documents(?:\?|$)/, (route) => {
+        state.reads++
+        return route.fulfill({
+          json: {
+            documents: [document("searchable")],
+            model: model(),
+            settings: { learning: true, repositoryDocs: true, keepOriginals: false },
+            limits: { upload: 67108864, text: 2097152, documents: 200, repository: 300, perMinute: 20 },
+            indexing: false,
+            worker: { mode: "worker", threads: 0 },
           },
-        ],
+        })
       })
-      await setup(
-        page,
-        () => ({ items: [] }),
-        async () => {
-          await page.route(/\/memory\/documents(?:\?|$)/, (route) => {
-            state.reads++
-            return route.fulfill({
-              json: {
-                documents: [document("searchable")],
-                model: model(),
-                settings: { learning: true, repositoryDocs: true, keepOriginals: false },
-                limits: { upload: 67108864, text: 2097152, documents: 200, repository: 300, perMinute: 20 },
-                indexing: false,
-                worker: { mode: "worker", threads: 0 },
-              },
-            })
-          })
-          await page.route(/\/memory\/model(?:\?|$)/, (route) => {
-            if (route.request().method() === "POST") {
-              expect(route.request().postDataJSON()).toMatchObject({ action: "download" })
-              state.downloads++
-              state.model = "downloading"
-            }
-            state.reads++
-            return route.fulfill({ json: model() })
-          })
-        },
-      )
-      await page.getByRole("button", { name: "Settings", exact: true }).click()
-      const settings = page.locator(".settings-v2-workspace")
-      await settings.getByRole("tab", { name: "Memory", exact: true }).click()
-      await settings.getByRole("tab", { name: tab, exact: true }).click()
-      await settings
-        .getByRole("button", { name: tab === "Documents" ? "Download" : "Download (24 MB)", exact: true })
-        .click()
-      const notice = settings.getByText(
-        "Downloading the search model. You can keep working; documents are searched by meaning once it is ready.",
-        { exact: true },
-      )
+      await page.route(/\/memory\/model(?:\?|$)/, (route) => {
+        if (route.request().method() === "POST") {
+          expect(route.request().postDataJSON()).toMatchObject({ action: "download" })
+          state.downloads++
+          state.model = "downloading"
+        }
+        state.reads++
+        return route.fulfill({ json: model() })
+      })
+    },
+  )
+  return state
+}
+
+const DOWNLOADING =
+  "Downloading the search model. You can keep working; documents are searched by meaning once it is ready."
+
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  for (const tab of ["Documents", "Search model"] as const)
+    for (const outcome of ["ready", "failed"] as const)
+      test(`${tab} clears the download notice when the model becomes ${outcome}`, async ({ page }) => {
+        const state = await withModel(page)
+        const settings = await openSettings(page, "Memory")
+        await settings.getByRole("tab", { name: tab, exact: true }).click()
+        await settings
+          .getByRole("button", { name: tab === "Documents" ? "Download" : "Download (24 MB)", exact: true })
+          .click()
+        const notice = settings.getByText(DOWNLOADING, { exact: true })
+        await expect(notice).toBeVisible()
+        expect(state.downloads).toBe(1)
+        const before = state.reads
+        state.model = "verifying"
+        await expect.poll(() => state.reads).toBeGreaterThan(before)
+        await expect(notice).toBeVisible()
+        state.model = outcome
+        await expect(notice).toHaveCount(0)
+        if (tab === "Search model")
+          await expect(settings.locator('[data-component="settings-memory-model-headline"]')).toContainText(
+            outcome === "ready" ? "Searching documents by meaning" : "The model check failed.",
+          )
+      })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  for (const outcome of ["ready", "failed"] as const)
+    test(`Search by meaning follows the download until the model becomes ${outcome}`, async ({ page }) => {
+      const state = await withModel(page)
+      const settings = await openSettings(page, "Memory")
+      await settings.getByRole("tab", { name: "Documents", exact: true }).click()
+      const search = settings.getByRole("region", { name: "Search by meaning", exact: true })
+      await search.getByRole("button", { name: /^Download \(24 MB\)$/ }).click()
+      const notice = page.getByText(DOWNLOADING, { exact: true })
       await expect(notice).toBeVisible()
       expect(state.downloads).toBe(1)
-      const before = state.reads
+      await expect(search).toContainText("Downloading 50% of 24 MB…")
+      await expect(search.getByRole("button", { name: /^Download/ })).toHaveCount(0)
       state.model = "verifying"
-      await expect.poll(() => state.reads).toBeGreaterThan(before)
-      await expect(notice).toBeVisible()
+      await expect(search).toContainText("Checking the model’s files and its vectors on this computer…")
       state.model = outcome
+      await expect(search).toContainText(
+        outcome === "ready" ? "Searching documents by meaning" : "The model check failed.",
+      )
+      await expect(search).not.toContainText(/Downloading|Checking the model/)
+      // What the click did leaves by itself, whatever became of the model.
       await expect(notice).toHaveCount(0)
-      if (tab === "Search model")
-        await expect(settings.locator('[data-component="settings-memory-model-headline"]')).toContainText(
-          outcome === "ready" ? "Searching documents by meaning" : "The model check failed.",
-        )
     })
-  }
-}
+})
 
 test("says documents are not available when the engine cannot list them, without breaking Settings", async ({
   page,
@@ -245,20 +284,23 @@ test("says documents are not available when the engine cannot list them, without
       return answer ? route.fulfill(answer) : route.abort("connectionreset")
     })
   await setup(page, () => ({ items: [] }), documents)
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Memory", exact: true }).click()
+  const settings = await openSettings(page, "Memory")
   await settings.getByRole("tab", { name: "Documents", exact: true }).click()
-  await expect(settings.locator('[data-component="settings-memory-documents"]')).toContainText(
-    "Documents are not available.",
-  )
+  const on = await signature(page)
+  const said = (words: string) =>
+    on
+      ? settings
+          .getByRole("tabpanel", { name: "Documents", exact: true })
+          .getByRole("alert")
+          .filter({ hasText: words })
+          .getByRole("button", { name: "Try again" })
+      : settings.locator('[data-component="settings-memory-documents"]').getByText("Documents are not available.")
+  await expect(said("Vector could not read this.")).toBeVisible()
   // Switching away and back asks again, and the dropped connection is not an error page either.
-  const tabs = settings.locator(".settings-memory-tabs")
+  const tabs = settings.getByRole("tablist").filter({ has: page.getByRole("tab", { name: "Documents", exact: true }) })
   await tabs.getByRole("tab", { name: "Memory", exact: true }).click()
   await tabs.getByRole("tab", { name: "Documents", exact: true }).click()
-  await expect(settings.locator('[data-component="settings-memory-documents"]')).toContainText(
-    "Documents are not available.",
-  )
+  await expect(said("Vector cannot reach its server.")).toBeVisible()
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
   expect(state.calls).toBeGreaterThanOrEqual(2)
 })

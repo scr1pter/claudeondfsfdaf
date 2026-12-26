@@ -1,0 +1,80 @@
+/*
+ * The network log while it shows zero data retention's requests (data-zdr, egress-log.tsx). With Vector Local's alone it
+ * looks as local.css has it.
+ */
+
+/* The dialog is shorter than the body's minimum height, which would cut off the end of a long log. */
+.vector-local-log-dialog__body:has([data-component="local-log"][data-zdr]) {
+  min-height: 0;
+}
+
+/* With the second filter the toolbar takes two lines: what the log shows, then what to do with it. */
+[data-component="local-log"][data-zdr="both"] [data-slot="local-spacer"] {
+  flex: 1 0 100%;
+  margin-bottom: -8px;
+}
+
+/* On a narrow screen a request is a card rather than a row, and the dialog scrolls as a whole. */
+@media (max-width: 640px) {
+  .vector-local-log-dialog__body:has([data-component="local-log"][data-zdr]) {
+    overflow-y: auto;
+  }
+
+  [data-component="local-log"][data-zdr] {
+    flex: none;
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-scroll"] {
+    flex: none;
+    overflow: visible;
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"],
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] tbody {
+    display: block;
+  }
+
+  /* The column names stay for a screen reader; each value says what it is on its own. */
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--vx-line);
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] td {
+    flex: 1 0 100%;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] td[data-label]::before {
+    content: attr(data-label) " ";
+    color: var(--vx-text-muted);
+  }
+
+  /* The time and the result share the first line, the sizes one of their own. */
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] td[data-slot="local-nowrap"],
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] td[data-slot="local-result"] {
+    flex: 0 0 auto;
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] td:first-child {
+    flex: 1 0 auto;
+    order: -2;
+  }
+
+  [data-component="local-log"][data-zdr] [data-slot="local-log-table"] td[data-slot="local-result"] {
+    order: -1;
+  }
+}

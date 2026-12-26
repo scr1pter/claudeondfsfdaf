@@ -1,4 +1,7 @@
+import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
+  askTakesAnswer,
   expect,
   messagesOf,
   newProject,
@@ -59,6 +62,31 @@ test.afterAll(async () => {
   await state.web?.close()
 })
 
+/** The plan that waits for an answer: today's card, or the new design's. */
+/** The message box's question for research: its own line, or the box's placeholder in the new design. */
+const question = (page: Page) =>
+  page
+    .getByText("What should Vector research?")
+    .or(page.locator('[data-placeholder="What should Vector research?"]'))
+    .filter({ visible: true })
+    .first()
+
+const researchChips = (page: Page) =>
+  page.getByRole("group", { name: "Deep research options" }).filter({ visible: true }).first()
+
+/** Opens one of the chips and picks: a button of its panel, or a row of its menu in the new design. */
+async function pickChip(chips: Locator, chip: "Depth" | "Sources", option: string | RegExp) {
+  const page = chips.page()
+  await chips.getByRole("button", { name: new RegExp(`^${chip}`) }).click()
+  await page
+    .getByRole("group", { name: chip, exact: true })
+    .getByRole("button", { name: option })
+    .or(page.getByRole("menuitemradio", { name: option }))
+    .click()
+}
+
+const planCard = (page: Page) => page.locator('[data-component="research-plan-card"], [data-vxs-research="plan"]')
+
 const plan = (input: Record<string, unknown> = {}) => ({
   tools: [
     {
@@ -80,12 +108,10 @@ test("a Focused run: chips, the plan card's edit, the reads, the cited report, S
   await openProject(page, project)
   await newSession(page)
   await pickMode(page, "Deep research")
-  await expect(page.getByText("What should Vector research?").filter({ visible: true }).first()).toBeVisible()
-  const chips = page.locator('[data-component="research-chips"]').filter({ visible: true }).first()
-  await chips.getByRole("button", { name: /^Depth/ }).click()
-  await page.getByRole("group", { name: "Depth", exact: true }).getByRole("button", { name: /^Focused/ }).click()
-  await chips.getByRole("button", { name: /^Sources/ }).click()
-  await page.getByRole("group", { name: "Sources", exact: true }).getByRole("button", { name: "Web only" }).click()
+  await expect(question(page)).toBeVisible()
+  const chips = researchChips(page)
+  await pickChip(chips, "Depth", /^Focused/)
+  await pickChip(chips, "Sources", "Web only")
   await expect(chips).toContainText("Focused")
   await expect(chips).toContainText("Web only")
   // The scripted model is served from this computer with no price, so the run's cap is research's step cap.
@@ -94,25 +120,33 @@ test("a Focused run: chips, the plan card's edit, the reads, the cited report, S
   const sessionID = await openSessionID(page)
 
   // The plan card shows the plan as Vector will run it; the user rewrites a sub-question and starts.
-  const card = page.locator('[data-component="research-plan-card"]')
+  const card = planCard(page)
   await expect(card).toBeVisible()
   await expect(card.getByLabel("Question", { exact: true })).toHaveValue(QUESTION)
   await expect(card.getByLabel("Sub-question 2", { exact: true })).toHaveValue(SUBQUESTIONS[1])
   await card.getByLabel("Sub-question 2", { exact: true }).fill(edited)
   // Nothing was searched or read before the plan was approved.
   expect(state.bridge!.searches()).toEqual([])
-  await card.getByRole("button", { name: "Start", exact: true }).click()
+  await askTakesAnswer(page)
+  await card.getByRole("button", { name: /^Start( research)?$/ }).click()
 
   // Reading the web asks once for the run.
   const read = await answerAskOf(page, project, "research_read", "once")
   await waitForReply(page, "The report is saved: Nordic bills fell by 30 to 45 percent")
 
-  // The report card: its title, and citations that name their source and carry the quote.
-  const report = page.locator('[data-component="research-report"]')
+  // The report card: its title, and citations that name their source and carry the quote. The new design's card shows
+  // the summary, and Open brings the report with its citations.
+  const signed = await signature(page)
+  const report = page.locator('[data-component="research-report"], [data-vxs-research="report-card"]')
   await expect(report).toBeVisible()
   await expect(report).toContainText("Heat pump savings in cold climates")
-  const n1 = report.locator('[data-component="research-citation"][data-note="N1"]').first()
-  await expect(n1).toContainText("S1")
+  if (signed) await report.getByRole("button", { name: "Open the report" }).click()
+  const n1 = page
+    .locator('[data-component="research-citation"][data-note="N1"]')
+    .or(page.locator('[data-vxs-research="article"] [data-slot="cite"][data-note="N1"]'))
+    .first()
+  await expect(n1).toContainText("1")
+  await expect(n1).toHaveAccessibleName(signed ? /How heat pumps cut heating bills/ : /S1/)
   await expect(n1).toHaveAttribute("title", new RegExp(QUOTE_1.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
 
   // The run as the engine stored it: the edited plan, the two pages read, the two quoted notes and the report.
@@ -147,17 +181,29 @@ test("a Focused run: chips, the plan card's edit, the reads, the cited report, S
   expect(afterRead).toBeDefined()
 
   // The Sources tab lists the search and each source with the note it backs.
-  await report.getByRole("button", { name: "Sources", exact: true }).click()
-  const sources = page.locator('[data-component="research-sources"]')
+  if (signed) {
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.getByRole("menuitemradio", { name: "Sources" }).click()
+  } else await report.getByRole("button", { name: "Sources", exact: true }).click()
+  const sources = page.locator('[data-component="research-sources"], [data-vxs-research="sources"]')
   await expect(sources).toBeVisible()
-  await expect(sources).toContainText("1 search so far")
-  const row = sources.locator('[data-slot="research-source"]', { hasText: "How heat pumps cut heating bills" })
+  await expect(sources).toContainText(signed ? "1 search" : "1 search so far")
+  const entry = (title: string) =>
+    sources.locator('[data-slot="research-source"], [data-slot="entry"]', { hasText: title })
+  const row = entry("How heat pumps cut heating bills")
   await expect(row).toContainText("read")
-  await expect(row).toContainText(`N1: ${QUOTE_1}`)
-  await expect(sources.locator('[data-slot="research-source"]', { hasText: "Nordic field trials" })).toBeVisible()
+  if (signed) {
+    // Its notes show once the row is open, each with the quote it stands on.
+    await row.getByRole("button").first().click()
+    await expect(row.getByRole("list", { name: "Notes" }).getByTitle(`“${QUOTE_1}”`)).toBeVisible()
+  } else await expect(row).toContainText(`N1: ${QUOTE_1}`)
+  await expect(entry("Nordic field trials")).toBeVisible()
 
-  // Keep this format saves the run's format as a personal preference.
-  await report.getByRole("button", { name: "Keep this format", exact: true }).click()
+  // Keep this format saves the run's format as a personal preference. The new design has it under Export.
+  if (signed) {
+    await report.getByRole("button", { name: "Export", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Keep this format", exact: true }).click()
+  } else await report.getByRole("button", { name: "Keep this format", exact: true }).click()
   await expect(page.getByText("Vector will keep this format for research").first()).toBeVisible()
   const kept = await engineJSON<{ entries: { kind: string; text: string; status: string }[] }>("/memory", {
     directory: project,
@@ -168,13 +214,28 @@ test("a Focused run: chips, the plan card's edit, the reads, the cited report, S
 
   // The next plan carries it, marked as the user's preference.
   await model.queue(plan(), { text: "Stopped as you asked." })
+  // A repository remembers Deep research as its last mode, so its next new session opens ready to research, without
+  // picking it again (and without the "Ask anything" composer newSession waits for).
   await openProject(page, project)
-  await newSession(page)
-  await pickMode(page, "Deep research")
+  // The new design's Home is that session already.
+  if (!signed)
+    await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
+  await expect(question(page)).toBeVisible()
   await sendResearch(page, "Research what heat pumps cost to run in Norway.")
-  const next = page.locator('[data-component="research-plan-card"]')
+  const next = planCard(page)
   await expect(next).toBeVisible()
-  await expect(next).toContainText("from your preferences")
+  if (signed) {
+    // Its card names the format in one line, and the message box's Stop closes the plan.
+    await expect(next).toContainText("Brief")
+    await page.getByRole("button", { name: "Stop", exact: true }).click()
+    await expect(page.getByText("Research plan closed. Nothing was searched.")).toBeVisible()
+    return waitForIdle(page)
+  }
+  const format = next.locator('[data-slot="research-field"]', {
+    has: page.getByRole("group", { name: "Format", exact: true }),
+  })
+  await expect(format.getByRole("button", { name: "Brief", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(format).toContainText("From your preferences")
   await next.getByRole("button", { name: "Cancel", exact: true }).click()
   await waitForIdle(page)
 })
@@ -189,23 +250,24 @@ test("a Deep run asks the citation judge, which checks each cited note", async (
   await openProject(page, project)
   await newSession(page)
   await pickMode(page, "Deep research")
-  const chips = page.locator('[data-component="research-chips"]').filter({ visible: true }).first()
-  await chips.getByRole("button", { name: /^Depth/ }).click()
-  await page.getByRole("group", { name: "Depth", exact: true }).getByRole("button", { name: /^Deep/ }).click()
+  const chips = researchChips(page)
+  await pickChip(chips, "Depth", /^Deep/)
   await expect(chips).toContainText("Local · 240 steps")
-  await chips.getByRole("button", { name: /^Sources/ }).click()
-  await page.getByRole("group", { name: "Sources", exact: true }).getByRole("button", { name: "Web only" }).click()
+  await pickChip(chips, "Sources", "Web only")
   await sendResearch(page, PROMPT)
   const sessionID = await openSessionID(page)
 
-  const card = page.locator('[data-component="research-plan-card"]')
+  const card = planCard(page)
   await expect(card).toBeVisible()
-  await card.getByRole("button", { name: "Start", exact: true }).click()
+  await askTakesAnswer(page)
+  await card.getByRole("button", { name: /^Start( research)?$/ }).click()
   await answerAskOf(page, project, "research_read", "once")
   await waitForReply(page, "The report is saved: bills fell by 30 to 45 percent")
 
   // The judge ran as a subagent of the run's session and its verdicts are saved on the notes.
-  await expect(transcript(page).getByText("Check the citations").first()).toBeVisible()
+  await expect(
+    transcript(page).getByText("Check the citations").or(transcript(page).getByText("Checked the notes")).first(),
+  ).toBeVisible()
   const runs = await researchRuns(project)
   expect(runs.map((item) => item.session_id), "the sessions of the project's stored research runs").toContain(sessionID)
   const run = runs.find((item) => item.session_id === sessionID)!

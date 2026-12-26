@@ -1,11 +1,13 @@
-import { Show, Suspense, createMemo, createResource, createSignal } from "solid-js"
+import { Show, Suspense, createMemo, createSignal } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { Markdown } from "@vectordevai/session-ui/markdown"
 import { ToolRegistry, type ToolComponent, type ToolProps } from "@vectordevai/session-ui/message-part"
-import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
-import { showToast } from "@/utils/toast"
-import { downloadResearch, type ReportFormat } from "./report-download"
+import { useSessionLayout } from "@/pages/session/session-layout"
+import { useSignature } from "@/signature/flag"
+import { useFrameContext } from "@/signature/frame/frame-context"
+import type { FrameContext } from "@/signature/registry/context"
+import { canShowArtifact, openArtifact } from "@/signature/screens/artifacts/open"
+import { heldArtifacts } from "@/signature/screens/artifacts/use-artifacts"
 import {
   CITE_PREFIX,
   GUEST,
@@ -15,12 +17,11 @@ import {
   chipTitle,
   citedNote,
   confidenceOf,
-  keepFormatChanges,
-  ownerOnly,
   reportMarkdown,
-  reportPath,
   type OpenSources,
 } from "./research-model"
+import { SignatureReportCard } from "./signature-report-card"
+import { useResearchReport } from "./use-research-report"
 import "./research.css"
 
 /**
@@ -36,7 +37,7 @@ export function registerResearchReportCard() {
     // A pending report must not hide the chat: that can remove its virtual row and restart the same fetch.
     render: (props) => (
       <Suspense fallback={plain ? <Dynamic component={plain} {...props} /> : undefined}>
-        <ResearchReportCard {...props} plain={plain} />
+        <ResearchReportRow {...props} plain={plain} />
       </Suspense>
     ),
   })
@@ -46,40 +47,52 @@ export function openSources(detail: OpenSources) {
   window.dispatchEvent(new CustomEvent<OpenSources>(OPEN_SOURCES, { detail }))
 }
 
-function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
-  const sdk = useSDK()
-  const sync = useSync()
-  const [version, setVersion] = createSignal(0)
-  const [forgetting, setForgetting] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
-  const runID = () => (typeof props.metadata.runID === "string" ? props.metadata.runID : undefined)
-  // Only the newest version of a run's report draws the card; calling research_report again saved a new one.
-  const latest = createMemo(() => {
-    const id = runID()
-    if (!id || !props.sessionID) return true
-    const versions = (sync().data.message?.[props.sessionID] ?? []).flatMap((message) =>
-      (sync().data.part?.[message.id] ?? []).flatMap((part) =>
-        part.type === "tool" &&
-        part.tool === "research_report" &&
-        part.state.status === "completed" &&
-        part.state.metadata?.runID === id &&
-        typeof part.state.metadata?.version === "number"
-          ? [part.state.metadata.version as number]
-          : [],
-      ),
-    )
-    return versions.length === 0 || (props.metadata.version ?? 0) >= Math.max(...versions)
-  })
-  const [detail] = createResource(
-    () => {
-      const id = runID()
-      if (!id || props.status !== "completed" || props.metadata.refused || !latest()) return false
-      return { runID: id, version: version(), client: sdk().client }
-    },
-    (input) => input.client.memory.research.get({ runID: input.runID }, { throwOnError: false }),
+/** Shows a report: in the Artifacts pane, or in the Sources pane, over the sources, where that one cannot open. */
+export function openReport(
+  ctx: Pick<FrameContext, "has" | "trigger" | "signature">,
+  input: { sessionID: string; runID: string },
+) {
+  const id = `report:${input.runID}`
+  if (ctx.signature.on() && canShowArtifact(ctx, id) && openArtifact(ctx, id, "card")) return
+  openSources({ ...input, view: "report" })
+}
+
+function ResearchReportRow(props: ToolProps & { plain?: ToolComponent }) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<ResearchReportCard {...props} />}>
+      <SignatureReportRow {...props} />
+    </Show>
   )
-  const data = () => detail.latest?.data
-  const guest = () => ownerOnly(detail.latest?.response?.status)
+}
+
+function SignatureReportRow(props: ToolProps & { plain?: ToolComponent }) {
+  const ctx = useFrameContext()
+  const layout = useSessionLayout()
+  return (
+    <SignatureReportCard
+      {...props}
+      onOpen={(input) => openReport(ctx, input)}
+      // As Forget in the pane does: the report leaves the list and its count. A pane that showed only this research
+      // has nothing left to show and closes.
+      onForgotten={(runID) => {
+        const held = heldArtifacts()
+        held?.hide(`report:${runID}`)
+        const active = layout.tabs().active()
+        if (active === "sources" || (active === "artifacts" && held?.items(held.scope()).length === 0))
+          layout.view().reviewPanel.close()
+      }}
+    />
+  )
+}
+
+function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
+  const report = useResearchReport(props)
+  const runID = report.runID
+  const data = report.data
+  const guest = report.guest
+  const busy = report.busy
+  const [forgetting, setForgetting] = createSignal(false)
   const notes = createMemo(() => new Map((data()?.notes ?? []).map((note) => [note.id, note])))
   const sources = createMemo(() => new Map((data()?.sources ?? []).map((source) => [source.id, source])))
   const markdown = createMemo(() => (data()?.report ? reportMarkdown(data()!.report!) : ""))
@@ -115,43 +128,6 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
     if (!run) return
     openSources({ sessionID: run.session_id, runID: run.id, ...(note ? { source: note.source, note: note.id } : {}) })
   }
-
-  const act = async (run: () => Promise<unknown>, done: string) => {
-    if (busy()) return
-    setBusy(true)
-    const ok = await run().then(
-      () => true,
-      (error: unknown) => {
-        showToast({
-          title: "That did not work",
-          description: error instanceof Error ? error.message : String(error),
-          variant: "error",
-        })
-        return false
-      },
-    )
-    setBusy(false)
-    if (!ok) return
-    showToast({ title: done })
-    setVersion((value) => value + 1)
-  }
-
-  const exported = async (id: string, format: "markdown" | "json") => {
-    const result = await sdk().client.memory.research.export({ runID: id, format })
-    const body = result.data as unknown
-    return typeof body === "string" ? body : JSON.stringify(body, null, 2)
-  }
-
-  const download = (id: string, format: ReportFormat) =>
-    act(async () => {
-      const run = data()?.run
-      await downloadResearch(sdk().client, {
-        runID: id,
-        question: run?.question ?? "research",
-        created: run?.created_at ?? Date.now(),
-        format,
-      })
-    }, "Exported the research")
 
   return (
     <Show
@@ -197,9 +173,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
                 data-slot="research-button"
                 data-variant="primary"
                 disabled={busy()}
-                onClick={() =>
-                  act(() => sdk().client.memory.research.keep({ runID: runID()! }), "Kept the research in your brain")
-                }
+                onClick={report.keep}
               >
                 Keep in brain
               </button>
@@ -208,7 +182,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               type="button"
               data-slot="research-button"
               disabled={busy()}
-              onClick={() => download(runID()!, "markdown")}
+              onClick={() => report.download("markdown")}
             >
               Export Markdown
             </button>
@@ -216,7 +190,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               type="button"
               data-slot="research-button"
               disabled={busy()}
-              onClick={() => download(runID()!, "json")}
+              onClick={() => report.download("json")}
             >
               Export JSON
             </button>
@@ -224,7 +198,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               type="button"
               data-slot="research-button"
               disabled={busy()}
-              onClick={() => download(runID()!, "docx")}
+              onClick={() => report.download("docx")}
             >
               Export Word
             </button>
@@ -232,7 +206,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               type="button"
               data-slot="research-button"
               disabled={busy()}
-              onClick={() => download(runID()!, "pdf")}
+              onClick={() => report.download("pdf")}
             >
               Export PDF
             </button>
@@ -240,15 +214,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               type="button"
               data-slot="research-button"
               disabled={busy()}
-              onClick={() => {
-                const run = data()?.run
-                if (!run) return
-                const path = reportPath(run.question, run.created_at)
-                void act(async () => {
-                  const content = await exported(run.id, "markdown")
-                  await sdk().client.file.write({ directory: sdk().directory, path, content })
-                }, `Saved to ${path}`)
-              }}
+              onClick={report.save}
             >
               Save to repository
             </button>
@@ -256,18 +222,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               type="button"
               data-slot="research-button"
               disabled={busy()}
-              onClick={() =>
-                act(async () => {
-                  const client = sdk().client
-                  const listed = await client.memory.list({ scope: "personal", filter: "active" })
-                  const changes = keepFormatChanges(listed.data?.entries ?? [], data()?.run.plan?.format)
-                  if (changes.create)
-                    await client.memory.create({ kind: "preference", scope: "personal", text: changes.create })
-                  if (changes.update)
-                    await client.memory.update({ memoryID: changes.update.id, text: changes.update.text })
-                  await Promise.all(changes.supersede.map((change) => client.memory.update(change)))
-                }, "Vector will keep this format for research")
-              }
+              onClick={report.keepFormat}
             >
               Keep this format
             </button>
@@ -303,7 +258,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
                 disabled={busy()}
                 onClick={() => {
                   setForgetting(false)
-                  void act(() => sdk().client.memory.research.forget({ runID: runID()! }), "Forgot this research")
+                  void report.forget()
                 }}
               >
                 Forget

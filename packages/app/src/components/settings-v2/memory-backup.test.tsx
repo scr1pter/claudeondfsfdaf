@@ -1,8 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { JSX } from "solid-js"
-import type { VaultPlatform, VaultRestoreResult, VaultStatus, VaultVersions } from "@/context/platform"
+import type { VaultPlatform, VaultRestoreResult, VaultResult, VaultStatus, VaultVersions } from "@/context/platform"
 import type { SettingsMemoryBackup } from "./memory-backup"
 import { STARTING_COPY } from "./memory-backup-model"
 
@@ -35,7 +35,8 @@ const storage: unknown[][] = []
 let Backup: typeof SettingsMemoryBackup
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "memory backup Solid DOM fixture",
     setup(build) {
@@ -65,7 +66,7 @@ beforeAll(async () => {
   }))
   mock.module("@vectordevai/ui/v2/switch-v2", () => ({ Switch: () => null }))
   Backup = (await import("./memory-backup")).SettingsMemoryBackup
-})
+}
 
 beforeEach(() => {
   localStorage.clear()
@@ -225,6 +226,44 @@ describe("Settings → Memory → Backup", () => {
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
     expect(storage).toEqual([])
+  })
+
+  test("a recovery code that was not saved is there again after leaving the page, also when the backup ended meanwhile", async () => {
+    const code = "VVR1-ABCD-EFGH-JKLM-NPQR-STUW"
+    const backup = Promise.withResolvers<VaultResult>()
+    const answers = {
+      status: async () => vault({ githubRepo: "octo/brain-vault" }),
+      backup: () => backup.promise,
+      versions: async () => listing(),
+      remove: async () => ({ ok: true, message: "Deleted.", status: vault({ githubRepo: "octo/brain-vault" }) }),
+    }
+    const leave = () => {
+      cleanups.splice(0).forEach((cleanup) => cleanup())
+      document.body.replaceChildren()
+    }
+    const first = mount(answers)
+    await until(() => Boolean(first.button("Back up now")))
+    first.button("Back up now")!.click()
+    await until(() => first.calls("backup").length === 1)
+    leave()
+    backup.resolve({ ok: true, message: "Backed up.", status: REAL, code })
+    await settle()
+
+    for (const _ of [1, 2]) {
+      const again = mount(answers)
+      await until(() => again.host.textContent!.includes(code))
+      leave()
+    }
+    const last = mount(answers)
+    await until(() => Boolean(last.button("I saved it")))
+    last.button("I saved it")!.click()
+    await settle()
+    expect(last.host.textContent).not.toContain(code)
+    leave()
+    const saved = mount(answers)
+    await until(() => Boolean(saved.button("Back up now")))
+    expect(saved.host.textContent).not.toContain(code)
+    expect(localStorage.length + sessionStorage.length + storage.length).toBe(0)
   })
 
   test("Brain Vault on Vector shows only for a listed vault with storage; GitHub always", async () => {

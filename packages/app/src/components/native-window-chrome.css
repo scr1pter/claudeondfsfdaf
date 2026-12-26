@@ -30,9 +30,11 @@ html[data-vector-native-chrome] [data-vector-floating-sidebar-toggle] {
 
 html[data-vector-native-chrome] [data-vector-codespace]:not([data-embedded="true"]),
 html[data-vector-native-chrome] [data-vector-pull-requests],
-html[data-vector-native-chrome] [data-vector-agent-launcher-overlay],
-html[data-vector-native-chrome] [data-component="dialog-v2"],
-html[data-vector-native-chrome] [data-component="dialog-overlay"] {
+html[data-vector-native-chrome] [data-component="dialog-v2"] {
+  top: var(--vector-native-chrome-height) !important;
+}
+
+html[data-vector-native-chrome] :is([data-component="dialog-overlay"], [data-vector-agent-launcher-overlay]) {
   top: var(--vector-native-chrome-height) !important;
 }
 
@@ -45,4 +47,32 @@ html[data-vector-native-chrome]
   [data-slot="dialog-container"] {
   height: calc(100dvh - var(--vector-native-chrome-height)) !important;
   max-height: calc(100dvh - var(--vector-native-chrome-height)) !important;
+}
+
+/*
+ * The new design has no strip (its height is 0): what opens at the window's top right leaves the room of the buttons
+ * Windows draws there. The stage's own rows do the same in signature/frame/frame.css. !important: the banner and the
+ * dashboard bring their padding as utility classes.
+ */
+html[data-shell="signature"][data-vector-native-chrome="windows"]
+  :is(
+    [data-component="prompt-trust-banner"],
+    .vxs-runs > header,
+    [data-vxs-review="sheet"] .vxs-rv-head,
+    [data-vector-agent-dashboard-header]
+  ) {
+  padding-right: calc(12px + var(--vxs-window-right, 0px)) !important;
+}
+
+/* The banner over a hidden sidebar or a rail starts after the Mac's own buttons and the three of the frame. */
+html[data-shell="signature"]
+  [data-vxs-shell]:has([data-vxs-part="hidden-chrome"])
+  > [data-component="prompt-trust-banner"] {
+  padding-left: calc(max(12px, var(--vxs-window-left, 0px)) + 98px) !important;
+}
+
+html[data-shell="signature"][data-vector-native-chrome="macos"]
+  [data-vxs-shell]:has([data-vxs-sidebar][data-mode="rail"])
+  > [data-component="prompt-trust-banner"] {
+  padding-left: calc(var(--vxs-window-left, 0px) + 12px) !important;
 }

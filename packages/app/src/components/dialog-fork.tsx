@@ -1,89 +1,27 @@
-import { Component, createMemo } from "solid-js"
-import { useNavigate, useParams } from "@solidjs/router"
-import { useSync } from "@/context/sync"
-import { useSDK } from "@/context/sdk"
-import { usePrompt } from "@/context/prompt"
-import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useDialogContext } from "@kobalte/core/dialog"
+import { Show, type Component } from "solid-js"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { List } from "@vectordevai/ui/list"
-import { showToast } from "@/utils/toast"
-import { extractPromptFromParts } from "@/utils/prompt"
-import type { TextPart as SDKTextPart } from "@vectordevai/sdk/v2/client"
-import { base64Encode } from "@vectordevai/core/util/encode"
 import { useLanguage } from "@/context/language"
+import { useSignature } from "@/signature/flag"
+import { ForkDialog } from "@/signature/screens/session-dialogs/fork"
+import { createForkSession } from "./session/fork-session"
 
-interface ForkableMessage {
-  id: string
-  text: string
-  time: string
-}
-
-function formatTime(date: Date): string {
-  return date.toLocaleTimeString(undefined, { timeStyle: "short" })
-}
-
+/** Every opener of the fork dialog comes through here; the Signature shell draws its own. */
 export const DialogFork: Component = () => {
-  const params = useParams()
-  const navigate = useNavigate()
-  const sync = useSync()
-  const sdk = useSDK()
-  const prompt = usePrompt()
-  const dialog = useDialog()
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<ForkSession />}>
+      <ForkDialog />
+    </Show>
+  )
+}
+
+function ForkSession() {
   const language = useLanguage()
-
-  const messages = createMemo((): ForkableMessage[] => {
-    const sessionID = params.id
-    if (!sessionID) return []
-
-    const msgs = sync().data.message[sessionID] ?? []
-    const result: ForkableMessage[] = []
-
-    for (const message of msgs) {
-      if (message.role !== "user") continue
-
-      const parts = sync().data.part[message.id] ?? []
-      const textPart = parts.find((x): x is SDKTextPart => x.type === "text" && !x.synthetic && !x.ignored)
-      if (!textPart) continue
-
-      result.push({
-        id: message.id,
-        text: textPart.text.replace(/\n/g, " ").slice(0, 200),
-        time: formatTime(new Date(message.time.created)),
-      })
-    }
-
-    return result.reverse()
-  })
-
-  const handleSelect = (item: ForkableMessage | undefined) => {
-    if (!item) return
-
-    const sessionID = params.id
-    if (!sessionID) return
-
-    const parts = sync().data.part[item.id] ?? []
-    const restored = extractPromptFromParts(parts, {
-      directory: sdk().directory,
-      attachmentName: language.t("common.attachment"),
-    })
-    const dir = base64Encode(sdk().directory)
-
-    sdk()
-      .client.session.fork({ sessionID, messageID: item.id })
-      .then((forked) => {
-        if (!forked.data) {
-          showToast({ title: language.t("common.requestFailed") })
-          return
-        }
-        dialog.close()
-        prompt.set(restored, undefined, { dir, id: forked.data.id })
-        navigate(`/${dir}/session/${forked.data.id}`)
-      })
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err)
-        showToast({ title: language.t("common.requestFailed"), description: message })
-      })
-  }
+  // Its own way to close, so that it never closes another dialog opened meanwhile.
+  const dialog = useDialogContext()
+  const session = createForkSession()
 
   return (
     <Dialog title={language.t("command.session.fork")}>
@@ -92,9 +30,9 @@ export const DialogFork: Component = () => {
         search={{ placeholder: language.t("common.search.placeholder"), autofocus: true }}
         emptyMessage={language.t("dialog.fork.empty")}
         key={(x) => x.id}
-        items={messages}
+        items={session.messages}
         filterKeys={["text"]}
-        onSelect={handleSelect}
+        onSelect={(item) => void session.fork(item, dialog.close)}
       >
         {(item) => (
           <div class="w-full flex items-center gap-2">

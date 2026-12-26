@@ -6,7 +6,6 @@ import { Tabs } from "@vectordevai/ui/tabs"
 import { showToast } from "@/utils/toast"
 import { useNavigate } from "@solidjs/router"
 import { type Accessor, createEffect, createMemo, For, type JSXElement, onCleanup, Show } from "solid-js"
-import { createStore } from "solid-js/store"
 import { ServerHealthIndicator, ServerRow } from "@/components/server/server-row"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
@@ -16,6 +15,8 @@ import { type ServerHealth } from "@/utils/server-health"
 import { useGlobal } from "@/context/global"
 import { useSettings } from "@/context/settings"
 import { useMcpToggle } from "@/context/mcp"
+import { hasDoor, openDoor } from "@/signature/frame/doors"
+import { listServersByHealth, useDefaultServerKey } from "./status-servers"
 
 const pluginEmptyMessage = (value: string, file: string): JSXElement => {
   const parts = value.split(file)
@@ -27,73 +28,6 @@ const pluginEmptyMessage = (value: string, file: string): JSXElement => {
       {parts.slice(1).join(file)}
     </>
   )
-}
-
-const listServersByHealth = (
-  list: ServerConnection.Any[],
-  active: ServerConnection.Key | undefined,
-  status: Record<ServerConnection.Key, ServerHealth | undefined>,
-) => {
-  if (!list.length) return list
-  const order = new Map(list.map((url, index) => [url, index] as const))
-  const rank = (value?: ServerHealth) => {
-    if (value?.healthy === true) return 0
-    if (value?.healthy === false) return 2
-    return 1
-  }
-
-  return list.slice().sort((a, b) => {
-    if (ServerConnection.key(a) === active) return -1
-    if (ServerConnection.key(b) === active) return 1
-    const diff = rank(status[ServerConnection.key(a)]) - rank(status[ServerConnection.key(b)])
-    if (diff !== 0) return diff
-    return (order.get(a) ?? 0) - (order.get(b) ?? 0)
-  })
-}
-
-const useDefaultServerKey = (
-  get: (() => string | Promise<string | null | undefined> | null | undefined) | undefined,
-) => {
-  const [state, setState] = createStore({
-    key: undefined as ServerConnection.Key | undefined,
-    tick: 0,
-  })
-
-  createEffect(() => {
-    state.tick
-    let dead = false
-    const result = get?.()
-    if (!result) {
-      setState("key", undefined)
-      onCleanup(() => {
-        dead = true
-      })
-      return
-    }
-
-    if (result instanceof Promise) {
-      void result.then((next) => {
-        if (dead) return
-        setState("key", next ?? undefined)
-      })
-      onCleanup(() => {
-        dead = true
-      })
-      return
-    }
-
-    setState("key", ServerConnection.Key.make(result))
-    onCleanup(() => {
-      dead = true
-    })
-  })
-
-  return {
-    key: () => {
-      return state.key
-    },
-    refresh: () => setState("tick", (value) => value + 1),
-  }
 }
 
 type ServerStatusState = {
@@ -115,7 +49,13 @@ type ServerStatusItem = {
   onSelect: () => void
 }
 
-export function StatusPopoverServerBody() {
+/** Manage servers: Settings, Environment & servers in the new design (the popover closes first), else `today`. */
+const manageServers = (close: (() => void) | undefined, today?: () => void) => {
+  if (hasDoor("settings", "servers")) close?.()
+  openDoor("settings", { rest: "servers" }, today)
+}
+
+export function StatusPopoverServerBody(props: { close?: () => void }) {
   const global = useGlobal()
   const server = useServer()
   const platform = usePlatform()
@@ -157,13 +97,14 @@ export function StatusPopoverServerBody() {
         serversLabel: language.t("status.popover.tab.servers"),
         defaultLabel: language.t("common.default"),
         manageLabel: language.t("status.popover.action.manageServers"),
-        onManage: () => {
-          const run = ++dialogRun
-          void import("./dialog-select-server").then((x) => {
-            if (dialogDead || dialogRun !== run) return
-            dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
-          })
-        },
+        onManage: () =>
+          manageServers(props.close, () => {
+            const run = ++dialogRun
+            void import("./dialog-select-server").then((x) => {
+              if (dialogDead || dialogRun !== run) return
+              dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
+            })
+          }),
       }}
     />
   )
@@ -248,7 +189,7 @@ function ServerStatusList(props: { state: ServerStatusState }) {
   )
 }
 
-export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
+export function StatusPopoverBody(props: { shown: Accessor<boolean>; close?: () => void }) {
   const sync = useSync()
   const global = useGlobal()
   const server = useServer()
@@ -373,13 +314,15 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
                 <Button
                   variant="secondary"
                   class="mt-3 self-start h-8 px-3 py-1.5"
-                  onClick={() => {
-                    const run = ++dialogRun
-                    void import("./dialog-select-server").then((x) => {
-                      if (dialogDead || dialogRun !== run) return
-                      dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
+                  onClick={() =>
+                    manageServers(props.close, () => {
+                      const run = ++dialogRun
+                      void import("./dialog-select-server").then((x) => {
+                        if (dialogDead || dialogRun !== run) return
+                        dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
+                      })
                     })
-                  }}
+                  }
                 >
                   {language.t("status.popover.action.manageServers")}
                 </Button>
@@ -497,6 +440,15 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
             </div>
           </div>
         </Tabs.Content>
+
+        {/* Today's layout dropped the Servers tab above, so the new design keeps its button here. */}
+        <Show when={settings.general.newLayoutDesigns() && hasDoor("settings", "servers")}>
+          <div class="flex flex-col px-5 pb-4">
+            <Button variant="secondary" class="self-start h-8 px-3 py-1.5" onClick={() => manageServers(props.close)}>
+              {language.t("status.popover.action.manageServers")}
+            </Button>
+          </div>
+        </Show>
       </Tabs>
     </div>
   )

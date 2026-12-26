@@ -1,14 +1,18 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { Hands } from "@vectordevai/schema/hands"
 import type { ComputerPart } from "./prompt"
 
 let createPromptState: typeof import("./prompt").createPromptState
 let isPromptEqual: typeof import("./prompt").isPromptEqual
+let contextItemKey: typeof import("./prompt").contextItemKey
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // These tests exercise prompt data, without mounting a router or the surrounding application providers.
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useNavigate: () => () => undefined,
     useParams: () => ({}),
     useLocation: () => ({}),
@@ -17,7 +21,8 @@ beforeAll(async () => {
   const prompt = await import("./prompt")
   createPromptState = prompt.createPromptState
   isPromptEqual = prompt.isPromptEqual
-})
+  contextItemKey = prompt.contextItemKey
+}
 
 const feature = (): ComputerPart => ({
   type: "computer",
@@ -87,5 +92,27 @@ describe("computer prompt parts", () => {
       expect(isPromptEqual(prompt.current(), [...prompt.current()])).toBe(true)
       dispose()
     })
+  })
+})
+
+describe("contextItemKey", () => {
+  test("the same lines are asked to be redone once, beside other lines and a comment on them", () => {
+    const selection = { startLine: 3, startChar: 0, endLine: 3, endChar: 0 }
+    const redo = { type: "file" as const, path: "a.ts", selection, comment: "Redo this part", diff: "-a\n+b" }
+    expect(contextItemKey({ ...redo })).toBe(contextItemKey(redo))
+    expect(contextItemKey({ ...redo, diff: "-a" })).not.toBe(contextItemKey(redo))
+    expect(contextItemKey({ ...redo, diff: undefined })).not.toBe(contextItemKey(redo))
+  })
+
+  test("a comment on a step of the plan keeps its key when the step gets another number", () => {
+    const comment = (step: string, number: number) => ({
+      type: "file" as const,
+      path: `Plan · Step ${number}`,
+      comment: "Say it shorter",
+      commentID: `plan-${step}`,
+      plan: { step, number, title: "Show a note" },
+    })
+    expect(contextItemKey(comment("note", 1))).toBe(contextItemKey(comment("note", 3)))
+    expect(contextItemKey(comment("note", 3))).not.toBe(contextItemKey(comment("tests", 3)))
   })
 })

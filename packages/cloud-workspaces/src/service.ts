@@ -244,7 +244,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions) {
         all: [
           {
             id: "vector-cloud",
-            name: "Vector Cloud",
+            name: "Vector",
             models: { [options.model.id]: { id: options.model.id, name: options.model.name } },
           },
         ],

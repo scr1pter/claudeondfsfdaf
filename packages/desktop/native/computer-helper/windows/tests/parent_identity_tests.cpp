@@ -16,7 +16,7 @@ ParentEvidence fixture() {
   value.parent_token.integrity = SECURITY_MANDATORY_MEDIUM_RID;
   value.parent_token.elevated = false; value.parent_token.ui_access = false; value.parent_token.app_container = false;
   value.helper_token = value.parent_token;
-  value.parent_image.path = L"C:\\Vector\\vector-desktop.exe";
+  value.parent_image.path = L"C:\\Vector\\Vector.exe";
   value.helper_image.path = L"C:\\Vector\\resources\\computer\\vector-computer.exe";
   for (auto* image : {&value.parent_image, &value.helper_image}) {
     image->volume = 10; image->id[0] = 1; image->size = 1024; image->created = 99; image->modified = 100;
@@ -51,9 +51,10 @@ void parent_identity_tests() {
     changed.parent_image.path = L"C:\\Vector\\" + std::wstring(channel.windowsExecutable.begin(), channel.windowsExecutable.end());
     require(parent_evidence_allowed(changed), "parent.all-generated-channel-paths");
   }
-  for (const auto path : {L"C:\\Elsewhere\\vector-desktop.exe", L"C:\\Vector2\\vector-desktop.exe",
-                         L"C:\\Vector\\sub\\vector-desktop.exe", L"C:\\Vector\\explorer.exe",
-                         L"C:\\Vector\\..\\Vector\\vector-desktop.exe", L"\\\\server\\Vector\\vector-desktop.exe"}) {
+  for (const auto path : {L"C:\\Elsewhere\\Vector.exe", L"C:\\Vector2\\Vector.exe",
+                         L"C:\\Vector\\sub\\Vector.exe", L"C:\\Vector\\explorer.exe",
+                         L"C:\\Vector\\..\\Vector\\Vector.exe", L"\\\\server\\Vector\\Vector.exe",
+                         L"C:\\Vector\\vector-desktop.exe", L"C:\\Vector\\Vector Beta.exe"}) {
     auto changed = value; changed.parent_image.path = path;
     require(!parent_evidence_allowed(changed), "parent.basename-never-authorizes");
   }

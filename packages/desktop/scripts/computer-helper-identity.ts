@@ -8,7 +8,7 @@ import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
 import { Hands } from "@vectordevai/schema/hands"
 import { PositiveInt } from "@vectordevai/schema/schema"
-import { APP_IDS, EXECUTABLE_NAMES } from "./channel-ids"
+import { APP_IDS, WINDOWS_EXECUTABLE_NAMES } from "./channel-ids"
 
 /**
  * Vector Hands' shared helper inputs (build contract section 2.11, C1).
@@ -62,7 +62,7 @@ export function renderBlocklist() {
       wildcard: "a pattern ending in * matches by prefix",
       macos: "the identity's bundleId against macos",
       windows:
-        "windowClass first when the window's class is known, then aumid for an aumid identity or binary (the original file name from the signed image) for an exe identity",
+        "windowClass first when the window's class is known, then aumid for an aumid identity or binary (the original file name from the signed image) for an exe identity. A never entry's binary also matches the signed name and the file's name on disk without .exe and .mui",
     },
     never,
     noAlways: [...ComputerApps.NO_ALWAYS],
@@ -71,7 +71,7 @@ export function renderBlocklist() {
     rules: [
       {
         id: "never",
-        rule: "The first entry, in order, whose patterns match the identity decides when its category is in never.",
+        rule: "The first entry, in order, whose patterns match the identity decides when its category is in never; then, on Windows, the first never entry named by the signed name or the file's name.",
       },
       {
         id: "child-shell",
@@ -82,7 +82,10 @@ export function renderBlocklist() {
         id: "system",
         rule: "A system identity (an OS platform binary) is security unless it matches a benign-system or default-blocked entry. A macOS benign-system entry matches only an identity with apple: true.",
       },
-      { id: "listed", rule: "Otherwise the first matching entry's category, else general." },
+      {
+        id: "listed",
+        rule: "Otherwise the first matching entry's category; for a Windows exe without a readable signed name, the first entry named by the file's name; else general. A file's name never makes an exception to an earlier rule.",
+      },
       {
         id: "enforce",
         rule: "Helpers refuse every target whose category is in never with protected, whatever the session approved. Default-blocked entries are the desktop's verdict: a helper never refuses an app only because it is default-blocked, since the user can unblock it.",
@@ -180,7 +183,7 @@ function requireConsistent(identity: Identity) {
   if (Object.values(APP_IDS).toSorted().join() !== [...ComputerApps.VECTOR_APP_IDS].toSorted().join())
     throw new Error("The desktop channel ids differ from ComputerApps.VECTOR_APP_IDS")
   const binaries: readonly string[] = ComputerApps.VECTOR_WINDOWS_BINARIES
-  const executables = [...Object.values(EXECUTABLE_NAMES).map((name) => `${name}.exe`), identity.windows.executable]
+  const executables = [...Object.values(WINDOWS_EXECUTABLE_NAMES).map((name) => `${name}.exe`), identity.windows.executable]
   const missing = executables.filter((name) => !binaries.includes(name))
   if (missing.length) throw new Error(`ComputerApps.VECTOR_WINDOWS_BINARIES lacks ${missing.join(", ")}`)
   if (identity.bundleIdSuffix !== ComputerApps.HELPER_SUFFIX)
@@ -199,7 +202,7 @@ function requireConsistent(identity: Identity) {
       helperBundleId: Hands.helperBundleId(APP_IDS[channel]),
       helperName,
       electronHelperIds: ComputerApps.ELECTRON_HELPER_SUFFIXES.map((suffix) => `${APP_IDS[channel]}.${suffix}`),
-      windowsExecutable: `${EXECUTABLE_NAMES[channel]}.exe`,
+      windowsExecutable: `${WINDOWS_EXECUTABLE_NAMES[channel]}.exe`,
     }
   })
 }

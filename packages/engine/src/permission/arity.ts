@@ -1,12 +1,71 @@
 export function prefix(tokens: string[]) {
   for (let len = tokens.length; len > 0; len--) {
     const prefix = tokens.slice(0, len).join(" ")
-    const arity = ARITY[prefix]
-    if (arity !== undefined) return tokens.slice(0, arity)
+    if (Object.hasOwn(ARITY, prefix)) return tokens.slice(0, ARITY[prefix])
   }
   if (tokens.length === 0) return []
   return tokens.slice(0, 1)
 }
+
+/**
+ * What "Allow always" saves for a command: its name with any arguments, for the few commands below. It counts only while
+ * all they name lies in the folder (tool/shell.ts). Any other command is saved as written (undefined here). The
+ * dictionary further down names commands for people to read; it says nothing about what their options do, so it has no
+ * part in this.
+ */
+export function always(tokens: string[], ps = false) {
+  const name = [tokens.slice(0, 1), tokens.slice(0, 2)].map((words) => words.join(" ")).find((words) => ANY.has(words))
+  if (name) return `${name} *`
+  return ps && CMDLETS.has(tokens[0]?.toLowerCase() ?? "") ? `${tokens[0]} *` : undefined
+}
+
+// Commands that only print, whatever their arguments: no option or word of theirs runs another program, loads code or
+// settings from a file, or writes a file. Look up every option of a command before it is added here.
+export const ANY = new Set([
+  "basename",
+  "cat",
+  "cut",
+  "dirname",
+  "echo",
+  "git rev-parse",
+  "git status",
+  "grep",
+  "head",
+  "ls",
+  "pwd",
+  "sleep",
+  "tail",
+  "tr",
+  "wc",
+  "which",
+])
+
+// The same for PowerShell's cmdlets, whose names have no upper and lower case. None of these takes a script block.
+export const CMDLETS = new Set([
+  "get-childitem",
+  "get-content",
+  "get-location",
+  "select-string",
+  "test-path",
+  "write-host",
+  "write-output",
+])
+
+// Those of both lists that open no file, so it does not matter what their words name.
+export const NAMES_NO_FILE = new Set([
+  "basename",
+  "dirname",
+  "echo",
+  "get-location",
+  "git rev-parse",
+  "git status",
+  "pwd",
+  "sleep",
+  "tr",
+  "which",
+  "write-host",
+  "write-output",
+])
 
 /* Generated with following prompt:
 You are generating a dictionary of command-prefix arities for bash-style commands.

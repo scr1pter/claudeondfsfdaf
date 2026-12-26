@@ -1,4 +1,5 @@
 import { ComputerPrivacy } from "../computer-privacy"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { SessionV2 } from "@vectordevai/core/session"
 import { Catalog } from "@vectordevai/core/catalog"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -6,9 +7,12 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-choice"
 import { freeModelDataPolicy, isFreeModelRef } from "@vectordevai/core/free-model-catalog"
 import { FreeModels } from "@vectordevai/core/free-models"
+import { EgressAttribution } from "@vectordevai/core/local-mode/attribution"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Location } from "@vectordevai/core/location"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "../request-owner"
 import { SessionAudienceHttp } from "../session-audience"
@@ -105,15 +109,25 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     })
     const refuseHeld = Effect.fn("SessionHttpApi.refuseHeld")(function* (sessionID: SessionV2.ID) {
       const refusal = yield* heldRefusal(sessionID)
-      if (refusal) return yield* new ForbiddenError({ message: refusal.message })
+      if (refusal) {
+        // Its line on the network log while zero data retention is on. No model was chosen yet, so it names no place.
+        EgressAttribution.run({ sessionID }, () =>
+          Egress.refused({ source: "cloud-inference", method: "POST" }, { reason: refusal.message }),
+        )
+        return yield* new ForbiddenError({ message: refusal.message })
+      }
+      const planning = yield* PlanHold.refusal(database.db, sessionID)
+      if (planning) return yield* new ForbiddenError({ message: planning })
     })
     // A share link stores the conversation on Vector's servers, so a session zero data retention holds is not shared.
     // A review session's own policy leaves sharing as it was, but a review that has sent under zero data retention
     // carries its mark, which holds it like any other session (PublicSessionShare.zdrHeld).
     const refuseHeldShare = Effect.fn("SessionHttpApi.refuseHeldShare")(function* (sessionID: SessionV2.ID) {
       const refusal = yield* heldRefusal(sessionID)
-      if ((refusal && !refusal.review) || (yield* PublicSessionShare.zdrHeld(database.db, sessionID)))
+      if ((refusal && !refusal.review) || (yield* PublicSessionShare.zdrHeld(database.db, sessionID))) {
+        PublicSessionShare.refusedShare(sessionID)
         return yield* new ForbiddenError({ message: ZdrCopy.SHARE })
+      }
     })
 
     // Whether the principal may open a session by its ID; a session that cannot be read is never allowed.
@@ -151,6 +165,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           return {
             data: yield* session.sharePreview(ctx.params.sessionID, {
               includeScreenshots: ctx.query.includeScreenshots === "true",
+              untilMessageID: ctx.query.untilMessageID,
             }),
           }
         }),
@@ -385,12 +400,21 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             const current = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
             yield* pluginsLoaded
             const catalog = yield* Effect.serviceOption(Catalog.Service)
+            const agents = yield* Effect.serviceOption(AgentV2.Service)
+            // The agent the prompt names answers it, else the session's own: one of them may have a model of its own.
+            const answers = Effect.fnUntraced(function* (own: string | undefined) {
+              if (Option.isNone(agents)) return
+              const named = yield* agents.value.select(ctx.payload.prompt.agent ?? own)
+              return named.info ?? (yield* agents.value.select(own)).info
+            })
             if (Option.isSome(current))
               yield* refuseTrainingFreeModel(
                 Option.isSome(catalog)
-                  ? yield* SessionRunnerModel.select(catalog.value, current.value).pipe(
-                      Effect.orElseSucceed(() => current.value.model),
-                    )
+                  ? yield* SessionRunnerModel.select(
+                      catalog.value,
+                      current.value,
+                      yield* answers(current.value.agent),
+                    ).pipe(Effect.orElseSucceed(() => current.value.model))
                   : current.value.model,
               )
           }

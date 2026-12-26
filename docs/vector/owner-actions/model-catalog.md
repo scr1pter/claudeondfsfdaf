@@ -1,5 +1,19 @@
 # Owner action: Vector model catalog and provider artwork
 
+## Cloudflare's gateway (25 December 2026)
+
+Models of Cloudflare's gateway are asked through the gateway, whoever makes them, so a prepared catalog no longer names
+a maker's own SDK for 36 of them. The committed mirror is written that way: SHA-256
+`af44d0714e52b0c0dfe569ec5976fb8335abed5aa1890c73d9948c75d029004c`. Nothing else in it changed. A release checks
+that vectordev.ai/models serves the catalog it prepares, so the site has to serve this file first.
+
+## Codium lists match the pricing page (23 December 2026)
+
+The Codium lineup below is superseded: Kimi is no longer offered, and Terra, Grok, Astra, Fable, Opus and Sonnet are on
+the lists (`../build/codium-tiers-v3-changes.md` §9). The public model catalog is unchanged: it still describes Kimi,
+which people can use with their own key, and it has no OpenRouter entry for GPT-6.1 Terra yet. Terra needs one before it
+can be served.
+
 ## Codium restoration merged (4 November 2026)
 
 On 4 November the owner asked for the four restored Codium models to reach main. The Codium lineup is GPT-6.1 Sol,

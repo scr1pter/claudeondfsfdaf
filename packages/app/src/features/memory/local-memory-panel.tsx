@@ -1,7 +1,8 @@
 import { onCleanup, onMount, Show } from "solid-js"
 import { createLocalMemoryEditor, type LocalMemoryApi } from "./local-memory-editor"
 
-function api(): LocalMemoryApi | undefined {
+/** The desktop app's bridge to this computer's memory file; undefined on the web. */
+export function localMemoryApi(): LocalMemoryApi | undefined {
   return (globalThis.window as unknown as { api?: { localMemory?: LocalMemoryApi } } | undefined)?.api?.localMemory
 }
 
@@ -14,11 +15,17 @@ export function formatBytes(bytes: number) {
 // Local memory is the feature most likely to make someone uneasy, so this panel
 // shows exactly what is stored, where it lives on disk, and offers a real
 // delete rather than a toggle that merely stops reading it.
-export function LocalMemoryPanel() {
-  const editor = createLocalMemoryEditor(api)
+export function LocalMemoryPanel(props: {
+  /** The file was saved or erased, so the list beside it is read again, and Vector's own copy of it with that. */
+  onChanged?: () => void
+}) {
+  const editor = createLocalMemoryEditor(localMemoryApi)
 
-  onMount(() => void editor.refresh())
-  onCleanup(editor.cancelEdit)
+  onMount(() => {
+    void editor.refresh()
+    void editor.resume()
+  })
+  onCleanup(editor.leave)
 
   return (
     <div class="settings-v2-card settings-v2-card--wide">
@@ -27,9 +34,9 @@ export function LocalMemoryPanel() {
           <h3 class="settings-v2-card-title">Your memory file</h3>
           <p class="settings-v2-card-description">
             Write durable facts about how you work and Vector carries them across every repository. It is a plain
-            Markdown file stored only on this computer. Vector sends up to about 800 tokens of it with each work request to
-            the model provider you selected, and the rest only when it is relevant. Never to an invited guest's session
-            or a model that may train on prompts.
+            Markdown file stored only on this computer. Vector sends up to about 800 tokens of it with each work request
+            to the model provider you selected, and the rest only when it is relevant. Never to a model that may train
+            on prompts.
           </p>
         </div>
       </div>
@@ -37,7 +44,9 @@ export function LocalMemoryPanel() {
       <div class="settings-v2-card-body">
         <Show
           when={!editor.unavailable()}
-          fallback={<p class="settings-v2-card-description">Your memory file can be edited in the Vector desktop app.</p>}
+          fallback={
+            <p class="settings-v2-card-description">Your memory file can be edited in the Vector desktop app.</p>
+          }
         >
           <div class="rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-3 py-2.5">
             <Show
@@ -83,7 +92,7 @@ export function LocalMemoryPanel() {
                   type="button"
                   disabled={editor.busy() || !editor.draft().trim()}
                   class="rounded-[6px] bg-[color:var(--vx-purple)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
-                  onClick={() => void editor.save()}
+                  onClick={() => void editor.save().then(() => props.onChanged?.())}
                 >
                   {editor.busy() ? "Saving…" : "Save memory"}
                 </button>
@@ -99,7 +108,7 @@ export function LocalMemoryPanel() {
             </div>
           </Show>
 
-          <Show when={!editor.editing() && editor.state()?.exists && editor.state()!.content}>
+          <Show when={(!editor.editing() || editor.conflict()) && editor.state()?.exists && editor.state()!.content}>
             <details class="rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)]">
               <summary class="cursor-pointer px-3 py-2 text-[12px] text-white/65">
                 Show everything Vector remembers
@@ -141,7 +150,7 @@ export function LocalMemoryPanel() {
                   type="button"
                   disabled={editor.busy()}
                   class="rounded-[6px] bg-rose-500/85 px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
-                  onClick={() => void editor.clear()}
+                  onClick={() => void editor.clear().then(() => props.onChanged?.())}
                 >
                   {editor.busy() ? "Erasing…" : "Erase everything"}
                 </button>

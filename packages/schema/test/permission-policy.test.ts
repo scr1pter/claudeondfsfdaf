@@ -71,7 +71,7 @@ test("auto-accept never answers a terminal the agent did not open, nor a termina
   expect(PermissionPolicy.canAlwaysApprove(PermissionPolicy.TERMINAL_UNSANDBOXED, platform, platform)).toBe(false)
 })
 
-// Connected tools' cloud hand-off (CW-23): sending code or a screen to a Vector cloud service asks every time, so no
+// Connected tools' cloud hand-off (CW-23): sending code or a screen to Vector's servers asks every time, so no
 // saved "Always allow", rule or client auto-accept answers it, whatever `always` and the patterns say.
 test("connect_cloud always asks and can never be approved for good", () => {
   expect(PermissionPolicy.requiresApproval("connect_cloud")).toBe(true)
@@ -86,4 +86,51 @@ test("connect_cloud always asks and can never be approved for good", () => {
     expect(PermissionPolicy.canAutoApprove(permission, ["vectorscope.review"], ["vectorscope.review"])).toBe(true)
     expect(PermissionPolicy.canAlwaysApprove(permission, ["vectorscope.review"], ["vectorscope.review"])).toBe(true)
   }
+})
+
+test("readable spells out what would hide or reorder text and leaves the rest", () => {
+  expect(PermissionPolicy.readable("git status\n\tls -la 'ünïcödé 日本 🙂'")).toBe(
+    "git status\n\tls -la 'ünïcödé 日本 🙂'",
+  )
+  expect(PermissionPolicy.readable("⚠\uFE0F ok 👩🏽\u200D💻 ❤\uFE0F")).toBe("⚠\uFE0F ok 👩🏽\u200D💻 ❤\uFE0F")
+  expect(PermissionPolicy.readable("rm 1\uFE0F a\u200D💻")).toBe("rm 1\\u{fe0f} a\\u{200d}💻")
+  expect(PermissionPolicy.readable("a\u202Eb\u2066c\u200Bd\u200Fe\u0000f\u001Bg\rh\u2028i\u3164j\u{E0041}k")).toBe(
+    "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{200f}e\\u{0}f\\u{1b}g\\u{d}h\\u{2028}i\\u{3164}j\\u{e0041}k",
+  )
+})
+
+test("a command's question shows the whole line and where it runs, not only what its rules match", () => {
+  const patterns = ["git status", "touch f"]
+  const line = "git status && touch f > g"
+  expect(PermissionPolicy.asked({ permission: "bash", patterns })).toEqual(patterns)
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: ` ${line}\n` } })).toEqual([line])
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: "" } })).toEqual(patterns)
+  const metadata = { command: " cd src && touch g ", workdir: "app" }
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata })).toEqual(["(in app) cd src && touch g"])
+  // No line reads like another one in another folder.
+  const here = { command: "npm test # (in app)" }
+  const there = { command: "npm test #", workdir: "app" }
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: here })).not.toEqual(
+    PermissionPolicy.asked({ permission: "bash", patterns, metadata: there }),
+  )
+  expect(PermissionPolicy.asked({ permission: "edit", patterns, metadata })).toEqual(patterns)
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { exact: line } })).toEqual([line])
+  expect(PermissionPolicy.asked({ permission: "edit", patterns: ["g"], metadata: { exact: line } })).toEqual(["g"])
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line } })).toBeUndefined()
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line, exact: line } })).toBe(line)
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata })).toBe("(in app) cd src && touch g")
+  expect(PermissionPolicy.whole({ permission: "edit", patterns, metadata })).toBeUndefined()
+  // The mark that makes the engine ask afresh is not part of a command. Another tool's own words stay as they are.
+  const marked = [`${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`, "git status"]
+  expect(PermissionPolicy.asked({ permission: "bash", patterns: marked, metadata: { exact: line } })).toEqual([line])
+  expect(PermissionPolicy.asked({ permission: "bash", patterns: marked })).toEqual(["git status"])
+  expect(PermissionPolicy.asked({ permission: "grep", patterns: marked })).toEqual(marked)
+})
+
+test("reads the link a read question names", () => {
+  const link = { name: "notes.txt", target: ".env" }
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: { link } })).toEqual(link)
+  expect(PermissionPolicy.readLink({ permission: "bash", metadata: { link } })).toBeUndefined()
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: { link: { name: "notes.txt" } } })).toBeUndefined()
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: {} })).toBeUndefined()
 })

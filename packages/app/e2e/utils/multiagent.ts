@@ -264,7 +264,9 @@ export function submitButton(page: Page) {
 
 /** A toast, in either layout's toast region. */
 export function toast(page: Page, text: string | RegExp) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"]').filter({ hasText: text })
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: text })
 }
 
 /** Opens Background tasks from the session header. */
@@ -277,9 +279,31 @@ export async function openTasks(page: Page) {
 
 /** A card in the pane, by its title. */
 export function card(panel: Locator, title: string) {
-  return panel.locator("article.vector-bg-tasks-card").filter({
-    has: panel.page().locator(".vector-bg-tasks-card-title, .vector-bg-tasks-card-heading", { hasText: title }),
-  })
+  return panel.getByRole("article", { name: title })
+}
+
+/**
+ * Shows the agents of a card's first phase, with their details and actions. The old design opens a phase that is
+ * running or waits for an answer by itself; the new one keeps every phase closed.
+ */
+export async function showAgents(item: Locator) {
+  // A card with one agent has no phase name in the new design, so the button is found by the part it opens.
+  const phase = item.locator('button[aria-controls$="-body"]').first()
+  if ((await phase.getAttribute("aria-expanded")) !== "true") await phase.click()
+}
+
+/** The rows of the agents that show, in a card or in the whole pane; each has its state in `data-status`. */
+export function agentRows(scope: Locator) {
+  return scope.getByRole("row").filter({ has: scope.page().getByRole("button", { name: /^Open / }) })
+}
+
+/** Presses a worktree's Merge or Discard and, once it could be read, what it asks: a quicker press does not count. */
+export async function confirm(worktree: Locator, name: "Merge" | "Discard") {
+  await worktree.getByRole("button", { name, exact: true }).click()
+  const asks = worktree.getByRole("button", { name: `Confirm ${name.toLowerCase()}`, exact: true })
+  await expect(asks).toBeVisible()
+  await worktree.page().waitForTimeout(500)
+  await asks.click()
 }
 
 /** Opens a finished card and its first phase, so its agents' details show. */
@@ -287,9 +311,8 @@ export async function openFinished(panel: Locator, title: string) {
   const finished = panel.getByRole("button", { name: /^Finished \d+$/ })
   if ((await finished.getAttribute("aria-expanded")) !== "true") await finished.click()
   const item = card(panel, title)
-  const toggle = item.locator(".vector-bg-tasks-card-toggle")
+  const toggle = item.getByRole("heading", { level: 4 }).getByRole("button")
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
-  const phase = item.locator(".vector-bg-tasks-phase-toggle").first()
-  if ((await phase.getAttribute("aria-expanded")) !== "true") await phase.click()
+  await showAgents(item)
   return item
 }

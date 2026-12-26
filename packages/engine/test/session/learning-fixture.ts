@@ -89,6 +89,7 @@ const mcp = Layer.mock(MCP.Service, {
   instructions: () => Effect.succeed([]),
   tools: () => Effect.succeed({}),
   cloudTools: () => Effect.succeed({}),
+  readers: () => Effect.succeed(new Set<string>()),
   prompts: () => Effect.succeed({}),
   resources: () => Effect.succeed({}),
   resourceTemplates: () => Effect.succeed({}),

@@ -129,7 +129,8 @@ final class EventTapMonitor {
     private var epoch: UUID?
     private var configuration = UUID()
     private var chord: EventTapChord?
-    private var baseline: CGPoint?
+    /// Where the pointer was when Vector began to work or last placed it, and where it was last.
+    private var pointer: (anchor: CGPoint, last: CGPoint)?
     /// An up is consumed only after this source's actual down was consumed. A fresh nonrepeat down ends
     /// any previous press from that source; disabling a tap also loses continuity and retires these records.
     private var consumedEscape: [pid_t: UInt64] = [:]
@@ -140,6 +141,12 @@ final class EventTapMonitor {
          backend: EventTapBackend? = nil, ownPID: pid_t = getpid(), tag: Int64 = InputNative.eventTag) {
         self.session = session; self.input = input; self.stop = stop; statusChanged = status
         self.backend = backend ?? .system; self.ownPID = ownPID; self.tag = tag
+    }
+
+    /// What this helper is built to do, never whether the tap works now: desktop main keeps its first hello, which
+    /// can come before Accessibility is granted. The live `input_detection` event stays the proof before each step.
+    func features() -> [String: Bool] {
+        ["userInput.detect": true, "stop.esc": true, "stop.chord": true]
     }
 
     func start() {
@@ -161,7 +168,7 @@ final class EventTapMonitor {
         chord = nil; bindingReady = false
         latest = EventTapStatus(generation: latest.generation, installed: latest.installed, enabled: latest.enabled,
             bindingReady: false, bindingEpoch: epoch)
-        if changed { baseline = nil; consumedEscape.removeAll(); escapeSequence &+= 1 }
+        if changed { pointer = nil; consumedEscape.removeAll(); escapeSequence &+= 1 }
         lock.unlock()
         backend.execute { [weak self] in
             guard let self else { return }
@@ -173,7 +180,7 @@ final class EventTapMonitor {
             self.chord = binding; self.bindingReady = current == nil || binding != nil
             self.latest = EventTapStatus(generation: self.latest.generation, installed: self.latest.installed, enabled: self.latest.enabled,
                 bindingReady: self.bindingReady, bindingEpoch: self.epoch)
-            if changed, let point, Self.finite(point) { self.baseline = point }
+            if changed, let point, Self.finite(point) { self.pointer = (anchor: point, last: point) }
             let value = self.latest
             self.lock.unlock(); self.statusChanged(value)
         }
@@ -214,7 +221,7 @@ final class EventTapMonitor {
     func close() {
         lock.lock()
         guard !closed else { lock.unlock(); return }
-        closed = true; configuration = UUID(); chord = nil; baseline = nil; bindingReady = false; consumedEscape.removeAll(); escapeSequence &+= 1
+        closed = true; configuration = UUID(); chord = nil; pointer = nil; bindingReady = false; consumedEscape.removeAll(); escapeSequence &+= 1
         latest = EventTapStatus(generation: latest.generation &+ 1, installed: false, enabled: false, bindingReady: false)
         let value = latest; lock.unlock()
         backend.close(); statusChanged(value)
@@ -224,7 +231,7 @@ final class EventTapMonitor {
         lock.lock()
         guard !closed, value.generation >= latest.generation else { lock.unlock(); return }
         if value.generation != latest.generation || !value.installed || !value.enabled {
-            consumedEscape.removeAll(); escapeSequence &+= 1; baseline = nil
+            consumedEscape.removeAll(); escapeSequence &+= 1; pointer = nil
         }
         let observed = EventTapStatus(generation: value.generation, installed: value.installed, enabled: value.enabled,
             challenge: value.challenge, bindingReady: bindingReady, bindingEpoch: epoch)
@@ -238,7 +245,7 @@ final class EventTapMonitor {
         guard !closed, started else { lock.unlock(); return false }
         let own = sample.sourcePID == ownPID && sample.tag == tag
         if own {
-            if sample.kind == .pointer || sample.kind == .click, let point = sample.point, Self.finite(point) { baseline = point }
+            if sample.kind == .pointer || sample.kind == .click, let point = sample.point, Self.finite(point) { pointer = (anchor: point, last: point) }
             lock.unlock(); return false
         }
         guard latest.installed, latest.enabled else { lock.unlock(); return false }
@@ -256,6 +263,7 @@ final class EventTapMonitor {
         }
         lock.unlock()
         guard let current = session() else { return false }
+        let working = current.mode == "foreground" && current.escStops && !current.paused
         lock.lock()
         guard !closed else { lock.unlock(); return false }
         let matches = epoch == current.observationEpoch
@@ -264,13 +272,18 @@ final class EventTapMonitor {
         var dx: Double?, dy: Double?
         if matches, sample.kind == .pointer {
             if let point = sample.point, Self.finite(point) {
-                if let previous = baseline { dx = Double(point.x - previous.x); dy = Double(point.y - previous.y) }
-                baseline = point
-            } else { baseline = nil }
-        } else if matches, sample.kind == .click, let point = sample.point, Self.finite(point) { baseline = point }
+                if let from = pointer {
+                    let step = (x: Double(point.x - from.last.x), y: Double(point.y - from.last.y))
+                    let way = (x: Double(point.x - from.anchor.x), y: Double(point.y - from.anchor.y))
+                    // One step, or else the way from the anchor: a slow hand takes over too.
+                    let moved = hypot(step.x, step.y) >= 8 ? step : way
+                    dx = moved.x; dy = moved.y
+                }
+                pointer = (anchor: working ? pointer?.anchor ?? point : point, last: point)
+            } else { pointer = nil }
+        } else if matches, sample.kind == .click, let point = sample.point, Self.finite(point) { pointer = (anchor: point, last: point) }
         lock.unlock()
 
-        let working = current.mode == "foreground" && current.escStops && !current.paused
         if sample.kind == .keyDown {
             // Refresh the actual TIS witness only for a potential stop key; ordinary callback work has no
             // layout lookup, AX call, app lookup, content read or key logging.

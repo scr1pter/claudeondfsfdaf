@@ -13,6 +13,8 @@ import {
   type TaskActionsClient,
 } from "./background-tasks"
 import { backgroundTasksPane, loadLayout } from "./background-tasks-state"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 const V1 = "vector.backgroundTasks.pane.v1"
 const V2 = "vector.backgroundTasks.pane.v2"
@@ -20,11 +22,25 @@ const V2 = "vector.backgroundTasks.pane.v2"
 beforeEach(() => {
   localStorage.removeItem(V1)
   localStorage.removeItem(V2)
+  // Today's design, unless a test says otherwise.
+  localStorage.setItem(SIGNATURE_MIRROR_KEY, "0")
 })
 
 describe("background tasks layout", () => {
   test("floats by default", () => {
     expect(loadLayout()).toEqual({ open: false, floating: true, expanded: false })
+  })
+
+  test("the new design docks a pane nobody has opened yet, and keeps a floating choice", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    expect(loadLayout()).toEqual({ open: false, floating: false, expanded: false })
+    backgroundTasksPane.toggle()
+    expect(loadLayout()).toEqual({ open: true, floating: false, expanded: false })
+    backgroundTasksPane.setFloating(true)
+    backgroundTasksPane.close()
+    backgroundTasksPane.open()
+    expect(backgroundTasksPane.floating()).toBe(true)
+    backgroundTasksPane.close()
   })
 
   test("keeps a docked choice saved under v2", () => {
@@ -98,7 +114,11 @@ function httpError(status: number, body: unknown) {
   return new Error(`refused ${status}`, { cause: { status, body } })
 }
 
-function fakeClient(answers: Record<string, (parameters: Record<string, unknown>) => unknown>) {
+/** `zdr`: whether zero data retention is on; undefined when the engine does not say. */
+function fakeClient(
+  answers: Record<string, (parameters: Record<string, unknown>) => unknown>,
+  zdr: { enabled?: boolean } = { enabled: false },
+) {
   const calls: Call[] = []
   const method = (name: string) => async (parameters: Record<string, unknown>, options?: unknown) => {
     calls.push({ method: name, parameters, options })
@@ -107,7 +127,10 @@ function fakeClient(answers: Record<string, (parameters: Record<string, unknown>
     return answer
   }
   const client = {
+    global: { health: async () => ({}) },
+    zdr: { get: async () => ({ data: { ...zdr, models: [], held: [] }, response: new Response() }) },
     experimental: {
+      capabilities: { get: async () => ({ response: new Response(null, { status: 500 }) }) },
       session: { background: method("session.background") },
       task: {
         background: method("task.background"),
@@ -210,6 +233,25 @@ describe("resume", () => {
     const outcome = await resumeRequest({ client: fake.client, sessionID: "ses_root", taskIDs: ["ses_a", "ses_b"] })
     expect(outcome).toMatchObject({ requested: 2, missing: ["ses_b"] })
     expect(outcome.resumed.map((task) => task.id)).toEqual(["ses_a"])
+  })
+
+  test("nothing goes back to a model while the engine does not say whether zero data retention is on", async () => {
+    const answers = {
+      "task.resume": () => ({ data: { tasks: [info("ses_a")] } }),
+      "workflow.resume": () => ({ data: { runID: "ses_run" } }),
+    }
+    const unknown = fakeClient(answers, {})
+    const outcome = await resumeRequest({ client: unknown.client, sessionID: "ses_root", taskIDs: ["ses_a"] })
+    expect(outcome).toMatchObject({ resumed: [], missing: ["ses_a"] })
+    expect(outcome.error).toEqual(new Error(ZDR_UNKNOWN))
+    await expect(resumeRunRequest({ client: unknown.client, sessionID: "ses_root", runID: "ses_run" })).rejects.toThrow(
+      ZDR_UNKNOWN,
+    )
+    expect(unknown.calls).toEqual([])
+    // On, the engine itself runs only the models it allows.
+    const on = fakeClient(answers, { enabled: true })
+    await resumeRequest({ client: on.client, sessionID: "ses_root", taskIDs: ["ses_a"] })
+    expect(on.calls).toHaveLength(1)
   })
 
   test("Continue with this message is route 3 with one ID and the text", async () => {

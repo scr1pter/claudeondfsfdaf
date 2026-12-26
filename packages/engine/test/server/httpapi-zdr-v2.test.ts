@@ -147,7 +147,7 @@ const project = Effect.gen(function* () {
         .where(eq(SessionInputTable.session_id, sessionID))
         .all()
     })
-  return { llm, at, create, mark, runs, inputs }
+  return { llm, directory, at, create, mark, runs, inputs }
 })
 
 describe("the V2 session API under zero data retention", () => {
@@ -200,6 +200,65 @@ describe("the V2 session API under zero data retention", () => {
       })
       expect(admitted.status).toBe(200)
       expect(yield* desktop.inputs(plain)).toHaveLength(1)
+      expect(yield* desktop.llm.calls).toBe(0)
+    }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
+  )
+
+  it.live("what works for a conversation that sent under it is held as that one is, once it is turned off", () =>
+    Effect.gen(function* () {
+      const desktop = yield* project
+      const chat = yield* desktop.create()
+      // A coordinated run's planner, as the desktop creates it: on the V2 API, as a child of the chat.
+      const planner = (parentID?: SessionID) =>
+        send(desktop.at("/api/session"), {
+          location: { directory: desktop.directory },
+          title: "Swarm planner",
+          internal: "swarm.planner",
+          ...(parentID ? { parentID } : {}),
+        }).pipe(
+          Effect.flatMap((response) => response.json),
+          Effect.map((json) => SessionID.make((json as { data: { id: string } }).data.id)),
+        )
+      // An agent in a workspace of its own, as the desktop creates it: no child, but it names the chat it works for.
+      const lane = (parentSessionId?: SessionID) =>
+        desktop.create({
+          title: "Agent",
+          metadata: {
+            vector: { kind: "parallel-agent", workspaceId: "w1", sourcePath: desktop.directory, parentSessionId },
+          },
+        })
+      const before = yield* planner(chat)
+      yield* desktop.mark(chat)
+      setZdr({ enabled: false })
+      yield* desktop.llm.reset
+
+      const held = {
+        "a planner made after it was marked": yield* planner(chat),
+        "a planner made before": before,
+        "an agent started from it": yield* lane(chat),
+        "an agent started from a helper of it": yield* lane(before),
+      }
+      for (const [name, sessionID] of Object.entries(held)) {
+        for (const answer of yield* desktop.runs(sessionID)) {
+          expect({ name, ...answer }).toEqual({
+            name,
+            route: answer.route,
+            status: 403,
+            json: { _tag: "ForbiddenError", message: ReviewSessionAdmission.STICKY_REFUSAL },
+          })
+        }
+        expect(yield* desktop.inputs(sessionID)).toEqual([])
+      }
+
+      // One that belongs to no conversation, or to another, is not.
+      const other = yield* desktop.create()
+      for (const sessionID of [yield* planner(), yield* planner(other), yield* lane(), yield* lane(other)]) {
+        const admitted = yield* send(desktop.at(`/api/session/${sessionID}/prompt`), {
+          prompt: { text: "hello" },
+          resume: false,
+        })
+        expect(admitted.status).toBe(200)
+      }
       expect(yield* desktop.llm.calls).toBe(0)
     }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
   )

@@ -1,0 +1,730 @@
+/*
+ * The Plan pane (Plan board, pane markup from line 634). Sizes and colours are the board's; the two literals below are
+ * colours no token holds. Every rule stands on the pane's own root or on the menus it opens.
+ */
+html[data-shell="signature"] [data-vxs-screen="plan"],
+html[data-shell="signature"] [data-vxs-screen="plan"] *,
+html[data-shell="signature"] [data-vxs-plan-surface],
+html[data-shell="signature"] [data-vxs-plan-surface] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-screen="plan"] {
+  --plan-bar: rgba(255, 255, 255, 0.08);
+  --plan-running-row: rgba(165, 140, 242, 0.08);
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font: var(--vxs-type-row);
+  letter-spacing: normal;
+  outline: none;
+  container: vxs-plan / inline-size;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] :is(h3, ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-tone="running"] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-tone="needs"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-tone="done"] {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="orbit"] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+/* Toolbar. */
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="toolbar"] {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 8px 0 16px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="toolbar"] [data-slot="title"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--vxs-type-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="toolbar"] [data-slot="title"][data-empty] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="chip"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 6px;
+  background: var(--vxs-chip-fill);
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-chip);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="chip"] > span {
+  display: grid;
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="chip"] > span:not([data-tone]) {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="progress"] {
+  flex: none;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="progress"] > div {
+  height: 3px;
+  background: var(--vxs-running);
+  transition: width 240ms var(--vxs-ease);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="progress"][data-done] > div {
+  background: var(--vxs-ready);
+}
+
+/* Body. */
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="body"] {
+  flex: 1;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 16px 20px 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] :is([data-slot="meta"], [data-slot="also"]) {
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-line2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="gone"] {
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="gone"]:not(:empty) {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] h3[data-slot="label"] {
+  margin: 16px 0 6px;
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-section);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="goal"] {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--vxs-text-2);
+  font: 400 13px/20px var(--vxs-font-ui);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="goal"][data-open] {
+  display: block;
+  white-space: pre-wrap;
+}
+html[data-shell="signature"] [data-component="vxs-plan-goal"] {
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-accent-text);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="also"] {
+  margin-top: 16px;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="also"] span {
+  color: var(--vxs-text-2);
+  font-family: var(--vxs-font-mono);
+  font-size: 11px;
+}
+
+/* Empty. */
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="empty"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 300px;
+  margin: 96px auto 0;
+  color: var(--vxs-text-3);
+  text-align: center;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="empty"] > span {
+  display: grid;
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="empty"] [data-slot="title"] {
+  margin-top: 10px;
+  color: var(--vxs-text);
+  font: var(--vxs-type-title);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="empty"] [data-slot="about"] {
+  margin-top: 4px;
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="empty"] [data-component="vxs-button"] {
+  margin-top: 14px;
+}
+
+/* Steps. */
+html[data-shell="signature"] [data-vxs-screen="plan"] ol[data-slot="steps"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 -12px;
+  outline: none;
+}
+html[data-shell="signature"] [data-component="plan-step"] {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+html[data-shell="signature"] [data-component="plan-step"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="plan-step"][data-look="running"] {
+  background: var(--plan-running-row);
+}
+html[data-shell="signature"] [data-component="plan-step"][data-dragging] {
+  background: var(--vxs-row-selected);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="lead"] {
+  display: grid;
+  place-items: center;
+  height: 18px;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="main"] {
+  min-width: 0;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="lead"] > [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"]
+  [data-component="plan-step"]
+  [data-slot="lead"]
+  > [data-slot="mark"]:is([data-look="pending"], :not([data-look])) {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 50%;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-chip);
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="mark"][data-look="running"] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="mark"][data-look="done"] {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="mark"][data-look="failed"] {
+  color: var(--vxs-failed);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="title"] {
+  color: var(--vxs-text);
+  font: var(--vxs-type-title);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"]
+  [data-component="plan-step"]:is([data-look="done"], [data-look="skipped"])
+  [data-slot="title"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-component="plan-step"][data-look="running"] [data-slot="title"] {
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="about"] {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-line2);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Files. */
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="files"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-component="plan-step"][data-look="edit"] [data-slot="files"] {
+  align-items: center;
+}
+html[data-shell="signature"] [data-component="vxs-plan-file"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 5px;
+  background: var(--vxs-chip-fill);
+  white-space: nowrap;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] button[data-component="vxs-plan-file"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] button[data-component="vxs-plan-file"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-component="vxs-plan-file"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-component="vxs-plan-file"] [data-slot="name"] {
+  overflow: hidden;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-mono-chip);
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-component="vxs-plan-file"] [data-slot="new"] {
+  flex: none;
+  color: var(--vxs-text-3);
+  font: 400 10px/14px var(--vxs-font-ui);
+}
+
+/* Sub-steps. */
+html[data-shell="signature"] [data-component="plan-step"] ul[data-slot="substeps"] {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] [data-slot="mark"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 10px;
+  height: 10px;
+}
+html[data-shell="signature"]
+  [data-component="plan-step"]
+  [data-slot="substeps"]
+  [data-look="pending"]
+  > [data-slot="mark"] {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] [data-slot="text"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"]
+  [data-component="plan-step"]
+  [data-slot="substeps"]
+  [data-look="done"]
+  > [data-slot="text"] {
+  color: var(--vxs-text-3);
+  text-decoration: line-through;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] [data-command] > [data-slot="text"] {
+  font-family: var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="now"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-line2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="now"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+/* A comment, its count and its editor. */
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="comment"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="comment"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="comment"] > [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 16px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="comment"] > [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="comment"] > [data-slot="actions"] {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+/* The step's small buttons are the board's: 12 px text, radius 7. */
+html[data-shell="signature"] [data-component="plan-step"][data-component] [data-component="vxs-button"] {
+  border-radius: 7px;
+  font: var(--vxs-type-picker-strong);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-component="vxs-button"][data-kind="tint"] {
+  border: 0;
+  background: rgba(182, 159, 247, 0.1);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-component="vxs-button"][data-kind="tint"]:hover {
+  background: rgba(182, 159, 247, 0.16);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="end"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="count"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--plan-bar);
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-chip);
+}
+/* Shown on hover and to the keyboard; always there for a finger. */
+@media (hover: hover) {
+  html[data-shell="signature"]
+    [data-component="plan-step"]
+    :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  html[data-shell="signature"]
+    [data-component="plan-step"]:is(:hover, :focus-visible, :has(:focus-visible))
+    :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
+    opacity: 1;
+  }
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="note"] {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid rgba(182, 159, 247, 0.45);
+  border-radius: 8px;
+  background: var(--vxs-raised);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="note"] textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vxs-text);
+  field-sizing: content;
+  font: 400 13px/20px var(--vxs-font-ui);
+  resize: none;
+}
+/* The accent border around the comment is its focus sign. The app's own ring is `!important` in this layer, so only a
+   rule in the same layer takes it away. */
+@layer base {
+  html[data-shell="signature"] [data-component="plan-step"] [data-slot="note"] textarea:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] :is(input, textarea)::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="note"] [data-slot="actions"] {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* A step that is not written yet. */
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="skeleton"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="skeleton"] span {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--plan-bar);
+}
+
+/* Edit mode. */
+html[data-shell="signature"] [data-component="vxs-plan-handle"] {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  cursor: grab;
+  touch-action: none;
+}
+html[data-shell="signature"] [data-dragging] [data-component="vxs-plan-handle"] {
+  color: var(--vxs-text);
+  cursor: grabbing;
+}
+html[data-shell="signature"] [data-component="vxs-plan-field"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--vxs-text);
+  font: var(--vxs-type-title);
+}
+html[data-shell="signature"] textarea[data-component="vxs-plan-field"] {
+  height: auto;
+  min-height: 46px;
+  max-height: 160px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  color: var(--vxs-text-2);
+  field-sizing: content;
+  font: var(--vxs-type-line2);
+  resize: none;
+}
+html[data-shell="signature"] [data-component="vxs-plan-field"][aria-invalid] {
+  border-color: var(--vxs-failed);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="file"] {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+html[data-shell="signature"] [data-component="vxs-plan-remove-file"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-component="vxs-plan-remove-file"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="add-file"] {
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="add-file"] input {
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-component="plan-step"] [data-slot="problem"] {
+  margin-top: 4px;
+  color: var(--vxs-failed);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="add-step"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="said"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Footer. */
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 12px 20px;
+  background: var(--vxs-main);
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+  outline: none;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="glyph"]:not([data-tone]) {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] :is([data-slot="say"], [data-slot="label"]) {
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"] {
+  flex: 1;
+  min-width: 0;
+}
+/* Only where the words count: the tabular figures also space a full stop differently. */
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"]:not([data-tone="quiet"]) {
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"][data-tone="plain"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"][data-tone="strong"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="run-in"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="space"] {
+  flex: 1;
+}
+html[data-shell="signature"]
+  [data-vxs-screen="plan"]
+  :is([data-component="vxs-button"], [data-component="vxs-icon-button"])[aria-disabled="true"] {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-component="vxs-plan-mode"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-picker-strong);
+  white-space: nowrap;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-component="vxs-plan-mode"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] [data-component="vxs-plan-mode"]:is(:active, [data-expanded]) {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-component="vxs-plan-mode"] [data-slot="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-dot-neutral);
+}
+html[data-shell="signature"] [data-component="vxs-plan-mode"][data-mode="full"] [data-slot="dot"] {
+  background: var(--vxs-dot-full);
+}
+html[data-shell="signature"] [data-component="vxs-plan-mode"] [data-slot="chevron"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+
+/* A narrow pane: the words take a line of their own and the buttons wrap under them. */
+@container vxs-plan (max-width: 480px) {
+  html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="glyph"] + [data-slot="say"] {
+    flex-basis: calc(100% - 24px);
+  }
+  html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"] {
+    flex-basis: 100%;
+  }
+  html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="run-in"] {
+    flex: 1 0 100%;
+  }
+  html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="space"] {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="orbit"] {
+    animation: none;
+  }
+  html[data-shell="signature"] [data-vxs-screen="plan"] *,
+  html[data-shell="signature"] [data-vxs-screen="plan"] {
+    transition: none;
+  }
+}

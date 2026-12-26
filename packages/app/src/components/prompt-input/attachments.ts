@@ -1,4 +1,4 @@
-import { onMount } from "solid-js"
+import { onCleanup, onMount } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { showToast } from "@/utils/toast"
 import { type ContentPart, type ImageAttachmentPart, type usePrompt } from "@/context/prompt"
@@ -30,6 +30,16 @@ function dataUrl(file: Blob, mime: string) {
 type PromptTarget = Pick<ReturnType<ReturnType<typeof usePrompt>["capture"]>, "current" | "cursor" | "set">
 type AttachmentTarget = { prompt: PromptTarget; cursor: number | undefined }
 
+// Files that are read and turned into what a model takes, before they show in the box they go to.
+const coming = new WeakMap<object, Set<Promise<boolean>>>()
+/** Once the files on their way into this box are there: whether all of them came. Undefined when none is on its way. */
+export const filesComing = (box: object): Promise<boolean> | undefined => {
+  const files = coming.get(box)
+  if (!files?.size) return
+  // More can be added while the first ones are read.
+  return Promise.all(files).then(async (came) => came.every(Boolean) && (await (filesComing(box) ?? true)))
+}
+
 type PromptAttachmentsCoreInput = {
   capture: () => PromptTarget
   editor: () => HTMLDivElement | undefined
@@ -53,6 +63,8 @@ type PromptAttachmentsInput = {
   readClipboardImage?: () => Promise<File | null>
   getPathForFile?: (file: File) => string
   onProse?: (text: string) => void
+  /** Why a file did not come, for a message that waits for it. True when that message says it. */
+  refused?: (why: string) => boolean
 }
 
 export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
@@ -61,6 +73,16 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     const editor = input.editor()
     if (!editor) return undefined
     return { prompt, cursor: prompt.cursor() ?? getCursorPosition(editor) }
+  }
+
+  /** Noted from the paste or the drop on, so that Enter waits for it. */
+  const track = <T>(target: AttachmentTarget | undefined, work: Promise<T>, came: (value: T) => boolean) => {
+    if (!target) return work
+    const files = coming.get(target.prompt) ?? new Set()
+    coming.set(target.prompt, files)
+    const file: Promise<boolean> = work.then(came, () => false).finally(() => files.delete(file))
+    files.add(file)
+    return work
   }
 
   // `seen` holds the prepared data URLs already attached by the same paste.
@@ -96,28 +118,33 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
         ? { remember: "instead" as const }
         : {}),
     }
-    target.prompt.set([...target.prompt.current(), attachment], target.cursor)
+    target.prompt.set([...target.prompt.current(), attachment], target.prompt.cursor() ?? target.cursor)
     return true
   }
 
-  const addAttachment = (file: File) => add(file)
-
-  const addAttachments = async (files: File[], toast = true, target = capture(), seen?: Set<string>) => {
-    let found = false
-
-    for (const file of files) {
-      const ok = await add(file, false, target, seen)
-      if (ok) found = true
-    }
-
-    if (!found && files.length > 0 && toast) input.warn?.()
-    return found
+  const addAttachment = (file: File) => {
+    const target = capture()
+    return track(target, add(file, true, target), (ok) => ok)
   }
 
-  const addClipboardAttachment = async (pending: Promise<File | null>, target = capture()) => {
-    const file = await pending
-    if (!file) return false
-    return add(file, true, target)
+  const addAttachments = (files: File[], toast = true, target = capture(), seen?: Set<string>) => {
+    const work = async () => {
+      const added: boolean[] = []
+      for (const file of files) added.push(await add(file, false, target, seen))
+      if (!added.includes(true) && files.length > 0 && toast) input.warn?.()
+      return added
+    }
+    return track(target, work(), (added) => !added.includes(false)).then((added) => added.includes(true))
+  }
+
+  const addClipboardAttachment = (pending: Promise<File | null>, target = capture()) => {
+    const work = async () => {
+      const file = await pending
+      // Nothing there: no file that could be missing from the message.
+      if (!file) return undefined
+      return add(file, true, target)
+    }
+    return track(target, work(), (added) => added !== false).then((added) => added === true)
   }
 
   const removeAttachment = (id: string) => {
@@ -202,22 +229,27 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
   }
 }
 
+// The old code editor has a message box of its own. The chat's stays behind it with the same draft, as narrow as it gets.
+const editors = new Set<() => HTMLDivElement | undefined>()
+const onScreen = () => [...editors].sort((a, b) => (b()?.offsetWidth ?? 0) - (a()?.offsetWidth ?? 0))[0]
+
 export function createPromptAttachments(input: PromptAttachmentsInput) {
   const language = useLanguage()
   const attachments = createPromptAttachmentsCore({
     ...input,
     capture: input.prompt.capture,
     warn: () => {
-      showToast({
-        title: language.t("prompt.toast.pasteUnsupported.title"),
-        description: language.t("prompt.toast.pasteUnsupported.description"),
-      })
+      const description = language.t("prompt.toast.pasteUnsupported.description")
+      if (input.refused?.(description)) return
+      showToast({ title: language.t("prompt.toast.pasteUnsupported.title"), description })
     },
     imageError: (error) => {
+      const description =
+        error instanceof Error ? error.message : "Try a JPEG, PNG, WebP, GIF, AVIF, HEIC, TIFF, BMP, or SVG image."
+      if (input.refused?.(description)) return
       showToast({
         title: "Image couldn't be prepared",
-        description:
-          error instanceof Error ? error.message : "Try a JPEG, PNG, WebP, GIF, AVIF, HEIC, TIFF, BMP, or SVG image.",
+        description,
         variant: "error",
         duration: 8_000,
       })
@@ -249,6 +281,7 @@ export function createPromptAttachments(input: PromptAttachmentsInput) {
 
     event.preventDefault()
     input.setDraggingType(null)
+    if (onScreen() !== input.editor) return
 
     const plainText = event.dataTransfer?.getData("text/plain")
     const filePrefix = "file:"
@@ -265,6 +298,8 @@ export function createPromptAttachments(input: PromptAttachmentsInput) {
     await attachments.addAttachments(Array.from(dropped))
   }
 
+  editors.add(input.editor)
+  onCleanup(() => editors.delete(input.editor))
   onMount(() => {
     makeEventListener(document, "dragover", handleGlobalDragOver)
     makeEventListener(document, "dragleave", handleGlobalDragLeave)

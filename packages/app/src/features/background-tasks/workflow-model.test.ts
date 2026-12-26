@@ -20,6 +20,7 @@ import {
   type PlanStage,
   type WorkflowClient,
 } from "./workflow-model"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 const plan = {
   title: "Review changes",
@@ -120,6 +121,27 @@ describe("the plan", () => {
     expect(ceilingsLine(readPlan({ ...plan, usd: 5, tokens: 2_000_000 })!, { usd: 25 })).toBe(
       "Up to 100 agents · 8 at once · 4,000 steps · 60 steps per agent · 120 minutes · 2,000,000 tokens · $5.00 for this run · shares the $25.00 subagent ceiling",
     )
+  })
+
+  test("the ceilings line of a plan on Codium alone names no tokens or dollars", () => {
+    const on = (model: string, checker?: string) => ({
+      ...plan,
+      usd: 5,
+      tokens: 2_000_000,
+      stages: plan.stages.map((stage) => ({
+        ...stage,
+        model,
+        verify: { agent: "judge", maxRounds: 2, ...(checker ? { model: checker } : {}) },
+      })),
+    })
+    const line = (value: unknown) => ceilingsLine(readPlan(value)!, { usd: 25 })
+    const short = "Up to 100 agents · 8 at once · 4,000 steps · 60 steps per agent · 120 minutes"
+    const full = `${short} · 2,000,000 tokens · $5.00 for this run · shares the $25.00 subagent ceiling`
+    expect(line(on("vector-plan/one"))).toBe(short)
+    expect(line(on("lab/one"))).toBe(full)
+    // A checker on another account is held to them.
+    expect(line(on("vector-plan/one", "lab/one"))).toBe(full)
+    expect(line(on("vector-plan/one", "vector-plan/two"))).toBe(short)
   })
 })
 
@@ -255,7 +277,11 @@ describe("the /workflow form", () => {
 })
 
 describe("owner routes", () => {
-  function client(handlers: Partial<Record<"saved" | "validate" | "start", (...args: any[]) => Promise<unknown>>>) {
+  /** `zdr`: whether zero data retention is on; undefined when the engine does not say. */
+  function client(
+    handlers: Partial<Record<"saved" | "validate" | "start", (...args: any[]) => Promise<unknown>>>,
+    zdr: { enabled?: boolean } = { enabled: false },
+  ) {
     const calls: { route: string; args: unknown[] }[] = []
     const wrap =
       (route: "saved" | "validate" | "start") =>
@@ -266,7 +292,12 @@ describe("owner routes", () => {
     return {
       calls,
       client: {
-        experimental: { workflow: { saved: wrap("saved"), validate: wrap("validate"), start: wrap("start") } },
+        global: { health: async () => ({}) },
+        zdr: { get: async () => ({ data: { ...zdr, models: [], held: [] }, response: new Response() }) },
+        experimental: {
+          capabilities: { get: async () => ({ response: new Response(null, { status: 500 }) }) },
+          workflow: { saved: wrap("saved"), validate: wrap("validate"), start: wrap("start") },
+        },
       } as unknown as WorkflowClient,
     }
   }
@@ -294,6 +325,20 @@ describe("owner routes", () => {
       sessionID: "ses_root",
       workflowStartInput: { name: "review-changes", inputs: {} },
     })
+  })
+
+  test("nothing starts while the engine does not say whether zero data retention is on", async () => {
+    const started = { data: { runID: "ses_run", title: "Review changes", plan } }
+    const unknown = client({ start: async () => started }, {})
+    expect(
+      await startRequest({ client: unknown.client, sessionID: "ses_root", name: "review-changes", inputs: {} }),
+    ).toEqual({ ok: false, kind: "other", message: ZDR_UNKNOWN })
+    expect(unknown.calls).toEqual([])
+    // On, the engine itself runs only the models it allows.
+    const on = client({ start: async () => started }, { enabled: true })
+    expect(
+      await startRequest({ client: on.client, sessionID: "ses_root", name: "review-changes", inputs: {} }),
+    ).toMatchObject({ ok: true })
   })
 
   test("busy, owner-only and invalid starts are told apart", async () => {

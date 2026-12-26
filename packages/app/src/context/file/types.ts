@@ -5,6 +5,8 @@ export type FileSelection = {
   startChar: number
   endLine: number
   endChar: number
+  /** The lines are numbered as before the change: they were picked on the side of a diff that shows removed lines. */
+  side?: "deletions"
 }
 
 export type SelectedLineRange = {
@@ -37,5 +39,6 @@ export function selectionFromLines(range: SelectedLineRange): FileSelection {
     endLine,
     startChar: 0,
     endChar: 0,
+    ...(range.side === "deletions" && range.endSide !== "additions" ? { side: range.side } : {}),
   }
 }

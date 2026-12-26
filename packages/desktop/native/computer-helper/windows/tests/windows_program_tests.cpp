@@ -58,13 +58,13 @@ struct Fixture {
     value.launch = [this](const auto&, const OperationContext& context) {
       if (before_post) before_post();
       bool posted = false;
-      const auto accepted = context.with_current([&] { ++posts; posted = true; });
+      const auto accepted = context.with_current([&] { ++posts; posted = true; context.acted->store(true); });
       return accepted && posted;
     };
     value.launch_app = [this](const auto&, const OperationContext& context, const auto& policy) {
       if (before_post) before_post();
       bool posted = false;
-      const auto accepted = context.with_current([&] { policy(); ++posts; posted = true; });
+      const auto accepted = context.with_current([&] { policy(); ++posts; posted = true; context.acted->store(true); });
       return accepted && posted;
     };
     value.retire = [this](const auto&) { ++retired; };
@@ -130,6 +130,14 @@ size_t run_windows_program_tests() {
     check(fake.reply().GetNamedBoolean(L"launched") && fake.posts == 1 && fake.retired == 1, "program.one-use-actual-launch");
     service.launch_program(args, fake.context(), fake.completion()); fake.failure(L"changed");
     check(fake.posts == 1, "program.replay-does-not-post");
+  });
+  test([] {
+    // The Dispatcher reads this flag when Stop or a timeout ends a start that already happened.
+    Fixture fake; WindowsProgramService service(fake.policy(), fake.backend(), fake.windows());
+    const auto args = fake.launch_args(fake.prepare(service)); const auto context = fake.context();
+    fake.before_post = [&] { check(!context.acted->load(), "program.nothing-started-yet"); };
+    service.launch_program(args, context, fake.completion()); check(fake.posts == 1 && context.acted->load(), "program.started-program-is-known-to-the-caller");
+    const auto refused = fake.context(); service.launch_program(args, refused, fake.completion()); fake.failure(L"changed"); check(!refused.acted->load(), "program.refused-start-did-nothing");
   });
   test([] {
     for (int fact = 0; fact < 3; ++fact) {

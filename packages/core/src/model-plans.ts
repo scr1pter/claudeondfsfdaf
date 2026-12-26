@@ -4,6 +4,7 @@ import path from "node:path"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
+import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import { makeGlobalNode } from "./effect/app-node"
 import { Egress } from "./local-mode/egress"
 import { Flag } from "./flag/flag"
@@ -33,7 +34,7 @@ const Base = Schema.Struct({
   contextLength: Schema.Number,
   maxOutputTokens: Schema.Number,
 })
-export const LABS = ["deepseek", "anthropic", "openai", "moonshot", "google"] as const
+export const LABS = ["deepseek", "anthropic", "openai", "moonshot", "google", "xai"] as const
 const Locked = Schema.Struct({
   plan: Schema.String,
   name: Schema.String,
@@ -49,6 +50,8 @@ export type Model = typeof Base.Type & {
   /** A public price ratio (DeepSeek = 1). */
   weight?: number
   role?: "floor" | "default" | "ceiling"
+  /** The cheapest plan that includes it; missing from an older gateway and on Codium Auto. */
+  minPlan?: CodiumPlan.PlanId
   /** Chosen only by name: never an Auto role, helper, default judge, swarm or routing target. */
   manualOnly?: true
   /** The account's plan cannot use it yet; `plan` is the cheapest plan that can. */
@@ -223,7 +226,7 @@ function parse(body: unknown): Catalog | undefined {
     if (model.id !== AUTO_ID) return [{ ...model, auto: undefined }]
     if (!model.auto || !usable(model.auto.floor) || !usable(model.auto.default) || !usable(model.auto.ceiling))
       return []
-    return [{ ...model, locked: undefined, manualOnly: undefined }]
+    return [{ ...model, minPlan: undefined, locked: undefined, manualOnly: undefined }]
   })
   const listed = (id: unknown): id is string => typeof id === "string" && models.some((model) => model.id === id)
   const limits = Option.getOrUndefined(
@@ -268,7 +271,7 @@ export type ReviewRole = (typeof REVIEW_ROLES)[number]
 export function listing(
   model: Model,
   catalog?: Pick<Catalog, "judges" | "review">,
-): Partial<Pick<Model, "lab" | "role" | "manualOnly" | "locked" | "preview" | "auto">> & {
+): Partial<Pick<Model, "lab" | "role" | "minPlan" | "manualOnly" | "locked" | "preview" | "auto">> & {
   judge?: string
   review?: ReviewRole[]
 } {
@@ -277,6 +280,7 @@ export function listing(
   return defined({
     lab: model.lab,
     role: model.role,
+    minPlan: model.minPlan,
     manualOnly: model.manualOnly,
     locked: model.locked,
     preview: model.preview,
@@ -305,6 +309,7 @@ function extras(value: unknown): Omit<Model, keyof typeof Base.Type> {
         ? record.weight
         : undefined,
     role: (["floor", "default", "ceiling"] as const).find((role) => role === record.role),
+    minPlan: CodiumPlan.isPlanId(record.minPlan) ? record.minPlan : undefined,
     manualOnly: record.manualOnly === true ? true : undefined,
     locked: field(Locked, record.locked),
     preview: until,

@@ -1,6 +1,9 @@
-import { createEffect, createMemo, createSignal, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, Show, type JSX, onCleanup } from "solid-js"
 import type { SnapshotFileDiff, VcsFileDiff } from "@vectordevai/sdk/v2"
 import { SessionReviewV2 } from "@vectordevai/session-ui/v2/session-review-v2"
+import type { SessionReviewBlockActions } from "@vectordevai/session-ui/v2/session-review-blocks-v2"
+import { useSignature } from "@/signature/flag"
+import { setChangesReader } from "@/signature/panels/changes-reader"
 import { SessionReviewFilePreviewV2 } from "@vectordevai/session-ui/v2/session-review-file-preview-v2"
 import { SessionReviewListV2, type SessionReviewChangeMode } from "@vectordevai/session-ui/v2/session-review-list-v2"
 import type {
@@ -25,6 +28,8 @@ export type ReviewPanelV2Props = {
   onModeChange?: (mode: SessionReviewChangeMode) => void
   empty?: JSX.Element
   footer?: JSX.Element
+  /** The changes could not be read; `empty` says why. */
+  unread?: boolean
   diffs: () => ReviewDiff[]
   diffsReady: () => boolean
   activeFile?: string
@@ -36,6 +41,8 @@ export type ReviewPanelV2Props = {
   diffStyle: SessionReviewDiffStyle
   onDiffStyleChange?: (style: SessionReviewDiffStyle) => void
   state: ReviewPanelV2State
+  /** Undo and redo of single blocks, where the diffs allow it. */
+  blocks?: SessionReviewBlockActions
   onLineComment?: (comment: SessionReviewLineComment) => void
   onLineCommentUpdate?: (comment: SessionReviewCommentUpdate) => void
   onLineCommentDelete?: (comment: SessionReviewCommentDelete) => void
@@ -110,6 +117,16 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
     return files[0]
   })
 
+  const signature = useSignature()
+  // The panel strip draws the open file's chip beside Changes (Changes board).
+  createEffect(() => {
+    const file = activeDiff()
+    const close = props.onCloseFile
+    if (!signature() || !file || !close) return
+    setChangesReader({ file, close })
+    onCleanup(() => setChangesReader(undefined))
+  })
+
   const readFile = async (path: string) =>
     sdk()
       .client.file.read({ path })
@@ -129,6 +146,8 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
       hasDiffs={diffs().length > 0}
       list={
         <SessionReviewListV2
+          signature={signature()}
+          unread={signature() && props.unread}
           diffs={diffs()}
           files={filteredFiles()}
           mode={props.mode}
@@ -163,6 +182,7 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
             <Show when={activeItem()}>
               {(diff) => (
                 <SessionReviewFilePreviewV2
+                  signature={signature()}
                   file={file}
                   diff={diff()}
                   diffs={orderedDiffs()}
@@ -174,6 +194,7 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
                   onCloseFile={props.onCloseFile}
                   onOpenFile={props.onOpenFile}
                   readFile={readFile}
+                  blocks={props.blocks}
                   onLineComment={props.onLineComment}
                   onLineCommentUpdate={props.onLineCommentUpdate}
                   onLineCommentDelete={props.onLineCommentDelete}

@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import { runInNewContext } from "node:vm"
 
 const record = (value: unknown): Record<string, unknown> => {
@@ -27,6 +30,42 @@ const expression = (value: string, dryRun: boolean, secrets: object = {}, prerel
     { inputs: { dry_run: dryRun, prerelease }, secrets },
     { timeout: 100 },
   ) as unknown
+
+test("only a trial run makes the Windows installer without the Mac helper, and a release needs every part", () => {
+  const windows = job("windows")
+  // One line and nothing after it: GitHub takes an expression with a line break behind it for a text, which is always true.
+  expect(String(windows.if)).toMatch(/^\$\{\{[^\n]*\}\}$/)
+  const runs = (dryRun: boolean, results: Record<string, string>, cancelled = false) =>
+    runInNewContext(
+      String(windows.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, "$1"),
+      {
+        inputs: { dry_run: dryRun },
+        needs: Object.fromEntries(
+          (windows.needs as string[]).map((name) => [name, { result: results[name] ?? "success" }]),
+        ),
+        cancelled: () => cancelled,
+      },
+      { timeout: 100 },
+    ) as unknown
+  for (const dryRun of [true, false]) {
+    expect(runs(dryRun, {})).toBe(true)
+    expect(runs(dryRun, {}, true)).toBe(false)
+    for (const result of ["failure", "cancelled", "skipped"])
+      expect(runs(dryRun, { "computer-helper": result })).toBe(dryRun)
+    for (const name of windows.needs as string[]) {
+      if (name === "computer-helper") continue
+      for (const result of ["failure", "cancelled", "skipped"]) expect(runs(dryRun, { [name]: result })).toBe(false)
+    }
+  }
+  const restore = steps(windows).find((step) => step.name === "Restore the exact tested native Windows helper source")
+  expect(restore?.run).toContain("--required")
+  expect(job("mac").if).toBeUndefined()
+  expect(job("windows-arm64-helper").if).toBe(
+    "${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}",
+  )
+  expect(job("release").if).toBe("${{ !inputs.dry_run }}")
+  for (const name of ["mac", "windows", "windows-arm64-helper", "linux"]) expect(job("release").needs).toContain(name)
+})
 
 test("release builds depend on tested immutable helper artifacts without attempt-specific names", () => {
   const helper = job("computer-helper")
@@ -132,7 +171,7 @@ test("final verification runs for every platform and ARM64 executes its exact pa
   expect(commands(job("linux"))).toContain("test ! -e packages/desktop/dist/linux-arm64-unpacked/resources/computer")
 })
 
-test("the actual preview guard permits only explicit unsigned same-repository dispatches on hands", () => {
+test("the actual preview guard permits only explicit unsigned same-repository dispatches on main or redesign", () => {
   const validation = steps(job("prepare")).find((step) => step.name === "Validate tag, version, and release notes")!
   const guard = String(validation.run).match(
     /# HANDS_DRY_RUN_GUARD_BEGIN\n([\s\S]*?)\n\s*# HANDS_DRY_RUN_GUARD_END/,
@@ -145,7 +184,7 @@ test("the actual preview guard permits only explicit unsigned same-repository di
     GITHUB_REPOSITORY: "fixture/repo",
     EVENT_REPOSITORY: "fixture/repo",
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_REF: "refs/heads/hands",
+    GITHUB_REF: "refs/heads/main",
   }
   const status = (changed: Record<string, string>) =>
     spawnSync("bash", ["--noprofile", "--norc", "-c", `set -euo pipefail\n${guard}`], {
@@ -154,17 +193,122 @@ test("the actual preview guard permits only explicit unsigned same-repository di
       timeout: 5000,
     }).status
   expect(status({})).toBe(0)
+  expect(status({ GITHUB_REF: "refs/heads/redesign" })).toBe(0)
+  // As Vector Beta it leaves the installed Vector and its data alone.
+  expect(status({ GITHUB_REF: "refs/heads/redesign", PRERELEASE: "true" })).toBe(0)
   for (const changed of [
     { REQUESTED_UNSIGNED: "false" },
-    { PRERELEASE: "true" },
+    { REQUESTED_UNSIGNED: "false", PRERELEASE: "true" },
     { GITHUB_EVENT_NAME: "push" },
-    { GITHUB_REF: "refs/heads/main" },
+    { GITHUB_REF: "refs/heads/hands" },
+    { GITHUB_REF: "refs/heads/main-preview" },
+    { GITHUB_REF: "refs/heads/redesign-u60c" },
+    { GITHUB_REF: "refs/tags/v1.99.112" },
     { GITHUB_REF: "refs/heads/ci/computer-example" },
     { EVENT_REPOSITORY: "fork/repo" },
     { GITHUB_REPOSITORY: "" },
   ])
     expect(status(changed)).not.toBe(0)
   expect(status({ DRY_RUN: "false", GITHUB_REF: "refs/tags/v1.99.112", GITHUB_EVENT_NAME: "push" })).toBe(0)
+})
+
+test("a practice run is built without update checks, and no release is", () => {
+  const flag = String(record(release.env).VECTOR_PRACTICE_BUILD)
+  for (const prerelease of [false, true]) {
+    expect(expression(flag, true, {}, prerelease)).toBe(true)
+    expect(expression(flag, false, {}, prerelease)).toBe(false)
+  }
+  expect(source.match(/VECTOR_PRACTICE_BUILD:/g)).toHaveLength(1)
+  expect(readFileSync(new URL("../electron.vite.config.ts", import.meta.url), "utf8")).toContain(
+    'process.env.VECTOR_PRACTICE_BUILD === "true"',
+  )
+})
+
+test("an unsigned beta stays impossible outside a practice run", () => {
+  const policy = steps(job("prepare")).find((step) => step.name === "Resolve the release signing policy")!
+  const script = String(policy.run)
+  const practice = script.indexOf('if [ "$RELEASE_DRY_RUN" = "true" ]; then')
+  const beta = script.indexOf('[ "$PRERELEASE" != "true" ] || {')
+  expect(practice).toBeGreaterThan(0)
+  expect(beta).toBeGreaterThan(practice)
+  expect(script.slice(beta)).toContain("exit 1")
+})
+
+test("missing release notes stop a release, and only warn in a practice run", async () => {
+  const validation = steps(job("prepare")).find((step) => step.name === "Validate tag, version, and release notes")!
+  const folder = await mkdtemp(join(tmpdir(), "vector-notes-"))
+  const files = {
+    "packages/desktop/package.json": JSON.stringify({ version: "9.9.9" }),
+    "packages/web/public/changelog.json": JSON.stringify({ releases: [{ tag: "v9.9.8" }] }),
+    "packages/web/src/data/vector-releases.ts": 'version: "9.9.8"\n',
+  }
+  const write = (changed: Record<string, string>) =>
+    Promise.all(
+      Object.entries({ ...files, ...changed }).map(async ([file, content]) => {
+        await mkdir(dirname(join(folder, file)), { recursive: true })
+        await writeFile(join(folder, file), content)
+      }),
+    )
+  // The step's own script up to the look at tags and branches, which a real release makes after the notes.
+  const script = String(validation.run).split('if [ "$DRY_RUN" != "true" ]; then')[0]!
+  const check = (dry: string, tag = "v9.9.9") => {
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-c", script], {
+      cwd: folder,
+      env: {
+        ...process.env,
+        TAG: tag,
+        DRY_RUN: dry,
+        REQUESTED_UNSIGNED: "true",
+        PRERELEASE: "false",
+        GITHUB_REPOSITORY: "fixture/repo",
+        EVENT_REPOSITORY: "fixture/repo",
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_REF: "refs/heads/redesign",
+      },
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    return { status: result.status, output: result.stdout }
+  }
+  try {
+    await write({})
+    const practice = check("true")
+    expect(practice.status).toBe(0)
+    expect(practice.output.match(/^::warning::.*9\.9\.9.*$/gm)).toHaveLength(2)
+    // Everything else a practice run was held to still holds.
+    expect(check("true", "v9.9.8").status).not.toBe(0)
+    for (const dry of ["false", "", "TRUE", "1"]) expect(check(dry).status).not.toBe(0)
+    const changelog = { "packages/web/public/changelog.json": JSON.stringify({ releases: [{ tag: "v9.9.9" }] }) }
+    const site = { "packages/web/src/data/vector-releases.ts": 'version: "9.9.9"\n' }
+    await write(changelog)
+    expect(check("false").status).not.toBe(0)
+    await write(site)
+    expect(check("false").status).not.toBe(0)
+    await write({ ...changelog, ...site })
+    expect(check("false")).toEqual({ status: 0, output: "" })
+    expect(check("true")).toEqual({ status: 0, output: "" })
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a practice run from an accepted branch can never publish", () => {
+  // Publishing is one job: it alone may use the protected environment, and it never starts for a practice run.
+  expect(Object.keys(jobs).filter((name) => job(name).environment !== undefined)).toEqual(["release"])
+  expect(String(job("release").if)).toBe("${{ !inputs.dry_run }}")
+  // No job may write to the repository, so no tag, release or website change can come out of any other job.
+  for (const permissions of [release.permissions, ...Object.values(jobs).map((value) => record(value).permissions)])
+    if (permissions !== undefined)
+      expect(Object.values(record(permissions)).filter((value) => value !== "read")).toEqual([])
+  // The feed and download store is written only with its token, which a practice run never holds.
+  for (const line of source.split("\n").filter((line) => line.includes("secrets.")))
+    expect(line).toContain("!inputs.dry_run && secrets.")
+  expect(source).not.toContain("secrets: inherit")
+  // It waits its turn behind a release: the helper workflow cancels in progress, so the two must never overlap.
+  expect(record(release.concurrency)).toEqual({
+    group: "vector-desktop-release-publisher",
+    "cancel-in-progress": false,
+  })
 })
 
 test("preview jobs cannot consume production secrets or reach the protected publishing job", () => {

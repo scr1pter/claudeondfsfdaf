@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { fixture } from "../performance/timeline/session-timeline-stress.fixture"
 import {
   installStressTasks,
@@ -47,7 +47,8 @@ for (const newLayoutDesigns of [false, true]) {
     await expectSessionTitle(page, fixture.expected.sourceTitle)
     await page.getByRole("button", { name: "More options", exact: true }).last().click()
     await page.getByRole("menuitem", { name: /^Delete/ }).click()
-    const dialog = page.getByRole("dialog")
+    // A question that must be answered is an alert dialog in the new design.
+    const dialog = page.getByRole("dialog").or(page.getByRole("alertdialog"))
     await dialog.getByRole("button", { name: "Delete session", exact: true }).click()
     await expect.poll(() => attempts.length).toBeGreaterThan(0)
     await expect(dialog.getByText(url, { exact: true })).toBeVisible()

@@ -1,0 +1,48 @@
+/*
+ * "Vector's engine stopped" (components/engine-stopped.tsx). Board Onboarding, step=error: the full window, a 28 px
+ * tile, one line of 13/18 and a 28 px button, 16 px between them.
+ */
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  box-sizing: border-box;
+  padding: 24px;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font: var(--vxs-type-row);
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"],
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] * {
+  text-rendering: auto;
+}
+
+/* The sidebar and the header, which move the window, went with the app. */
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  app-region: drag;
+}
+
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] p {
+  margin: 0;
+}
+
+/* The tile's shadow is the board's own value; no token has it. */
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] [data-part="tile"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 13px;
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
+}

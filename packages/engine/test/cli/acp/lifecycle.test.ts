@@ -3,12 +3,15 @@ import type {
   CloseSessionResponse,
   ListSessionsResponse,
   LoadSessionResponse,
+  NewSessionResponse,
   ResumeSessionResponse,
 } from "@agentclientprotocol/sdk"
 import { Duration, Effect } from "effect"
 import path from "node:path"
+import { PtyProcess } from "@vectordevai/core/pty/process"
 import { tmpdir } from "../../fixture/fixture"
 import { cliIt } from "../../lib/cli-process"
+import { pollWithTimeout } from "../../lib/effect"
 import { expectOk, selectConfigOption } from "./acp-test-client"
 import { createAcpClient, initialize, newSession, verifierConfig } from "./helpers"
 
@@ -169,6 +172,72 @@ describe("vector acp lifecycle subprocess", () => {
         )
 
         expect(selectConfigOption(resumed.configOptions, "model")?.category).toBe("model")
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "a session loaded again keeps the MCP servers its editor still lists, and ends the others",
+    ({ home, llm, vector }) =>
+      Effect.gen(function* () {
+        // Writes its process id beside itself, then answers as an MCP server without tools.
+        const script = path.join(home, "server.cjs")
+        yield* Effect.promise(() =>
+          Bun.write(
+            script,
+            `require("node:fs").writeFileSync(process.argv[2], String(process.pid))
+require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+  const request = JSON.parse(line)
+  if (request.id === undefined) return
+  const result = request.method === "initialize"
+    ? { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } }
+    : request.method === "tools/list" ? { tools: [] } : {}
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n")
+})`,
+          ),
+        )
+        const server = (name: string) => ({
+          name,
+          command: process.execPath,
+          args: [script, path.join(home, `${name}.pid`)],
+          env: [],
+        })
+        const pid = (name: string) =>
+          Effect.promise(() => Bun.file(path.join(home, `${name}.pid`)).text()).pipe(Effect.map(Number))
+        const acp = yield* createAcpClient(
+          { vector },
+          { VECTOR_CONFIG_CONTENT: JSON.stringify(verifierConfig(llm.url)) },
+        )
+        yield* initialize(acp)
+        const session = expectOk(
+          yield* acp.request<NewSessionResponse>("session/new", {
+            cwd: home,
+            mcpServers: [server("kept"), server("gone")],
+          }),
+        )
+        const kept = yield* pid("kept")
+        const gone = yield* pid("gone")
+        expect([PtyProcess.alive(kept), PtyProcess.alive(gone)]).toEqual([true, true])
+
+        // A client that says nothing of its servers changes none of them.
+        expectOk(
+          yield* acp.request<ResumeSessionResponse>("session/resume", { cwd: home, sessionId: session.sessionId }),
+        )
+        expect([PtyProcess.alive(kept), PtyProcess.alive(gone)]).toEqual([true, true])
+
+        expectOk(
+          yield* acp.request<LoadSessionResponse>("session/load", {
+            cwd: home,
+            sessionId: session.sessionId,
+            mcpServers: [server("kept")],
+          }),
+        )
+        yield* pollWithTimeout(
+          Effect.sync(() => (PtyProcess.alive(gone) ? undefined : true)),
+          "the server the editor dropped still runs",
+        )
+        expect(PtyProcess.alive(kept)).toBe(true)
+        expect(yield* pid("kept")).toBe(kept)
       }),
     60_000,
   )

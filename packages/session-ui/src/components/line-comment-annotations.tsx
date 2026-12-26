@@ -222,6 +222,8 @@ export function createLineCommentState<T>(props: LineCommentStateProps<T>) {
   const [state, setState] = createStore({
     draft: "",
     editing: null as T | null,
+    // The words of the comment that is being changed, as they were.
+    before: "",
   })
   const draft = () => state.draft
   const setDraft = (value: string) => setState("draft", value)
@@ -252,6 +254,12 @@ export function createLineCommentState<T>(props: LineCommentStateProps<T>) {
     setCommenting(null)
   }
 
+  const written = () => state.draft.trim() !== "" && (state.editing === null || state.draft !== state.before)
+  /** For a click beside the editor: only its own Cancel throws written words away. */
+  const closeEmptyDraft = () => {
+    if (!written()) cancelDraft()
+  }
+
   const reset = () => {
     setDraft("")
     setEditing(null)
@@ -261,13 +269,13 @@ export function createLineCommentState<T>(props: LineCommentStateProps<T>) {
   }
 
   const openComment = (id: T, range: SelectedLineRange, options?: { cancelDraft?: boolean }) => {
-    if (options?.cancelDraft) cancelDraft()
+    if (options?.cancelDraft) closeEmptyDraft()
     props.setOpened(id)
     setSelected(range)
   }
 
   const toggleComment = (id: T, range: SelectedLineRange, options?: { cancelDraft?: boolean }) => {
-    if (options?.cancelDraft) cancelDraft()
+    if (options?.cancelDraft) closeEmptyDraft()
     const next = props.opened() === id ? null : id
     props.setOpened(next)
     setSelected(range)
@@ -275,7 +283,8 @@ export function createLineCommentState<T>(props: LineCommentStateProps<T>) {
 
   const openDraft = (range: SelectedLineRange) => {
     const next = toRange(range)
-    setDraft("")
+    // Written words go along to the new lines.
+    if (!written()) setDraft("")
     setEditing(null)
     closeComment()
     setSelected(next)
@@ -287,6 +296,7 @@ export function createLineCommentState<T>(props: LineCommentStateProps<T>) {
     setSelected(range)
     props.setCommenting(null)
     setEditing(id)
+    setState("before", value)
     setDraft(value)
   }
 
@@ -317,6 +327,7 @@ export function createLineCommentState<T>(props: LineCommentStateProps<T>) {
     openEditor,
     hoverComment,
     cancelDraft,
+    closeEmptyDraft,
     select: setSelected,
     reset,
   }
@@ -451,7 +462,7 @@ export function createLineCommentController<T extends LineCommentShape>(
   const onLineSelected = (range: SelectedLineRange | null) => {
     if (!range) {
       note.select(null)
-      note.cancelDraft()
+      note.closeEmptyDraft()
       return
     }
 
@@ -461,7 +472,7 @@ export function createLineCommentController<T extends LineCommentShape>(
   const onLineSelectionEnd = (range: SelectedLineRange | null) => {
     if (!range) {
       if (props.clearSelectionOnSelectionEndNull) note.select(null)
-      note.cancelDraft()
+      note.closeEmptyDraft()
       return
     }
 

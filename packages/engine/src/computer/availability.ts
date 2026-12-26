@@ -1,5 +1,5 @@
 import os from "node:os"
-import { Context, Duration, Effect, Layer } from "effect"
+import { Context, Duration, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { httpClient } from "@vectordevai/core/effect/app-node-platform"
@@ -31,14 +31,14 @@ const MESSAGES: Record<Reason, string> = {
   "macos-version": `${Hands.NAME} needs macOS 14 or later.`,
   policy: `Your company turned off ${Hands.NAME}.`,
   offline: `Vector Local's Web access is None, and apps ${Hands.NAME} uses could reach the network without Vector seeing it, so ${Hands.NAME} is off. Change Web access in Vector Local to use it.`,
-  // Place-neutral: the engine may run in a Vector cloud workspace, where its machine is not the owner's computer.
+  // Place-neutral: the engine may run in a cloud workspace, where its machine is not the owner's computer.
   guest: `A guest is in this conversation, and only the owner can let ${Hands.NAME} use their apps.`,
   wsl: `${Hands.NAME} needs Vector's engine to run on Windows, not inside WSL.`,
   elevated: `Vector is running as administrator, so ${Hands.NAME} is off. Restart Vector normally to use it.`,
-  "may-train": `${Hands.NAME} can't send your screen to a model that may train on it.`,
+  "may-train": `${Hands.NAME} keeps your screen from models that may train on it. Pick another model, or change this in Settings › ${Hands.NAME}.`,
   unattended: `${Hands.NAME} is only available in a conversation you're in.`,
   disabled: `${Hands.NAME} is turned off for this conversation.`,
-  "cloud-workspace": `${Hands.NAME} isn't available in a Vector cloud workspace. Open this conversation in the Vector desktop app on your computer to use it.`,
+  "cloud-workspace": `${Hands.NAME} isn't available in a cloud workspace. Open this conversation in the Vector desktop app on your computer to use it.`,
 }
 
 export function message(reason: Reason) {
@@ -50,11 +50,18 @@ export function sessionReason(input: {
   internal?: string
   guest?: boolean
   freeModel?: { dataPolicy?: string }
+  /** The person lets such a model see the screen (Interface.training). */
+  training?: boolean
 }): Reason | undefined {
   if (input.parentID || input.internal) return "unattended"
   if (input.guest) return "guest"
-  if (input.freeModel && input.freeModel.dataPolicy !== "no-training") return "may-train"
+  if (mayTrain(input) && input.training !== true) return "may-train"
   return undefined
+}
+
+/** A free model with no word on training counts as one that may. */
+export function mayTrain(model: { freeModel?: { dataPolicy?: string } }) {
+  return model.freeModel !== undefined && model.freeModel.dataPolicy !== "no-training"
 }
 
 export type ClientCapabilities = { available: boolean; protocol?: number; reason?: string }
@@ -63,6 +70,11 @@ export interface Interface {
   readonly unavailable: () => Effect.Effect<Reason | undefined>
   readonly capabilities: () => Effect.Effect<ClientCapabilities>
   readonly actions: () => Effect.Effect<readonly Computer.ToolAction[]>
+  /**
+   * Whether this model may see the screen although it may train on it, as the person set it in the desktop app. Asked
+   * each time, so a change holds from the next request on; without an answer the screen stays with other models.
+   */
+  readonly training: (model: { freeModel?: { dataPolicy?: string } }) => Effect.Effect<boolean>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/ComputerAvailability") {}
@@ -99,7 +111,7 @@ function endpoint() {
     parsed.pathname !== "/"
   )
     return undefined
-  return { url: `${parsed.origin}${Computer.BRIDGE.capabilitiesPath}`, token }
+  return { origin: parsed.origin, token }
 }
 
 const layer = Layer.effect(
@@ -123,32 +135,39 @@ const layer = Layer.effect(
               : flags.client === "desktop" && process.platform === "linux"
                 ? "platform"
                 : "desktop"
-        const probe = yield* Effect.cachedWithTTL(
-          bridge
-            ? Effect.gen(function* () {
-                const decision = Egress.decide({ source: "computer-bridge", url: bridge.url, method: "GET" })
-                if (decision.decision !== "allow") return { reason: "bridge_unavailable" } satisfies Probe
-                return yield* client
-                  .execute(
-                    HttpClientRequest.get(bridge.url).pipe(
-                      HttpClientRequest.setHeaders({
-                        authorization: `Bearer ${bridge.token}`,
-                        [Computer.BRIDGE.protocolHeader]: String(Computer.PROTOCOL),
-                      }),
-                    ),
-                  )
-                  .pipe(
-                    Effect.flatMap(HttpClientResponse.schemaBodyJson(Computer.Capabilities)),
-                    Effect.map((capabilities): Probe => ({ capabilities })),
-                  )
-              }).pipe(
-                Effect.timeout("5 seconds"),
-                Effect.catch(() => Effect.succeed<Probe>({ reason: "bridge_unavailable" })),
+        // Nothing without a bridge, where Vector Local does not let it be asked, and for an answer that cannot be read.
+        const ask = <A>(path: string, answer: Schema.Codec<A, unknown>) =>
+          Effect.gen(function* () {
+            if (!bridge) return undefined
+            const url = `${bridge.origin}${path}`
+            if (Egress.decide({ source: "computer-bridge", url, method: "GET" }).decision !== "allow") return undefined
+            return yield* client
+              .execute(
+                HttpClientRequest.get(url).pipe(
+                  HttpClientRequest.setHeaders({
+                    authorization: `Bearer ${bridge.token}`,
+                    [Computer.BRIDGE.protocolHeader]: String(Computer.PROTOCOL),
+                  }),
+                ),
               )
-            : Effect.succeed<Probe>({ reason: "no_desktop_bridge" }),
-          Duration.seconds(30),
+              .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(answer)))
+          }).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.catch(() => Effect.succeed(undefined)),
+          )
+        const read = ask(Computer.BRIDGE.capabilitiesPath, Computer.Capabilities).pipe(
+          Effect.map(
+            (capabilities): Probe =>
+              capabilities ? { capabilities } : { reason: bridge ? "bridge_unavailable" : "no_desktop_bridge" },
+          ),
         )
-        return { probe, host }
+        return {
+          training: ask(Computer.BRIDGE.trainingPath, Computer.Training).pipe(
+            Effect.map((answer) => answer?.training === true),
+          ),
+          probe: yield* Effect.cachedWithTTL(read, Duration.seconds(30)),
+          host,
+        }
       }),
     )
 
@@ -193,7 +212,15 @@ const layer = Layer.effect(
       return (yield* current.probe).capabilities?.actions ?? []
     })
 
-    return Service.of({ unavailable, capabilities, actions })
+    const training = Effect.fn("ComputerAvailability.training")(function* (model: {
+      freeModel?: { dataPolicy?: string }
+    }) {
+      if (!mayTrain(model) || (yield* policy())) return false
+      const current = yield* InstanceState.get(state)
+      return yield* current.training
+    })
+
+    return Service.of({ unavailable, capabilities, actions, training })
   }),
 )
 

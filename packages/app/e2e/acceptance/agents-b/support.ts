@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Locator, Page } from "@playwright/test"
+import { modelPicker, signature } from "../../utils/app"
 import { expect, harness, messagesOf, restartEngine, test, textOf, type Hit } from "../helpers"
 
 // Group support for the agents-b specs (features 33 to 39): reads of the engine's HTTP API and of the requests the
@@ -108,9 +109,7 @@ export async function openTasks(page: Page) {
 
 /** A card in the Background tasks pane, by its title. */
 export function card(panel: Locator, title: string | RegExp) {
-  return panel.locator("article.vector-bg-tasks-card").filter({
-    has: panel.page().locator(".vector-bg-tasks-card-title, .vector-bg-tasks-card-heading", { hasText: title }),
-  })
+  return panel.getByRole("article", { name: title })
 }
 
 /** A unique word for this test run, so a prompt's text matches only the replies queued for it. */
@@ -163,6 +162,8 @@ export async function startDesktop(state: string) {
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CEILING_DIRECTORIES: root,
         AGENTS_B_DESKTOP_STATE: state,
+        // The published app: a dev build and Vector Beta say their own names in the tray.
+        VECTOR_CHANNEL: "prod",
         // The scheduler reads wall-clock times in the same zone as the spec that computes them.
         ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
       },
@@ -334,10 +335,49 @@ export const desktopTest = test.extend<{ desktop: { state: string; start: () => 
 /** Picks a model in the composer's model picker, which is what makes it the model unattended runs use. */
 export async function chooseModel(page: Page, name = "Test Model") {
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  const picker = page.locator(".vector-select-model-dialog")
+  const picker = modelPicker(page)
   await expect(picker).toBeVisible()
   await picker.locator("[data-option-key]", { hasText: name }).first().click()
   await expect(picker).toBeHidden()
+}
+
+/** Automations: a dialog opened from Home in the old design, a screen opened from the sidebar in the new one. */
+export async function openAutomations(page: Page) {
+  const home = page.locator('[data-action="home-open-automations"]')
+  await expect(home.or(automationsRow(page))).toBeVisible()
+  const screen = (await signature(page))
+    ? page.locator('[data-vxs-auto="root"]')
+    : page.getByRole("dialog", { name: "Automations" })
+  await home.or(automationsRow(page)).click()
+  await expect(screen).toBeVisible()
+  return screen
+}
+
+/** The new design's Automations row in the sidebar, which also says when the next one runs. */
+export function automationsRow(page: Page) {
+  return page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Automations/ })
+}
+
+/**
+ * The app's module that reads window.api.scheduledAgents, for `bridgeDesktop`: Home, the new design's screen and the
+ * list both share go through it.
+ */
+export const SCHEDULER = ["/src/features/scheduled/automations-api.ts"]
+
+/** The app's modules that read the desktop's workspaces and coding agents, in either design, for `bridgeDesktop`. */
+export const LAUNCHER = [
+  "/src/pages/layout-new.tsx",
+  "/src/features/agents/",
+  "/src/signature/screens/workflows/runs/",
+]
+
+/** The launcher's Host locally tile once it found the fake Claude Code and Codex, the only two installed and signed in. */
+export function hostTile(launcher: Locator) {
+  return launcher
+    .getByRole("button", { name: /^Host locally: 2 of \d+ ready to start$/ })
+    .or(
+      launcher.getByRole("radio", { name: /^Host locally/ }).and(launcher.getByTitle(/^2 of \d+ ready to start$/)),
+    )
 }
 
 /** The next time the clock reads `hour`:00 here, after `from`. */

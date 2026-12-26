@@ -558,7 +558,8 @@ export const bury = (tx: Handle, repository: string, key: string, now: number) =
 
 /**
  * Copies a version's text into a new version of a live skill, as a rollback: the version table never changes a row, so
- * a session that loaded an earlier version keeps its bytes.
+ * a session that loaded an earlier version keeps its bytes. `undo` marks the one Undo writes, which is no change of the
+ * owner's to undo next.
  */
 export const restore = Effect.fnUntraced(function* (
   tx: Handle,
@@ -567,7 +568,7 @@ export const restore = Effect.fnUntraced(function* (
     typeof BrainSkillVersionTable.$inferSelect,
     "name" | "description" | "procedure" | "checks" | "commands" | "failure" | "version"
   >,
-  input: { readonly actor: "user" | "vector"; readonly at: number },
+  input: { readonly actor: "user" | "vector"; readonly at: number; readonly undo?: true },
 ) {
   const version = (yield* latest(tx, skill.repository_id, skill.skill_key)) + 1
   yield* tx
@@ -615,7 +616,12 @@ export const restore = Effect.fnUntraced(function* (
       at: input.at,
       action: "rollback",
       actor: input.actor,
-      detail: { version: source.version, previousVersion: skill.version },
+      detail: {
+        version: source.version,
+        previousVersion: skill.version,
+        newVersion: version,
+        ...(input.undo ? { undo: true } : {}),
+      },
     })
     .run()
   return version

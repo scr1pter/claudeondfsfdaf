@@ -1,16 +1,13 @@
-import { createEffect, createMemo, For, Show } from "solid-js"
-import { createStore } from "solid-js/store"
+import { For, Show } from "solid-js"
 import { GithubDeviceSignIn } from "@/components/github-connect"
 import {
   ACTIONS_COPY,
   agentHandle,
   agentsApi,
-  agentsView,
   type AgentsStatus,
-  type AgentSetupPreview,
 } from "./agents-model"
 import { GithubRunDialog } from "./run-dialog"
-import { useAgentsStatus } from "./use-status"
+import { useAgentsSetup } from "./use-setup"
 import "./github-agents.css"
 
 export function GithubAgentsSetup(props: {
@@ -20,201 +17,7 @@ export function GithubAgentsSetup(props: {
   onStatus?: (status: AgentsStatus | undefined) => void
   onGithubConnected?: () => void
 }) {
-  const [state, setState] = createStore<{
-    mode: "own-key" | "codium"
-    model: string
-    keys: string
-    autoReview: boolean
-    share: boolean
-    preview?: AgentSetupPreview
-    previewKey?: string
-    opened?: string
-    error?: string
-    busy: boolean
-    operationId: string
-    bindOperationId: string
-    signingIn: boolean
-    run: boolean
-  }>({
-    mode: "own-key",
-    model: props.model ?? "",
-    keys: props.keys?.join(", ") ?? "",
-    autoReview: false,
-    share: false,
-    busy: false,
-    operationId: crypto.randomUUID(),
-    bindOperationId: crypto.randomUUID(),
-    signingIn: false,
-    run: false,
-  })
-  let revision = 0
-  const status = useAgentsStatus(
-    () => props.cwd,
-    () => {
-      revision += 1
-      setState({
-        preview: undefined,
-        previewKey: undefined,
-        opened: undefined,
-        error: undefined,
-        busy: false,
-        signingIn: false,
-        run: false,
-      })
-      props.onStatus?.(undefined)
-    },
-  )
-  const view = createMemo(() => agentsView(status.state.status))
-  const input = createMemo(() => ({
-    cwd: props.cwd ?? "",
-    mode: state.mode,
-    ...(state.mode === "own-key"
-      ? {
-          model: state.model.trim(),
-          keys: state.keys
-            .split(",")
-            .map((key) => key.trim())
-            .filter(Boolean),
-        }
-      : {}),
-    autoReview: state.mode === "own-key" && state.autoReview,
-    share: state.mode === "own-key" && state.share,
-  }))
-  const key = createMemo(() =>
-    JSON.stringify({
-      input: input(),
-      authority: {
-        epoch: status.state.authorityEpoch,
-        authorityId: status.state.status?.authorityId,
-        repositoryId: status.state.status?.repositoryId,
-        repository: status.state.status?.repo,
-        defaultBranch: status.state.status?.defaultBranch,
-        publicRepository: status.state.status?.publicRepository,
-        workflow: status.state.status?.workflow,
-        bound: status.state.status?.bound,
-        binding: status.state.status?.binding,
-      },
-    }),
-  )
-  const allowed = createMemo(
-    () =>
-      !!props.cwd &&
-      !!status.state.status?.signedIn &&
-      !!status.state.status.repositoryId &&
-      !!status.state.status.authorityId &&
-      !!status.state.status.canDispatch &&
-      view().kind !== "update-cli" &&
-      view().setup &&
-      (state.mode === "own-key" || view().codium) &&
-      (state.mode !== "own-key" ||
-        (!!state.model.trim() &&
-          state.keys
-            .split(",")
-            .filter((value) => value.trim())
-            .every((value) => /^[A-Z_][A-Z0-9_]*$/.test(value.trim())))),
-  )
-  createEffect(() => {
-    key()
-    revision += 1
-    setState({
-      preview: undefined,
-      previewKey: undefined,
-      opened: undefined,
-      error: undefined,
-      busy: false,
-      operationId: crypto.randomUUID(),
-      bindOperationId: crypto.randomUUID(),
-    })
-  })
-  createEffect(() => {
-    const next = status.state.status
-    props.onStatus?.(next)
-    if (!view().codium && state.mode === "codium") setState("mode", "own-key")
-  })
-  const preview = async () => {
-    const api = agentsApi()
-    if (!api || !allowed() || state.busy) return
-    const token = ++revision
-    const request = input()
-    const requestedKey = key()
-    setState({ busy: true, error: undefined, opened: undefined })
-    await api
-      .preview(request)
-      .then((value) => {
-        if (revision === token && requestedKey === key()) setState({ preview: value, previewKey: requestedKey })
-      })
-      .catch(() => {
-        if (revision === token)
-          setState("error", "Could not prepare the workflow. Check your GitHub access and try again.")
-      })
-    if (revision === token) setState("busy", false)
-  }
-  const setup = async () => {
-    const api = agentsApi()
-    const expectedRepositoryId = status.state.status?.repositoryId
-    const authorityId = status.state.status?.authorityId
-    if (
-      !api ||
-      !expectedRepositoryId ||
-      !authorityId ||
-      !allowed() ||
-      state.busy ||
-      !state.preview ||
-      state.previewKey !== key()
-    )
-      return
-    const token = ++revision
-    setState({ busy: true, error: undefined })
-    await api
-      .setup({ ...input(), expectedRepositoryId, authorityId, operationId: state.operationId })
-      .then((value) => {
-        if (revision === token) setState({ opened: value.url, preview: undefined, previewKey: undefined })
-      })
-      .catch(() => {
-        if (revision === token)
-          setState(
-            "error",
-            "The setup result may be uncertain. Check open pull requests before continuing. Vector does not resend automatically.",
-          )
-      })
-    if (revision === token) setState("busy", false)
-  }
-  const bind = async () => {
-    const api = agentsApi()
-    const cwd = props.cwd
-    const expectedRepositoryId = status.state.status?.repositoryId
-    const authorityId = status.state.status?.authorityId
-    if (
-      !api ||
-      !cwd ||
-      !expectedRepositoryId ||
-      !authorityId ||
-      state.busy ||
-      !status.state.status?.canDispatch ||
-      !view().codium
-    )
-      return
-    const token = ++revision
-    setState({ busy: true, error: undefined })
-    await api
-      .bind({ cwd, expectedRepositoryId, authorityId, operationId: state.bindOperationId })
-      .then((value) => {
-        if (revision !== token) return
-        if (value.state === "failed") setState("error", "Binding did not complete. Check the workflow and try again.")
-        if (value.state === "pending")
-          setState("error", "Binding is still pending. Check the Actions run, then check again.")
-        if (value.runUrl || value.workflowUpdate) setState("opened", value.runUrl ?? value.workflowUpdate)
-        status.reload()
-      })
-      .catch(() => {
-        if (revision === token)
-          setState(
-            "error",
-            "The connection result may be uncertain. Check its Actions run and refresh your bindings before continuing. Vector does not resend automatically.",
-          )
-      })
-    if (revision === token) setState("busy", false)
-  }
+  const { state, setState, status, view, key, allowed, preview, setup, bind } = useAgentsSetup(props)
   return (
     <div class="github-agents" data-github-agents-setup>
       <header>
@@ -234,7 +37,7 @@ export function GithubAgentsSetup(props: {
             <p role="status">Checking GitHub…</p>
           </Show>
           <Show when={status.state.error}>
-            <p role="alert">{status.state.error}</p>
+            <p role={status.state.offGithub ? "status" : "alert"}>{status.state.error}</p>
           </Show>
           <Show when={view().kind === "sign-in"}>
             <p>Sign in to GitHub to check your repository access.</p>
@@ -440,7 +243,7 @@ export function GithubAgentsSetup(props: {
               <a href={state.opened} target="_blank" rel="noopener noreferrer">
                 Open on GitHub
               </a>
-              . Check and merge workflow changes before checking again.
+              {state.merge ? ". Check and merge workflow changes before checking again." : "."}
             </p>
           </Show>
           <Show when={state.error}>

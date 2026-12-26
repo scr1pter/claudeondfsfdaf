@@ -1,0 +1,203 @@
+/* Settings › Updates & about (Settings-More page=updates). */
+html[data-shell="signature"] [data-vxs-about="update"] > [data-part="head"] {
+  padding: 16px 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 600 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"] {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"][data-state="up-to-date"],
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"][data-state="ready"] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"][data-state="checking"],
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"][data-state="downloading"],
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"][data-state="installing"] {
+  background: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="dot"][data-state="error"] {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] > [data-part="head"] > p,
+html[data-shell="signature"] [data-vxs-about="plain"] p {
+  margin: 2px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="progress"] {
+  max-width: 360px;
+  height: 4px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="progress"] > span {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] > [data-part="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="local"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="local"] + [data-part="local"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="words"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="line"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="name"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="state"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="why"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+/* The version: a heading and a line, no hairline under them. */
+html[data-shell="signature"] [data-vxs-about="plain"] {
+  margin-top: 16px;
+  padding: 16px 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-about="plain"] h2 {
+  margin: 0;
+  font: 600 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-about="plain"] + [data-vxs-settings="section"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-about="links"] {
+  display: flex;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+html[data-shell="signature"] [data-vxs-about="notices"] {
+  padding: 12px 0;
+}
+
+html[data-shell="signature"] [data-vxs-about="links"] > button,
+html[data-shell="signature"] [data-vxs-about="notices"] button {
+  padding: 0 8px;
+}
+
+/* The first button's words line up with the text above it. */
+html[data-shell="signature"] [data-vxs-about="links"] > button:first-child,
+html[data-shell="signature"] [data-vxs-about="notices"] > button {
+  margin-left: -8px;
+}
+
+html[data-shell="signature"] [data-vxs-about="notices"] [data-part="chevron"] {
+  display: grid;
+  place-items: center;
+  transition: transform 140ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-about="notices"] [aria-expanded="true"] [data-part="chevron"] {
+  transform: rotate(90deg);
+}
+
+html[data-shell="signature"] [data-vxs-about="notices"] [data-part="panel"] {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--vxs-code);
+}
+
+html[data-shell="signature"] [data-vxs-about="notices"] pre {
+  max-height: 320px;
+  margin: 0 0 6px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-about="notices"] [data-part="panel"] > button {
+  margin-left: -8px;
+}
+
+html[data-shell="signature"] [data-vxs-about="restart"] [data-part="title"] {
+  margin: 0;
+  padding: 16px 16px 0;
+  font: 600 15px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-about="restart"] [data-part="text"] {
+  margin: 4px 0 0;
+  padding: 0 16px 12px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-about="restart"] [data-part="actions"] {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-about="update"] [data-part="actions"] [data-component="vxs-button"] {
+  gap: 6px;
+}

@@ -5,6 +5,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { BrainLearn } from "@vectordevai/core/brain/learn"
 import { Computer } from "@vectordevai/schema/computer"
 import { SessionMemory } from "@/session/memory"
+import { MessageV2 } from "@/session/message-v2"
 import { SessionTaskSize } from "@/session/task-size"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 
@@ -64,6 +65,7 @@ test("admission preserves a computer mention as a hint while stripping engine me
       [SessionMemory.RECALL]: { ids: ["claimed"] },
       [SessionMemory.KNOWLEDGE]: { document: "claimed" },
       [SessionMemory.PERSONAL]: ["claimed"],
+      [MessageV2.REPLAY]: "msg_claimed",
     }),
   ).toEqual({ [Computer.MENTION_KEY]: marker })
 })

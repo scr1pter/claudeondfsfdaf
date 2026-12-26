@@ -1,6 +1,7 @@
-import { expect, mock, beforeEach } from "bun:test"
+import { afterAll, expect, mock, beforeEach } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Effect, Exit, Layer } from "effect"
+import { restoreMcpSdk } from "../fixture/mcp-sdk"
 import { testEffect } from "../lib/effect"
 
 // Mock UnauthorizedError to match the SDK's class
@@ -143,6 +144,8 @@ void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({
   UnauthorizedError: MockUnauthorizedError,
 }))
 
+afterAll(restoreMcpSdk)
+
 beforeEach(() => {
   transportCalls.length = 0
   simulateAuthFlow = true
@@ -170,6 +173,17 @@ const mcpTest = testEffect(
     LayerNode.group([MCP.node, McpAuth.node, EventV2Bridge.node, Config.node, CrossSpawnSpawner.node, FSUtil.node]),
   ),
 )
+
+// The servers whose change the engine reports from here on, in order.
+const trackToolsChanged = Effect.gen(function* () {
+  const changed: string[] = []
+  const unsubscribe = yield* (yield* EventV2Bridge.Service).listen((event) => {
+    if (event.type === MCP.ToolsChanged.type) changed.push((event.data as { server: string }).server)
+    return Effect.void
+  })
+  yield* Effect.addFinalizer(() => unsubscribe)
+  return changed
+})
 
 const config = (name: string) => ({
   mcp: {
@@ -340,15 +354,35 @@ mcpTest.instance(
 
         simulateAuthFlow = false
         connectSucceedsImmediately = true
+        const changed = yield* trackToolsChanged
 
         const result = yield* mcp.authenticate("test-oauth-connect")
         expect(result.status).toBe("connected")
 
         const after = yield* mcp.status()
         expect(after["test-oauth-connect"]?.status).toBe("connected")
+        // Clients hear of it, so they read the server's status and prompts again.
+        expect(changed).toEqual(["test-oauth-connect"])
       }),
     ),
   { trusted: true, config: config("test-oauth-connect") },
+)
+
+mcpTest.instance(
+  "finishAuth() connects the server and tells clients",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* MCP.Service
+      const name = "test-oauth-finish"
+      yield* mcp.add(name, { type: "remote", url: "https://example.com/mcp" })
+      expect((yield* mcp.startAuth(name)).authorizationUrl).toContain("https://auth.example.com/authorize")
+      const changed = yield* trackToolsChanged
+      connectSucceedsImmediately = true
+
+      expect(yield* mcp.finishAuth(name, "code")).toEqual({ status: "connected" })
+      expect(changed).toEqual([name])
+    }),
+  { trusted: true, config: config("test-oauth-finish") },
 )
 
 // An app on another computer starts the sign-in, and connects the server itself when no page is needed.

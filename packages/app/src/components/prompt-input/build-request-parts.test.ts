@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { Hands } from "@vectordevai/schema/hands"
+import { selectionFromLines, type SelectedLineRange } from "@/context/file/types"
 import type { Prompt } from "@/context/prompt"
-import { buildRequestParts, withSyntheticText } from "./build-request-parts"
+import { parseCommentNote } from "@/utils/comment-note"
+import { buildRequestParts, typedMention, withSyntheticText } from "./build-request-parts"
 
 describe("buildRequestParts", () => {
   test("plain text mentions do not create computer markers without a pill", () => {
@@ -292,29 +294,36 @@ describe("buildRequestParts", () => {
     expect(files.map((part) => (part.type === "file" ? part.filename : ""))).toEqual(["a.png", "b.pdf"])
   })
 
-  test("preserves an external attachment source path for the model", () => {
-    const result = buildRequestParts({
-      prompt: [],
-      context: [],
-      images: [
-        {
-          type: "image",
-          id: "img_external",
-          filename: "vector.global.dat",
-          sourcePath: "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat",
-          mime: "text/plain",
-          dataUrl: "data:text/plain;base64,AAA",
-        },
-      ],
-      text: "inspect this",
-      messageID: "msg_external",
-      sessionID: "ses_external",
-      sessionDirectory: "C:\\Repos\\sst\\vector",
-    })
+  test("tells this computer's own engine where an attached file lies, and any other server its name only", () => {
+    const sourcePath = "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat"
+    const sent = (paths?: boolean, takenBack = false) =>
+      buildRequestParts({
+        prompt: [],
+        context: [],
+        images: [
+          {
+            type: "image",
+            id: "img_external",
+            // Undo and the history give a message back as this computer's engine kept it: the path is the name.
+            ...(takenBack ? { filename: sourcePath } : { filename: "vector.global.dat", sourcePath }),
+            mime: "text/plain",
+            dataUrl: "data:text/plain;base64,AAA",
+          },
+        ],
+        text: "inspect this",
+        messageID: "msg_external",
+        sessionID: "ses_external",
+        sessionDirectory: "C:\\Repos\\sst\\vector",
+        paths,
+      })
 
-    expect(result.requestParts.find((part) => part.type === "file")?.filename).toBe(
-      "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat",
-    )
+    for (const takenBack of [false, true]) {
+      const name = (paths?: boolean) =>
+        sent(paths, takenBack).requestParts.find((part) => part.type === "file")?.filename
+      expect(name(true)).toBe(sourcePath)
+      expect(name(false)).toBe("vector.global.dat")
+      expect(JSON.stringify(sent(undefined, takenBack))).not.toContain("Luke")
+    }
   })
 
   test("preserves reference aliases as directory file parts", () => {
@@ -399,6 +408,25 @@ describe("buildRequestParts", () => {
     expect(files).toHaveLength(2)
     expect(files.some((part) => part.type === "file" && part.url === "file:///repo/src/review.ts")).toBe(true)
     expect(files.some((part) => part.type === "file" && part.url === "file:///repo/src/shared.ts")).toBe(true)
+  })
+
+  test("sends a comment on a plan step as a note that names the step, and no file", () => {
+    const plan = { step: "step-3", number: 3, title: "Show a note on the finding card" }
+    const result = buildRequestParts({
+      prompt: [{ type: "text", content: "look", start: 0, end: 4 }],
+      context: [{ key: "ctx:plan", type: "file", path: "Plan · Step 3", comment: "Use @src/words.ts", plan }],
+      images: [],
+      text: "look",
+      messageID: "msg_plan_comment",
+      sessionID: "ses_plan_comment",
+      sessionDirectory: "/repo",
+    })
+    expect(result.requestParts.filter((part) => part.type === "file" && part.url.includes("Plan"))).toEqual([])
+    const note = result.requestParts.find((part) => part.type === "text" && part.synthetic)
+    expect(note).toMatchObject({ metadata: { vectorComment: { comment: "Use @src/words.ts", plan } } })
+    expect(note?.type === "text" && note.text).toContain(
+      'step 3 of the plan (id step-3, "Show a note on the finding card")',
+    )
   })
 
   test("handles Windows paths correctly (simulated on macOS)", () => {
@@ -634,6 +662,76 @@ describe("buildRequestParts", () => {
     })
   })
 
+  test("lines asked to be redone carry their diff to the agent and their label to the timeline", () => {
+    const selection = { startLine: 3, startChar: 0, endLine: 4, endChar: 0 }
+    const diff = "@@ -3,1 +3,2 @@\n-old\n+```ts\n+new"
+    const built = buildRequestParts({
+      prompt: [{ type: "text", content: "make it shorter", start: 0, end: 15 }],
+      context: [
+        { key: "ctx:redo", type: "file", path: "src/a.ts", selection, comment: "Redo this part", diff },
+        { key: "ctx:note", type: "file", path: "src/a.ts", selection, comment: "Why this?" },
+      ],
+      images: [],
+      text: "make it shorter",
+      messageID: "msg_redo",
+      sessionID: "ses_redo",
+      sessionDirectory: "/repo",
+    })
+    const [typed, redo, file, note] = built.requestParts
+    expect(typed).toMatchObject({ type: "text", text: "make it shorter" })
+    expect(redo).toMatchObject({
+      type: "text",
+      synthetic: true,
+      metadata: { vectorComment: { path: "src/a.ts", selection, comment: "Redo this part" } },
+    })
+    const said = redo.type === "text" ? redo.text : ""
+    expect(said).toContain("at lines 3 through 4 of src/a.ts. ")
+    // Fenced by more backticks than the code itself has.
+    expect(said).toEndWith(`\n\`\`\`\`diff\n${diff}\n\`\`\`\``)
+    expect(file).toMatchObject({ type: "file", url: "file:///repo/src/a.ts?start=3&end=4" })
+    expect(note).toMatchObject({ type: "text", text: expect.stringContaining("following comment regarding") })
+  })
+
+  test("a comment on the old side of a diff says its lines are numbered as before the change", () => {
+    const sent = (range: SelectedLineRange) => {
+      const parts = buildRequestParts({
+        prompt: [{ type: "text", content: "look", start: 0, end: 4 }],
+        context: [
+          {
+            key: "ctx:old",
+            type: "file",
+            path: "src/a.ts",
+            selection: selectionFromLines(range),
+            comment: "Why?",
+            preview: "the removed text",
+          },
+        ],
+        images: [],
+        text: "look",
+        messageID: "msg_old_side",
+        sessionID: "ses_old_side",
+        sessionDirectory: "/repo",
+      }).requestParts
+      return {
+        note: parts.flatMap((part) => (part.type === "text" && part.synthetic ? [part.text] : [])),
+        files: parts.flatMap((part) => (part.type === "file" ? [part.url] : [])),
+      }
+    }
+
+    const plain = "The user made the following comment regarding line 2 of src/a.ts: Why?"
+    expect(sent({ start: 2, end: 2 }).note).toEqual([plain])
+    expect(sent({ start: 2, end: 2, side: "additions" }).note).toEqual([plain])
+
+    const old = sent({ start: 4, end: 2, side: "deletions" })
+    expect(old.note).toEqual([
+      "The user made the following comment regarding lines 2 through 4 of src/a.ts as it was before the change, on the side of the diff that shows removed lines; what is attached is the file as it is now and can differ: Why?",
+    ])
+    expect(old.files).toEqual(["file:///repo/src/a.ts?start=2&end=4"])
+    // The transcript reads the file's name back from the note when the message came without its metadata.
+    expect(parseCommentNote(old.note[0])).toMatchObject({ path: "src/a.ts", comment: "Why?" })
+    expect(parseCommentNote(plain)).toMatchObject({ path: "src/a.ts", comment: "Why?" })
+  })
+
   test("adds instructions after the build without changing the ids already shown", () => {
     const built = buildRequestParts({
       prompt: [{ type: "text", content: "what is this", start: 0, end: 12 }],
@@ -662,5 +760,28 @@ describe("buildRequestParts", () => {
     const ids = sent.map((part) => part.id)
     expect(ids).toEqual([...ids].sort())
     expect(withSyntheticText(built, [])).toBe(built.requestParts)
+  })
+})
+
+describe("typedMention", () => {
+  test("is an @ at the start of a word, with what stands behind it", () => {
+    expect(typedMention("@")).toEqual({ query: "", start: 0 })
+    expect(typedMention("see @src/a.ts")).toEqual({ query: "src/a.ts", start: 4 })
+    expect(typedMention("two\n(@types/react@18")).toEqual({ query: "types/react@18", start: 5 })
+    expect(typedMention("ask sam@example.com about @model")).toEqual({ query: "model", start: 26 })
+    expect(typedMention("看看@模型")).toEqual({ query: "模型", start: 2 })
+    expect(typedMention("see @src/a.ts now")).toBeUndefined()
+  })
+
+  test("is none inside an address, a version or a page's path", () => {
+    for (const text of [
+      "clone git@github.com:acme/app.git",
+      "write to sam@example.com",
+      "pin react@18.2.0",
+      "read https://example.com/@sam/post",
+      "first.last+list@",
+      "josé@example.com",
+    ])
+      expect(typedMention(text), text).toBeUndefined()
   })
 })

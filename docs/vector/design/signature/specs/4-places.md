@@ -57,7 +57,7 @@ Mockup rules (BLEND's, unchanged): "You", "Codium Max", "@you"; no personal name
 
 **Why this one.** Today's three labelled buttons stay exactly as they are and the header grows by one 38 px control instead of four new buttons. The side panel is already a tabbed container in today's code (Context, Browser, Sources, Changes), so new panes are new tabs, not a new idea. The same menu sits where you look when the panel is closed (header) and where you switch when it is open (strip "+"). Digits follow the menu order, so they are learnable. Rejected: a button per pane (crowds the header), a pane rail on the right edge (a second sidebar against Signature's one calm sidebar), panes only in ⌘K (beginners never find them).
 
-**Pane body (new panes).** Under the 43 px strip, the pane draws in the shell's tokens, like Browser A: fill `--vxs-main`; a **pane toolbar** 36 tall, 1 px `--vxs-hairline` below, padding 0 8 0 12, gap 4 (BLEND 6.0 toolbar recipe). Board size: header 44, chat column 600 | resize handle | panel 655 (BLEND 6.A); panel body 813 tall.
+**Pane body (new panes).** Under the 43 px strip, the pane draws in the shell's tokens, like Browser A: fill `--vxs-main`; a **pane toolbar** 36 tall, 1 px `--vxs-hairline` below, padding 0 8 0 12, gap 4 (BLEND 6.0 toolbar recipe). Board size: header 44, chat column 481 | resize handle | panel 656 (BLEND 2.1); panel body 813 tall.
 
 ### 1.2 Plan pane
 
@@ -382,10 +382,10 @@ Existing boards get the On-call verb, the Panels button and the Live kind glyph 
 
 ### 6.1 Shared
 
-- Files in `scratchpad/vector-glass-canvas/project/`, the `.dc.html` format of Main (BLEND 8.1). Each board is **1600 x 1000**, window 1520 x 900, artboard padding 50 / 40, sidebar 264, stage 1256 (SCREENS 1.1). Copy Chat.dc.html's helmet styles, frame, wallpaper, helpers, tokens, sidebar, header and composer, after the running chips pass lands; lay out at 1600 as Tasks.dc.html does.
+- Files in `scratchpad/vector-glass-canvas/project/`, the `.dc.html` format of Main (BLEND 8.1). Each board is **1600 x 1000**, window 1520 x 900, artboard padding 50 / 40, sidebar 383, stage 1137 (SCREENS 1.1). Copy Chat.dc.html's helmet styles, frame, wallpaper, helpers, tokens, sidebar, header and composer, after the running chips pass lands; lay out at 1600 as Tasks.dc.html does.
 - **Sidebar**: BLEND 8.2 content plus the On-call verb (meta "◆ 1" on every board). Live 4 as BLEND 8.2 (Oncall adds its job; 6.5).
 - **Header**: BLEND 4.1 plus the Panels button after Terminal.
-- **Composer chips: one row, never wrapping.** Left "where": the 14 px host glyph alone in a 24 x 24 chip (tooltip "This Mac"), then the project chip ("vector ⌄" or "vectordev.ai ⌄"). Right "how": model "Codium Auto ⌄", mode "● Manual ⌄", effort "Balanced ⌄", speed "● Normal ⌄", Codium ring "◔ 64%". `flex-wrap: nowrap`. When the composer narrows, compact in this order until the row fits: (1) the ring drops "64%"; (2) the model name truncates (min 72 px, 16 px mask fade); (3) mode, effort and speed hide their chevrons until hover or focus; (4) speed shows only its dot while Normal. Split boards (chat 600, composer 536) normally need steps 1 and 2.
+- **Composer chips: one row, never wrapping.** Left "where": the 14 px host glyph alone in a 24 x 24 chip (tooltip "This Mac"), then the project chip ("vector ⌄" or "vectordev.ai ⌄"). Right "how": model "Codium Auto ⌄", mode "● Manual ⌄", effort "Balanced ⌄", speed "● Normal ⌄", Codium ring "◔ 64%". `flex-wrap: nowrap`. When the composer narrows, compact in this order until the row fits: (1) the ring drops "64%"; (2) the model name truncates (min 72 px, 16 px mask fade); (3) mode, effort and speed hide their chevrons until hover or focus; (4) speed shows only its dot while Normal. Split boards (chat 481, composer 417) need all four, and the model then shows only its glyph (BLEND 4.4, open decision 11).
 - **Canvas** (`canvas.json`, after the existing boards; the other run edits boards, so add these entries when it has finished): title note `title1` at (0, 8220) "Where future features live"; purple note at (−480, 8520), w 400: "Six boards show where planned features would sit. Plan, Artifacts and the iOS Simulator are side-panel panes, opened from the new Panels button by Terminal or with ⌥⌘ digits. On-call is a new sidebar verb. Computer use is the /computer command. The walkthrough is a welcome card and four quick stops. Tweaks switch each board's states."
 
 | File | x | y | Title |
@@ -401,7 +401,7 @@ All interactive, `$preview` 1600 x 1000.
 
 ### 6.2 Plan.dc.html
 
-- **Shows**: Chat's session "Warn on review model evidence" (selected in the sidebar), chat column 600 | panel 655 with the Plan pane active; strip chips Changes `6` · Plan; Panels button active.
+- **Shows**: Chat's session "Warn on review model evidence" (selected in the sidebar), chat column 481 | panel 656 with the Plan pane active; strip chips Changes `6` · Plan; Panels button active.
 - **Props**: `state` enum drafting | ready | running | done | stopped | empty (default ready); `edit` boolean (default false; only in ready).
 - **Plan** (goal = Chat's first user message):
   1. "Find where findings are built" · ai-review.ts · sub-steps "Search for modelEvidence in packages/app/src", "Read ai-review.ts and pull-requests.tsx".
@@ -414,7 +414,7 @@ All interactive, `$preview` 1600 x 1000.
 
 ### 6.3 Artifacts.dc.html
 
-- **Shows**: vectordev.ai session "Stack the Codium plan cards on phones" (selected), chat 600 | panel 655, Artifacts active (chips Browser · Artifacts `7`).
+- **Shows**: vectordev.ai session "Stack the Codium plan cards on phones" (selected), chat 481 | panel 656, Artifacts active (chips Browser · Artifacts `7`).
 - **Props**: `view` enum list | preview | empty (default list); `scope` enum session | project (default project).
 - **Sample** (`project`):
   - "Stack the Codium plan cards on phones" (This session): Page "Plan cards, phone layout" · localhost:4321/codium · 11:58; Screenshot "Before: cards at 390 × 844" · 11:52; Screenshot "After: cards stacked" · 11:59; Diagram "Card breakpoints" · 3 widths · 11:55.
@@ -425,7 +425,7 @@ All interactive, `$preview` 1600 x 1000.
 
 ### 6.4 Simulator.dc.html
 
-- **Shows**: vector session "Check Remote's Sessions screen on iPhone" (selected, running), chat 600 | panel 655, iOS Simulator active (orbit on its chip while driving).
+- **Shows**: vector session "Check Remote's Sessions screen on iPhone" (selected, running), chat 481 | panel 656, iOS Simulator active (orbit on its chip while driving).
 - **Props**: `state` enum idle | building | driving | control | permission (default driving); `logs` boolean (default false).
 - **Chat**: user "Check Remote's Sessions screen on iPhone. The Done tab looks empty even when sessions finished today."; Vector "I'll build Remote, open Sessions in the simulator and tap through the tabs."; tool row `device-phone` · **Simulator** · "Built and opened Vector Remote · iPhone 17 Pro" · "38s" **(new row kind)**; simulator row with three 40 x 86 portrait thumbs, "Tapped “Needs you” · Sessions", "3 steps"; running row (orbit) "Simulator · Tapping “Done”"; working line "1m 10s · Codium · Using the iOS Simulator"; Stop.
 - **Pane**: as 1.4; driving shows the touch point on the "Done" segment, ripple, device glow, driving bar 'Vector is using the simulator · Tapping "Done"'. Logs (open with `logs`): "10:41:02 · Vector Remote · Loaded 3 sessions"; "10:41:05 · warning · Sessions › Done: list is empty for today"; "10:41:06 · error · TypeError: finishedAt is undefined".
@@ -445,7 +445,7 @@ All interactive, `$preview` 1600 x 1000.
 
 ### 6.6 Commands.dc.html
 
-- **Shows**: a new vector session "Put the Codium bugs in a note" (selected; a new row at the top of the vector project, so BLEND 8.2's other rows stay as they are), full-stage chat (composer 720). Chat: user "Put the five Codium bugs from today's review into a new note called “Codium bugs” in Notes."; Vector "I'll open Notes, make a note called “Codium bugs” and add the five bugs as a list." The sample is an ordinary app on Hands' allowlist; Vector itself (any channel, Vector Dev included) is on Hands' never-list, so no board shows Hands using Vector.
+- **Shows**: a new vector session "Put the Codium bugs in a note" (selected; a new row at the top of the vector project, or in Live while it runs, so BLEND 8.2's other rows stay as they are), full-stage chat (composer 720). Chat: user "Put the five Codium bugs from today's review into a new note called “Codium bugs” in Notes."; Vector "I'll open Notes, make a note called “Codium bugs” and add the five bugs as a list." The sample is an ordinary app on Hands' allowlist; Vector itself (any channel, Vector Dev included) is on Hands' never-list, so no board shows Hands using Vector.
 - **Props**: `state` enum menu | palette | firstrun | running | cloud (default menu); `mode` enum screen | alongside (default screen; running only).
 - **menu**: the editor holds "/"; the "/" menu with 3.1's groups, `/computer` active; host glyph chip "This Mac".
 - **palette**: ⌘K (SCREENS 5 board recipe) with query "use", Commands group: Let Vector use your computer · Run on your cloud computer · Toggle iOS Simulator ⌥⌘5 · Toggle Browser ⌥⌘2; Sessions group: "Put the Codium bugs in a note".

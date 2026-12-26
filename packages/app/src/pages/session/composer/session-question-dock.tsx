@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, onCleanup, onMount, type Component } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useMutation } from "@tanstack/solid-query"
 import { Button } from "@vectordevai/ui/button"
@@ -61,7 +61,13 @@ function Option(props: {
   )
 }
 
-export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit: () => void }> = (props) => {
+type QuestionDockProps = { request: QuestionRequest; onSubmit: () => void }
+
+/**
+ * What a question dock knows and does, whatever draws it: the pages, the answers (kept while the session is open), the
+ * keys, and the reply. `focusFirst` says whether the dock may take the focus when it appears; it always does without it.
+ */
+export function createQuestionDock(props: QuestionDockProps & { focusFirst?: () => boolean }) {
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const language = useLanguage()
@@ -79,11 +85,9 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     editing: false,
     focus: 0,
     minimized: false,
-    optionsHeight: 180,
   })
 
-  let root: HTMLDivElement | undefined
-  let optionsRef: HTMLDivElement | undefined
+  let root: HTMLElement | undefined
   let customRef: HTMLButtonElement | undefined
   let optsRef: HTMLButtonElement[] = []
   let replied = false
@@ -100,13 +104,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     const n = Math.min(store.tab + 1, total())
     return language.t("session.question.progress", { current: n, total: total() })
   })
-  const customLabel = () => language.t("ui.messagePart.option.typeOwnAnswer")
-  const customPlaceholder = () => language.t("ui.question.custom.placeholder")
-
   const last = createMemo(() => store.tab >= total() - 1)
-  const collapse = useSpring(() => (store.minimized ? 1 : 0), { visualDuration: 0.3, bounce: 0 })
-  const hidden = createMemo(() => Math.max(0, Math.min(1, collapse())))
-  const optionsOff = createMemo(() => hidden() > 0.98)
 
   const customUpdate = (value: string, selected: boolean = on()) => {
     const prev = input().trim()
@@ -195,15 +193,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
       if (raf !== undefined) cancelAnimationFrame(raf)
     })
 
-    focus(pickFocus())
-  })
-
-  createEffect(() => {
-    const el = optionsRef
-    if (!el) return
-    const update = () => setStore("optionsHeight", (height) => Math.max(height, el.scrollHeight))
-    update()
-    createResizeObserver(el, update)
+    if (props.focusFirst?.() ?? true) focus(pickFocus())
   })
 
   onCleanup(() => {
@@ -319,8 +309,11 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     focus(store.focus + step)
   }
 
+  // Enter and Escape of an input method end the word being written; keyCode 229 is how some browsers say so.
+  const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229
+
   const nav = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return
+    if (event.defaultPrevented || composing(event)) return
 
     if (event.key === "Escape") {
       event.preventDefault()
@@ -389,6 +382,20 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     focus(options().length)
   }
 
+  const customKey = (event: KeyboardEvent) => {
+    if (composing(event)) return
+    if (event.key === "Escape") {
+      event.preventDefault()
+      setStore("editing", false)
+      focus(options().length)
+      return
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) return
+    if (event.key !== "Enter" || event.shiftKey) return
+    event.preventDefault()
+    commitCustom()
+  }
+
   const resizeInput = (el: HTMLTextAreaElement) => {
     el.style.height = "0px"
     el.style.height = `${el.scrollHeight}px`
@@ -450,27 +457,83 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     focus(pickFocus())
   }
 
+  return {
+    store,
+    questions,
+    question,
+    options,
+    input,
+    on,
+    multi,
+    summary,
+    last,
+    sending,
+    answered,
+    picked,
+    selectOption,
+    customUpdate,
+    customOpen,
+    customToggle,
+    toggleCustomMark,
+    customKey,
+    commitCustom,
+    focusCustom,
+    resizeInput,
+    nav,
+    next,
+    back,
+    jump,
+    reject,
+    minimize,
+    restore,
+    onOptionFocus: (index: number) => setStore("focus", index),
+    setEditing: (editing: boolean) => setStore("editing", editing),
+    setRoot: (el: HTMLElement) => (root = el),
+    setOption: (index: number, el: HTMLButtonElement) => (optsRef[index] = el),
+    setCustom: (el: HTMLButtonElement) => (customRef = el),
+  }
+}
+
+export const SessionQuestionDock: Component<QuestionDockProps> = (props) => {
+  const language = useLanguage()
+  const dock = createQuestionDock(props)
+  const store = dock.store
+  const customLabel = () => language.t("ui.messagePart.option.typeOwnAnswer")
+  const customPlaceholder = () => language.t("ui.question.custom.placeholder")
+  const collapse = useSpring(() => (store.minimized ? 1 : 0), { visualDuration: 0.3, bounce: 0 })
+  const hidden = createMemo(() => Math.max(0, Math.min(1, collapse())))
+
+  let optionsRef: HTMLDivElement | undefined
+  const [height, setHeight] = createSignal(180)
+  createEffect(() => {
+    const el = optionsRef
+    if (!el) return
+    const update = () => setHeight((height) => Math.max(height, el.scrollHeight))
+    update()
+    createResizeObserver(el, update)
+  })
+
   return (
     <div data-component="session-question-dock">
       <DockPrompt
         kind="question"
-        ref={(el) => (root = el)}
-        onKeyDown={nav}
+        ref={dock.setRoot}
+        onKeyDown={dock.nav}
         header={
           <>
-            <div data-slot="question-header-title">{summary()}</div>
+            <div data-slot="question-header-title">{dock.summary()}</div>
             <div data-slot="question-header-actions">
-              <Show when={total() > 1}>
+              <Show when={dock.questions().length > 1}>
                 <div data-slot="question-progress">
-                  <For each={questions()}>
+                  <For each={dock.questions()}>
                     {(_, i) => (
                       <button
                         type="button"
                         data-slot="question-progress-segment"
                         data-active={i() === store.tab}
-                        data-answered={answered(i())}
-                        disabled={sending()}
-                        onClick={() => jump(i())}
+                        data-answered={dock.answered(i())}
+                        disabled={dock.sending()}
+                        onClick={() => dock.jump(i())}
                         aria-label={`${language.t("ui.tool.questions")} ${i() + 1}`}
                       />
                     )}
@@ -483,9 +546,10 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
                 data-icon="chevron-down"
                 data-size="normal"
                 data-variant="ghost"
-                disabled={sending()}
+                disabled={dock.sending()}
                 style={{ transform: `rotate(${hidden() * 180}deg)` }}
-                onClick={store.minimized ? restore : minimize}
+                // Read at the press: read here, it would build the header anew, and the keyboard would lose this button.
+                onClick={() => (store.minimized ? dock.restore() : dock.minimize())}
                 aria-label={language.t(store.minimized ? "session.question.restore" : "session.question.minimize")}
               >
                 <Icon name="chevron-down" size="small" />
@@ -495,23 +559,29 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
         }
         footer={
           <>
-            <Button variant="ghost" size="large" disabled={sending()} onClick={reject} aria-keyshortcuts="Escape">
+            <Button
+              variant="ghost"
+              size="large"
+              disabled={dock.sending()}
+              onClick={dock.reject}
+              aria-keyshortcuts="Escape"
+            >
               {language.t("ui.common.dismiss")}
             </Button>
             <div data-slot="question-footer-actions">
               <Show when={store.tab > 0}>
-                <Button variant="secondary" size="large" disabled={sending()} onClick={back}>
+                <Button variant="secondary" size="large" disabled={dock.sending()} onClick={dock.back}>
                   {language.t("ui.common.back")}
                 </Button>
               </Show>
               <Button
-                variant={last() ? "primary" : "secondary"}
+                variant={dock.last() ? "primary" : "secondary"}
                 size="large"
-                disabled={sending()}
-                onClick={next}
+                disabled={dock.sending()}
+                onClick={dock.next}
                 aria-keyshortcuts="Meta+Enter Control+Enter"
               >
-                {last() ? language.t("ui.common.submit") : language.t("ui.common.next")}
+                {dock.last() ? language.t("ui.common.submit") : language.t("ui.common.next")}
               </Button>
             </div>
           </>
@@ -526,35 +596,39 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
             overflow: store.minimized ? "hidden" : undefined,
           }}
         >
-          {question()?.question}
+          {dock.question()?.question}
         </div>
         <Show when={!store.minimized}>
-          <Show when={multi()} fallback={<div data-slot="question-hint">{language.t("ui.question.singleHint")}</div>}>
+          <Show
+            when={dock.multi()}
+            fallback={<div data-slot="question-hint">{language.t("ui.question.singleHint")}</div>}
+          >
             <div data-slot="question-hint">{language.t("ui.question.multiHint")}</div>
           </Show>
         </Show>
         <div
           ref={(el) => (optionsRef = el)}
           data-slot="question-options"
-          aria-hidden={store.minimized || optionsOff() ? "true" : undefined}
+          aria-hidden={store.minimized ? "true" : undefined}
+          // Not by `visibility`: with reduced motion that comes back a moment late, and the answer gets no focus.
+          inert={store.minimized}
           classList={{ "pointer-events-none": hidden() > 0.1 }}
           style={{
-            "max-height": `${Math.max(0, store.optionsHeight * (1 - hidden()))}px`,
+            "max-height": `${Math.max(0, height() * (1 - hidden()))}px`,
             opacity: `${Math.max(0, Math.min(1, 1 - hidden()))}`,
-            visibility: optionsOff() ? "hidden" : "visible",
           }}
         >
-          <For each={options()}>
+          <For each={dock.options()}>
             {(opt, i) => (
               <Option
-                multi={multi()}
-                picked={picked(opt.label)}
+                multi={dock.multi()}
+                picked={dock.picked(opt.label)}
                 label={opt.label}
                 description={opt.description}
-                disabled={sending()}
-                ref={(el) => (optsRef[i()] = el)}
-                onFocus={() => setStore("focus", i())}
-                onClick={() => selectOption(i())}
+                disabled={dock.sending()}
+                ref={(el) => dock.setOption(i(), el)}
+                onFocus={() => dock.onOptionFocus(i())}
+                onClick={() => dock.selectOption(i())}
               />
             )}
           </For>
@@ -564,20 +638,20 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
             fallback={
               <button
                 type="button"
-                ref={customRef}
+                ref={dock.setCustom}
                 data-slot="question-option"
                 data-custom="true"
-                data-picked={on()}
-                role={multi() ? "checkbox" : "radio"}
-                aria-checked={on()}
-                disabled={sending()}
-                onFocus={() => setStore("focus", options().length)}
-                onClick={customOpen}
+                data-picked={dock.on()}
+                role={dock.multi() ? "checkbox" : "radio"}
+                aria-checked={dock.on()}
+                disabled={dock.sending()}
+                onFocus={() => dock.onOptionFocus(dock.options().length)}
+                onClick={dock.customOpen}
               >
-                <Mark multi={multi()} picked={on()} onClick={toggleCustomMark} />
+                <Mark multi={dock.multi()} picked={dock.on()} onClick={dock.toggleCustomMark} />
                 <span data-slot="question-option-main">
                   <span data-slot="option-label">{customLabel()}</span>
-                  <span data-slot="option-description">{input() || customPlaceholder()}</span>
+                  <span data-slot="option-description">{dock.input() || customPlaceholder()}</span>
                 </span>
               </button>
             }
@@ -585,11 +659,11 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
             <form
               data-slot="question-option"
               data-custom="true"
-              data-picked={on()}
-              role={multi() ? "checkbox" : "radio"}
-              aria-checked={on()}
+              data-picked={dock.on()}
+              role={dock.multi() ? "checkbox" : "radio"}
+              aria-checked={dock.on()}
               onMouseDown={(e) => {
-                if (sending()) {
+                if (dock.sending()) {
                   e.preventDefault()
                   return
                 }
@@ -599,34 +673,23 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
               }}
               onSubmit={(e) => {
                 e.preventDefault()
-                commitCustom()
+                dock.commitCustom()
               }}
             >
-              <Mark multi={multi()} picked={on()} onClick={toggleCustomMark} />
+              <Mark multi={dock.multi()} picked={dock.on()} onClick={dock.toggleCustomMark} />
               <span data-slot="question-option-main">
                 <span data-slot="option-label">{customLabel()}</span>
                 <textarea
-                  ref={focusCustom}
+                  ref={dock.focusCustom}
                   data-slot="question-custom-input"
                   placeholder={customPlaceholder()}
-                  value={input()}
+                  value={dock.input()}
                   rows={1}
-                  disabled={sending()}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault()
-                      setStore("editing", false)
-                      focus(options().length)
-                      return
-                    }
-                    if ((e.metaKey || e.ctrlKey) && !e.altKey) return
-                    if (e.key !== "Enter" || e.shiftKey) return
-                    e.preventDefault()
-                    commitCustom()
-                  }}
+                  disabled={dock.sending()}
+                  onKeyDown={dock.customKey}
                   onInput={(e) => {
-                    customUpdate(e.currentTarget.value)
-                    resizeInput(e.currentTarget)
+                    dock.customUpdate(e.currentTarget.value)
+                    dock.resizeInput(e.currentTarget)
                   }}
                 />
               </span>

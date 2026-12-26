@@ -24,7 +24,7 @@ import { SessionSummary } from "../../src/session/summary"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { provideTmpdirInstance, provideTmpdirServer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
-import { raw, reply, TestLLMServer } from "../lib/llm-server"
+import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -34,10 +34,11 @@ import { LLMEvent, Usage } from "@vectordevai/llm"
 import { Snapshot } from "../../src/snapshot"
 import { Permission } from "../../src/permission"
 
+const summarized: Parameters<SessionSummary.Interface["summarize"]>[0][] = []
 const summary = Layer.succeed(
   SessionSummary.Service,
   SessionSummary.Service.of({
-    summarize: () => Effect.void,
+    summarize: (input) => Effect.sync(() => void summarized.push(input)),
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
   }),
@@ -282,7 +283,28 @@ const stalledSnapshot = () => {
       cleanup: () => Effect.void,
       track: () => Effect.suspend(() => (++calls === 1 ? Effect.succeed("start") : Effect.never)),
       patch: () => Effect.succeed({ hash: "start", files: [] }),
-      restore: () => Effect.void,
+      restore: () => Effect.succeed([]),
+      undo: () => Effect.succeed({}),
+      changed: () => Effect.succeed([]),
+      revert: () => Effect.void,
+      diff: () => Effect.succeed(""),
+      diffFull: () => Effect.succeed([]),
+    }),
+  )
+}
+// A step whose tools changed a file: its opening snapshot is "before", the next one "after".
+const changedSnapshot = () => {
+  let calls = 0
+  return Layer.succeed(
+    Snapshot.Service,
+    Snapshot.Service.of({
+      init: () => Effect.void,
+      cleanup: () => Effect.void,
+      track: () => Effect.sync(() => (++calls === 1 ? "before" : "after")),
+      patch: (hash) => Effect.succeed({ hash, files: ["/repo/a.ts"] }),
+      restore: () => Effect.succeed([]),
+      undo: () => Effect.succeed({}),
+      changed: () => Effect.succeed([]),
       revert: () => Effect.void,
       diff: () => Effect.succeed(""),
       diffFull: () => Effect.succeed([]),
@@ -329,7 +351,32 @@ const unfinishedLLM = Layer.succeed(
       }),
   }),
 )
+const itStopped = testEffect(
+  LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM], [Snapshot.node, changedSnapshot()]]),
+)
 const itUnfinished = testEffect(LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM]]))
+// As changedSnapshot, with a patch that takes until it is let go.
+const slowPatch = Deferred.makeUnsafe<void>()
+const itSlowPatch = testEffect(
+  LayerNode.compile(root, [
+    ...replacements,
+    [LLM.node, unfinishedLLM],
+    [
+      Snapshot.node,
+      Layer.effect(
+        Snapshot.Service,
+        Snapshot.Service.pipe(
+          Effect.map((snapshot) =>
+            Snapshot.Service.of({
+              ...snapshot,
+              patch: (hash) => Deferred.await(slowPatch).pipe(Effect.andThen(snapshot.patch(hash))),
+            }),
+          ),
+        ),
+      ).pipe(Layer.provide(changedSnapshot())),
+    ],
+  ]),
+)
 // A Vector Codium step that settles, reporting an OpenRouter charge that would price any other unpriced model, or one
 // that reports its usage as it starts and is then stopped or fails, as unfinishedLLM does.
 const codiumLLM = Layer.succeed(
@@ -420,7 +467,9 @@ const confirmationSnapshot = Layer.succeed(
         hash: "start",
         files: confirmationGate.changed && confirmationGate.tracks >= 6 ? ["/changed.txt"] : [],
       }),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed([]),
+    undo: () => Effect.succeed({}),
+    changed: () => Effect.succeed([]),
     revert: () => Effect.void,
     diff: () => Effect.succeed(""),
     diffFull: () => Effect.succeed([]),
@@ -483,7 +532,9 @@ const gatedSnapshot = Layer.succeed(
         snapshotGate.log.push(`patch from ${hash}`)
         return { hash, files: ["/changed.txt"] }
       }),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed([]),
+    undo: () => Effect.succeed({}),
+    changed: () => Effect.succeed([]),
     revert: () => Effect.void,
     diff: () => Effect.succeed(""),
     diffFull: () => Effect.succeed([]),
@@ -641,52 +692,54 @@ it.live("session.processor effect tests preserve text start time", () =>
   ),
 )
 
-it.live("session.processor effect tests stop after token overflow requests compaction", () =>
-  provideTmpdirServer(
-    ({ dir, llm }) =>
-      Effect.gen(function* () {
-        const database = yield* Database.Service
-        const { processors, session, provider } = yield* boot()
+// Only one that was cut off needs a compaction now. After a finished answer it comes with the next message.
+for (const finish of ["stop", "length"])
+  it.live(`session.processor effect tests token overflow of a reply that ends with ${finish}`, () =>
+    provideTmpdirServer(
+      ({ dir, llm }) =>
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          const { processors, session, provider } = yield* boot()
 
-        yield* llm.text("after", { usage: { input: 100, output: 0 } })
+          yield* llm.push(reply().text("after").usage({ input: 100, output: 0 }).finish(finish))
 
-        const chat = yield* session.create({})
-        const parent = yield* user(chat.id, "compact")
-        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-        const base = yield* provider.getModel(ref.providerID, ref.modelID)
-        const mdl = { ...base, limit: { context: 20, output: 10 } }
-        const handle = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: chat.id,
-          model: mdl,
-        })
-
-        const value = yield* handle.process({
-          user: {
-            id: parent.id,
+          const chat = yield* session.create({})
+          const parent = yield* user(chat.id, "compact")
+          const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+          const base = yield* provider.getModel(ref.providerID, ref.modelID)
+          const mdl = { ...base, limit: { context: 20, output: 10 } }
+          const handle = yield* processors.create({
+            assistantMessage: msg,
             sessionID: chat.id,
-            role: "user",
-            time: parent.time,
-            agent: parent.agent,
-            model: { providerID: ref.providerID, modelID: ref.modelID },
-          } satisfies SessionV1.User,
-          sessionID: chat.id,
-          model: mdl,
-          agent: agent(),
-          system: [],
-          messages: [{ role: "user", content: "compact" }],
-          tools: {},
-        })
+            model: mdl,
+          })
 
-        const parts = yield* MessageV2.parts(msg.id)
+          const value = yield* handle.process({
+            user: {
+              id: parent.id,
+              sessionID: chat.id,
+              role: "user",
+              time: parent.time,
+              agent: parent.agent,
+              model: { providerID: ref.providerID, modelID: ref.modelID },
+            } satisfies SessionV1.User,
+            sessionID: chat.id,
+            model: mdl,
+            agent: agent(),
+            system: [],
+            messages: [{ role: "user", content: "compact" }],
+            tools: {},
+          })
 
-        expect(value).toBe("compact")
-        expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
-        expect(parts.some((part) => part.type === "step-finish")).toBe(true)
-      }),
-    { trusted: true, config: (url) => providerCfg(url) },
-  ),
-)
+          const parts = yield* MessageV2.parts(msg.id)
+
+          expect(value).toBe(finish === "length" ? "compact" : "continue")
+          expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
+          expect(parts.some((part) => part.type === "step-finish")).toBe(true)
+        }),
+      { trusted: true, config: (url) => providerCfg(url) },
+    ),
+  )
 
 it.live("session.processor effect tests capture reasoning from http mock", () =>
   provideTmpdirServer(
@@ -923,6 +976,99 @@ it.live("session.processor effect tests publish retry status updates", () =>
         expect(value).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         expect(states).toStrictEqual([1])
+      }),
+    { trusted: true, config: (url) => providerCfg(url) },
+  ),
+)
+
+it.live("session.processor effect tests send nothing more once a retry finds the messages withheld", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { processors, session, provider } = yield* boot()
+        yield* llm.error(503, { error: "boom" })
+        yield* llm.text("never asked for")
+        const chat = yield* session.create({})
+        const parent = yield* user(chat.id, "retry")
+        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
+        const answers = [undefined, "The screen stays here."]
+
+        const value = yield* handle.process({
+          user: {
+            id: parent.id,
+            sessionID: chat.id,
+            role: "user",
+            time: parent.time,
+            agent: parent.agent,
+            model: { providerID: ref.providerID, modelID: ref.modelID },
+          } satisfies SessionV1.User,
+          sessionID: chat.id,
+          model: mdl,
+          agent: agent(),
+          system: [],
+          messages: [{ role: "user", content: "retry" }],
+          tools: {},
+          withheld: Effect.sync(() => answers.shift()),
+        })
+
+        expect(value).toBe("stop")
+        expect(yield* llm.calls).toBe(1)
+        expect(answers).toEqual([])
+        expect(handle.message.error).toMatchObject({
+          name: "APIError",
+          data: { message: "The screen stays here.", isRetryable: false, metadata: { code: "Withheld" } },
+        })
+      }),
+    { trusted: true, config: (url) => providerCfg(url) },
+  ),
+)
+
+it.live("session.processor effect tests send nothing again without its thoughts once the messages are withheld", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { processors, session, provider } = yield* boot()
+        yield* llm.error(400, {
+          error: {
+            message:
+              "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+          },
+        })
+        yield* llm.text("never asked for")
+        const chat = yield* session.create({})
+        const parent = yield* user(chat.id, "retry")
+        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+        const mdl = yield* provider.getModel(ref.providerID, ref.modelID)
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model: mdl })
+        const answers = [undefined, "The screen stays here."]
+
+        const value = yield* handle.process({
+          user: {
+            id: parent.id,
+            sessionID: chat.id,
+            role: "user",
+            time: parent.time,
+            agent: parent.agent,
+            model: { providerID: ref.providerID, modelID: ref.modelID },
+          } satisfies SessionV1.User,
+          sessionID: chat.id,
+          model: mdl,
+          agent: agent(),
+          system: [],
+          messages: [{ role: "user", content: "retry" }],
+          tools: {},
+          withheld: Effect.sync(() => answers.shift()),
+        })
+
+        expect(value).toBe("stop")
+        expect(yield* llm.calls).toBe(1)
+        expect(answers).toEqual([])
+        expect(handle.message.error).toMatchObject({
+          name: "APIError",
+          data: { message: "The screen stays here.", isRetryable: false, metadata: { code: "Withheld" } },
+        })
       }),
     { trusted: true, config: (url) => providerCfg(url) },
   ),
@@ -1498,6 +1644,96 @@ itFragmentFailure.live("session.processor effect tests retain partial legacy par
   ),
 )
 
+itStopped.live("session.processor effect tests count what a stopped step changed", () =>
+  provideTmpdirInstance(
+    (dir) =>
+      Effect.gen(function* () {
+        const { processors, session, provider } = yield* boot()
+        const chat = yield* session.create({})
+        const parent = yield* user(chat.id, "stop")
+        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+        const model = yield* provider.getModel(ref.providerID, ref.modelID)
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+        const run = yield* handle
+          .process({
+            user: {
+              id: parent.id,
+              sessionID: chat.id,
+              role: "user",
+              time: parent.time,
+              agent: parent.agent,
+              model: ref,
+            },
+            sessionID: chat.id,
+            model,
+            agent: agent(),
+            system: [],
+            messages: [{ role: "user", content: "stop" }],
+            tools: {},
+          })
+          .pipe(Effect.forkChild)
+        yield* waitFor(
+          session.messages({ sessionID: chat.id }).pipe(
+            Effect.map((messages) =>
+              messages.find((message) => message.info.id === msg.id)?.parts.find((part) => part.type === "text"),
+            ),
+            Effect.orDie,
+          ),
+          "the step never began",
+        )
+        yield* Fiber.interrupt(run)
+        expect(summarized.filter((item) => item.sessionID === chat.id)).toEqual([
+          { sessionID: chat.id, messageID: parent.id, to: "after" },
+        ])
+      }),
+    { trusted: true, config: cfg },
+  ),
+)
+
+itSlowPatch.live(
+  "session.processor effect tests stop a summary at once, and record what changed meanwhile behind it",
+  () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const { processors, session, provider } = yield* boot()
+          const chat = yield* session.create({})
+          const parent = yield* user(chat.id, "sum it up")
+          const msg = { ...(yield* assistant(chat.id, parent.id, path.resolve(dir))), summary: true }
+          const model = yield* provider.getModel(ref.providerID, ref.modelID)
+          const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+          const run = yield* handle
+            .process({
+              user: { ...parent, model: ref },
+              sessionID: chat.id,
+              model,
+              agent: agent(),
+              system: [],
+              messages: [{ role: "user", content: "sum it up" }],
+              tools: {},
+            })
+            .pipe(Effect.forkChild)
+          const kinds = session.messages({ sessionID: chat.id }).pipe(
+            Effect.map((messages) =>
+              messages.flatMap((message) => (message.info.id === msg.id ? message.parts.map((part) => part.type) : [])),
+            ),
+            Effect.orDie,
+          )
+          yield* waitFor(
+            kinds.pipe(Effect.map((found) => (found.includes("text") ? found : undefined))),
+            "the summary never began",
+          )
+          yield* Fiber.interrupt(run).pipe(Effect.timeout("5 seconds"))
+          expect(yield* kinds).not.toContain("patch")
+          // A helper that worked on in the background changed a file: an undo finds it once the run has settled.
+          yield* Deferred.succeed(slowPatch, undefined)
+          yield* processors.settle(chat.id)
+          expect(yield* kinds).toContain("patch")
+        }),
+      { trusted: true, config: cfg },
+    ),
+)
+
 itStalledSnapshot.live(
   "session.processor effect tests keep a billed step's cost when cancelled during its snapshot",
   () =>
@@ -2040,6 +2276,7 @@ const admissionTurn = Effect.fn("test.admissionTurn")(function* (
   const handle = yield* processors.create({ assistantMessage: msg, sessionID, model })
   return {
     handle,
+    model,
     run: handle.process({
       user: {
         id: parent.id,
@@ -2241,6 +2478,42 @@ it.live("unsettled accounting: cancellation while queued before transport create
   ),
 )
 
+it.live("a turn that waits for a model server says so, and no longer once it is served", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        const slots = yield* ModelSlots.Service
+        const status = yield* SessionStatus.Service
+        const origin = new URL(llm.url).origin
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        yield* llm.text("served")
+        const release = yield* Effect.promise(() => slots.acquire({ origin, permits: 1, priority: "user" }))
+        const fiber = yield* turn.run.pipe(Effect.forkChild)
+        yield* waitFor(
+          Effect.sync(() => (slots.queue(origin).waiting === 1 ? true : undefined)),
+          "request never entered the local model queue",
+        )
+        // A wait that ends at once is never told.
+        expect(yield* status.get(chat.id)).toEqual({ type: "busy" })
+        const waiting = yield* waitFor(
+          status.get(chat.id).pipe(Effect.map((item) => (item.type === "busy" ? item.waiting : undefined))),
+          "the wait was never told",
+        )
+        expect(waiting).toEqual({ model: turn.model.name })
+        release()
+        yield* waitFor(
+          status.get(chat.id).pipe(Effect.map((item) => (item.type === "busy" && item.waiting ? undefined : true))),
+          "the wait never ended",
+        )
+        yield* Fiber.join(fiber)
+        expect(yield* llm.calls).toBe(1)
+      }),
+    { trusted: true, config: accountingCfg },
+  ),
+)
+
 it.live("unsettled accounting: rejected HTTP does not invent a charge or streamed step", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
@@ -2313,6 +2586,75 @@ it.live("session admission refusal stops before the provider without a retryable
         expect(calls).toEqual(["admit"])
         expect(yield* llm.calls).toBe(0)
         expect(turn.handle.message.error).toBeUndefined()
+      }),
+    { trusted: true, config: (url) => providerCfg(url) },
+  ),
+)
+
+it.live("session admission that is not decided yet is asked again, and sends nothing before that", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        yield* llm.push(reply().text("admitted").usage({ input: 10, output: 1 }).stop())
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        const waiting = yield* Deferred.make<void>()
+        const decided = yield* Deferred.make<void>()
+        const order: string[] = []
+        const fiber = yield* turn.run.pipe(
+          Effect.provideService(SessionAdmission.Current, {
+            sessionID: chat.id,
+            admit: () => {
+              order.push("admit")
+              if (order.length === 1)
+                return Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(decided)))
+              return { settle: () => order.push("settle") }
+            },
+          }),
+          Effect.forkChild,
+        )
+        yield* Deferred.await(waiting)
+        expect(yield* llm.calls).toBe(0)
+        yield* Deferred.succeed(decided, undefined)
+        expect(yield* Fiber.join(fiber)).toBe("continue")
+        expect(order).toEqual(["admit", "admit", "settle"])
+        expect(yield* llm.calls).toBe(1)
+        expect(turn.handle.message.error).toBeUndefined()
+      }),
+    { trusted: true, config: (url) => providerCfg(url) },
+  ),
+)
+
+it.live("session admission hears of a retry pause when it starts, after the failed attempt is settled", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        yield* llm.push(httpError(503, { error: "temporary" }, { "retry-after": "20" }))
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        const paused = yield* Deferred.make<void>()
+        const order: string[] = []
+        const fiber = yield* turn.run.pipe(
+          Effect.provideService(SessionAdmission.Current, {
+            sessionID: chat.id,
+            admit: () => {
+              order.push("admit")
+              return { settle: () => order.push("settle") }
+            },
+            retrying: () => {
+              order.push("retrying")
+              Deferred.doneUnsafe(paused, Exit.void)
+            },
+          }),
+          Effect.forkChild,
+        )
+        yield* Deferred.await(paused).pipe(Effect.timeout("10 seconds"))
+        expect(order).toEqual(["admit", "settle", "retrying"])
+        yield* Fiber.interrupt(fiber)
+        expect(order).toEqual(["admit", "settle", "retrying"])
+        expect(yield* llm.calls).toBe(1)
       }),
     { trusted: true, config: (url) => providerCfg(url) },
   ),

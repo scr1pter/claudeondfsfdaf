@@ -14,6 +14,7 @@ import {
   modelLicense,
   modelOffer,
   modelPolling,
+  modelProblem,
   refusal,
   runsLabel,
   shortSha,
@@ -96,6 +97,13 @@ export function SettingsMemorySearchModel(props: { client: () => VectorClient | 
         <Show when={runsLabel(current())}>{(label) => <p class="settings-memory-warning">{label()}</p>}</Show>
         <Show when={current()?.downloads === false && !ready()}>
           <p class="settings-memory-warning">{MODEL_DOWNLOADS_OFF}</p>
+        </Show>
+        <Show when={modelProblem(current())}>
+          {(problem) => (
+            <p class="settings-memory-error" role="alert">
+              {problem()}
+            </p>
+          )}
         </Show>
         <Show when={!note()?.download || busy() ? note() : undefined}>
           {(item) => (
@@ -213,6 +221,6 @@ function ModelRow(props: {
   )
 }
 
-function modelID(option: MemoryModelOption): MemoryModelPayload["model"] {
+export function modelID(option: MemoryModelOption): MemoryModelPayload["model"] {
   return option.id === "granite-small-r2-q8" ? "granite-small-r2-q8" : "arctic-embed-xs-q8"
 }

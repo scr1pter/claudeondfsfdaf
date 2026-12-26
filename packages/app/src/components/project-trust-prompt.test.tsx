@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Accessor } from "solid-js"
 import type { ProjectTrustPrompt as Prompt } from "./project-trust-prompt"
@@ -25,12 +25,14 @@ mock.module("solid-js/store", () => store)
 type Target = { client: object; scope: string; directory: string }
 const contexts: { sdk?: Accessor<Target> } = {}
 const toasts: { title?: string; description?: string }[] = []
-const asked: unknown[] = []
+const asked: unknown[][] = []
+const closed: true[] = []
 const cleanups: (() => void)[] = []
 let ProjectTrustPrompt: typeof Prompt
 let ProjectTrustProvider: typeof Provider
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "project trust prompt Solid DOM fixture",
     setup(build) {
@@ -55,6 +57,9 @@ beforeAll(async () => {
   mock.module("@vectordevai/ui/context", () => helper)
   const none = () => null
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
+  // Only the new design draws it, and it reaches the registries that need Vite.
+  mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   mock.module("@/context/sdk", () => ({ useSDK: () => contexts.sdk }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => ({ data: { project: [] } }) }))
   mock.module("@/context/global", () => ({ useGlobal: () => ({}) }))
@@ -67,7 +72,12 @@ beforeAll(async () => {
     showToast: (toast: { title?: string; description?: string }) => toasts.push(toast),
   }))
   mock.module("@vectordevai/ui/context/dialog", () => ({
-    useDialog: () => ({ active: false, show: (...args: unknown[]) => asked.push(args), close: () => {} }),
+    useDialog: () => ({
+      active: false,
+      show: (...args: unknown[]) => asked.push(args),
+      close: () => closed.push(true),
+    }),
+    useLayersAbove: none,
   }))
   mock.module("@vectordevai/ui/v2/button-v2", () => ({ ButtonV2: none }))
   mock.module("@vectordevai/ui/v2/dialog-v2", () => ({
@@ -78,15 +88,17 @@ beforeAll(async () => {
     DialogV2: none,
   }))
   mock.module("@vectordevai/ui/v2/menu-v2", () => ({ MenuV2: { Item: none } }))
+  mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   ProjectTrustPrompt = (await import("./project-trust-prompt")).ProjectTrustPrompt
   ProjectTrustProvider = (await import("@/context/project-trust")).ProjectTrustProvider
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()
   localStorage.clear()
   toasts.length = 0
   asked.length = 0
+  closed.length = 0
 })
 afterAll(() => {
   Bun.plugin.clearAll()
@@ -96,7 +108,7 @@ afterAll(() => {
 const JOB = "/home/me/.local/share/vector/everywhere-worktree/prj_1/job_1"
 
 /** The prompt in a project whose engine answers every trust read with `status`; `refresh` reads it again. */
-function mount(status: { workspace: string; settings: boolean; approvable: boolean }) {
+function mount(status: { workspace: string; settings: boolean; approvable: boolean; trusted?: boolean }) {
   const reads = { count: 0 }
   const target = () => ({
     client: {
@@ -154,7 +166,7 @@ describe("ProjectTrustPrompt", () => {
     expect(asked).toEqual([])
   })
 
-  test("tells an invited guest once that the host decides, and asks the owner of an ordinary repository", async () => {
+  test("tells who is not the owner once that the owner decides, and asks the owner of an ordinary repository", async () => {
     const guest = mount({ workspace: "/work/app", settings: true, approvable: false })
     await settle()
     guest.refresh()
@@ -167,6 +179,36 @@ describe("ProjectTrustPrompt", () => {
     mount({ workspace: "/work/site", settings: true, approvable: true })
     await settle()
     expect(toasts).toEqual([])
+    expect(asked).toHaveLength(1)
+  })
+
+  test("asks when the person comes back to the window and the settings changed meanwhile", async () => {
+    const status = { workspace: "/work/app", settings: true, approvable: true, trusted: true, ignored: false }
+    const view = mount(status)
+    await settle()
+    expect(asked).toEqual([])
+    Object.assign(status, { trusted: false, ignored: true, changed: true })
+    window.dispatchEvent(new Event("focus"))
+    await settle()
+    expect(view.reads.count).toBe(2)
+    expect(asked).toHaveLength(1)
+    // Still open when the approved settings are back: there is nothing left to ask.
+    const host = document.createElement("div")
+    cleanups.push(web.render(asked[0]![0] as () => null, host))
+    expect(closed).toHaveLength(0)
+    Object.assign(status, { trusted: true, ignored: false, changed: false })
+    window.dispatchEvent(new Event("focus"))
+    await settle()
+    expect(closed).toHaveLength(1)
+  })
+
+  test("asks once, however often the person looks at the window", async () => {
+    mount({ workspace: "/work/app", settings: true, approvable: true })
+    await settle()
+    expect(asked).toHaveLength(1)
+    // Asked already: another look at the window asks nothing more.
+    window.dispatchEvent(new Event("focus"))
+    await settle()
     expect(asked).toHaveLength(1)
   })
 })

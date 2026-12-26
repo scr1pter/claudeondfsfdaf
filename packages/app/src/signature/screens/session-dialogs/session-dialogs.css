@@ -1,0 +1,1300 @@
+/*
+ * The session dialogs, the status popover and the find bar (U35, SessionTools board). The panel, its header, body and
+ * footer, buttons, menus and switches are the recipes' (packages/ui/src/signature/recipes); this file holds what is
+ * inside them.
+ */
+
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel higher than the
+   board does (see header/header.css). The universal rule has no specificity, so these win. */
+html[data-shell="signature"] [data-vxs-session-dialog],
+html[data-shell="signature"] [data-vxs-session-dialog] *,
+html[data-shell="signature"] [data-vxs-dialog-menu],
+html[data-shell="signature"] [data-vxs-dialog-menu] *,
+html[data-shell="signature"] [data-vxs-find],
+html[data-shell="signature"] [data-vxs-find] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-session-dialog]:focus {
+  outline: none;
+}
+
+/* The dialog stack's own scrim, under a Signature panel. */
+html[data-shell="signature"] [data-component="dialog-overlay"]:has(+ [data-dialog-layer] [data-vxs-session-dialog]) {
+  background: var(--vxs-scrim);
+  backdrop-filter: none;
+}
+html[data-shell="signature"] [data-dialog-layer]:has(> [data-vxs-session-dialog]) {
+  box-sizing: border-box;
+  padding: 16px;
+}
+/* The dialog stack is at z 300; a menu opened inside a dialog has to clear it. */
+html[data-shell="signature"] [data-vxs][data-vxs-dialog-menu] {
+  z-index: 410;
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
+  max-height: min(320px, calc(60vh / var(--vxs-zoom, 1)));
+  overflow-y: auto;
+}
+/* The board's select menus have the check before the label. An attribute more than the recipe's rule, wherever the
+ * packer puts this file. */
+html[data-shell="signature"] [data-vxs-dialog-menu][data-vxs="menu"] [data-vxs="menu-item"] {
+  padding-right: 10px;
+}
+html[data-shell="signature"] [data-vxs-dialog-menu] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
+}
+
+/* Bodies: a column with the board's gaps. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-vxs="dialog-body"] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="push"] [data-vxs="dialog-body"] {
+  gap: 14px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-vxs="dialog-body"] {
+  gap: 12px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-vxs="dialog-body"],
+html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-vxs="dialog-body"],
+html[data-shell="signature"] [data-vxs-session-dialog="workspace"] [data-vxs="dialog-body"] {
+  padding-top: 16px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-vxs="dialog-body"] > * {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="form"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] p {
+  margin: 0;
+}
+
+/* No description under the title: the title stands in the middle of the row. */
+html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-vxs="dialog-header"] {
+  align-items: center;
+}
+
+/* Words. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="label"] {
+  display: block;
+  margin-bottom: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="hidden-label"],
+html[data-shell="signature"] [data-vxs-find] [data-part="hidden-label"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="label-row"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  margin-bottom: 6px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="label-row"] [data-part="label"] {
+  margin-bottom: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="note"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="note"][data-warning] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="lead"] {
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="error"] {
+  flex: 1;
+  min-width: 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-diff-del);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="error-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="status"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="status"] svg {
+  color: var(--vxs-ready);
+}
+/* Whole session or up to a message. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] button {
+  height: 22px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] button[aria-checked="true"] {
+  background: var(--vxs-seg-active);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] button:disabled {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] + [data-part="note"] {
+  min-height: 16px;
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="start"] {
+  margin-right: auto;
+}
+
+/* Fields. */
+@layer base {
+  /* index.css puts an !important outline on every focused input; the board changes the border. */
+  html[data-shell="signature"] [data-component="vxs-dialog-field"]:focus-visible,
+  html[data-shell="signature"] [data-component="vxs-find-field"]:focus-visible {
+    outline: none !important;
+  }
+}
+html[data-shell="signature"] [data-component="vxs-dialog-field"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  box-shadow: none;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  appearance: none;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-field"][data-mono] {
+  font: 400 12px/18px var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-field"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-field"]:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-field"]:disabled {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-field"]::-webkit-search-cancel-button,
+html[data-shell="signature"] [data-component="vxs-find-field"]::-webkit-search-cancel-button {
+  display: none;
+}
+html[data-shell="signature"] textarea[data-component="vxs-dialog-field"] {
+  height: auto;
+  min-height: 84px;
+  padding: 8px 10px;
+  line-height: 20px;
+  resize: vertical;
+  scrollbar-width: thin;
+}
+html[data-shell="signature"] textarea[data-component="vxs-dialog-field"][data-part="transcript"] {
+  height: 208px;
+  line-height: 18px;
+}
+html[data-shell="signature"] [data-part="transcript"] + [data-part="note"],
+html[data-shell="signature"] [data-component="vxs-dialog-select"] + [data-part="note"] {
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  min-width: 120px;
+  margin: 0;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  cursor: default;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"] > span {
+  flex: 1;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] {
+  width: 100%;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"] svg {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"]:focus-visible,
+html[data-shell="signature"] [data-component="vxs-dialog-row"]:focus-visible,
+html[data-shell="signature"] [data-component="vxs-dialog-repo"]:focus-visible,
+html[data-shell="signature"] [data-component="vxs-dialog-toggle"]:focus-visible,
+html[data-shell="signature"] [data-component="vxs-dialog-tab"]:focus-visible,
+html[data-shell="signature"] [data-component="vxs-find-button"]:focus-visible,
+html[data-shell="signature"] [data-part="step-shot"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+/* Share: the link and the choices of the review. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="link-row"],
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="code-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="link-row"] input {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="code"] {
+  padding: 8px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  color: var(--vxs-text);
+  font: 500 20px/28px var(--vxs-font-mono);
+  letter-spacing: 0.2em;
+  user-select: all;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="checks"] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+/* A path has few places to break. */
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="check"] {
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check"][data-disabled] {
+  color: var(--vxs-text-disabled);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check-note"] {
+  display: block;
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check-note"]:empty {
+  display: none;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check-box"] {
+  position: relative;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-check"] {
+  display: block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--vxs-text-3);
+  border-radius: 4px;
+  background: transparent;
+  appearance: none;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-check"]:checked {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-check"]:disabled {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-check"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+html[data-shell="signature"] [data-part="check-box"] svg {
+  position: absolute;
+  inset: 1px;
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-check"]:checked + svg {
+  opacity: 1;
+}
+
+/* Fork: the messages. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="fork-search"] {
+  flex: none;
+  padding: 0 16px 8px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="fork-list"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-height: 0;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-row"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-row"]:focus-visible,
+html[data-shell="signature"] [data-component="vxs-dialog-repo"]:focus-visible {
+  outline-offset: -2px;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-row"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-row"][aria-checked="true"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-row"] [data-part="text"] {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="time"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="fork-empty"] {
+  padding: 16px 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* Push: the account, the destination, the message and the result. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="off-in-local"] {
+  padding: 0 16px 12px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="off-in-local"]:empty {
+  display: none;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="account"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="account-name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] strong {
+  font-weight: inherit;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="account"] [data-component="vxs-button"] {
+  margin-right: -6px;
+  padding: 0 6px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="dot"],
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+html[data-shell="signature"]
+  [data-part="dot"][data-tone="ready"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
+  background: var(--vxs-ready);
+}
+html[data-shell="signature"]
+  [data-part="dot"][data-tone="needs"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
+  background: var(--vxs-needs);
+}
+html[data-shell="signature"]
+  [data-part="dot"][data-tone="failed"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
+  background: var(--vxs-failed);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="destination"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="destination"] > [data-part="label"] {
+  margin-bottom: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="repos"] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 156px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  scrollbar-width: thin;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-repo"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-select) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-repo"]:hover:not(:disabled) {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-repo"][aria-checked="true"] {
+  background: var(--vxs-row-selected);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-repo"]:disabled {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="radio-mark"] {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--vxs-text-3);
+  border-radius: 50%;
+}
+html[data-shell="signature"] [aria-checked="true"] > [data-part="radio-mark"] {
+  border-color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [aria-checked="true"] > [data-part="radio-mark"]::after {
+  content: "";
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="repo-name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="repo-private"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="spring"] {
+  flex: 1;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="repos-note"] {
+  padding: 8px 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="repos-error"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 6px 6px 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-diff-del);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="new-repo"] {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+html[data-shell="signature"] [data-part="new-repo"] > [data-component="vxs-dialog-repo"] {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="new-repo-label"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="new-repo-form"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="switch-row"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 24px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="switch-row"] > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="cli"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="cli"] > div {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="commit-check"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(226, 171, 87, 0.55);
+  border-radius: 10px;
+}
+html[data-shell="signature"] [data-part="commit-check"] > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-part="commit-check"] > div {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="commit-check-title"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="commit-check-sentence"] {
+  margin-top: 4px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="commit-check-actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-result"] {
+  padding: 10px 12px;
+  border: 1px solid rgba(238, 131, 136, 0.35);
+  border-radius: 10px;
+  background: rgba(238, 131, 136, 0.08);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-result"][data-ok] {
+  border-color: rgba(98, 196, 141, 0.35);
+  background: rgba(98, 196, 141, 0.08);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-result-line"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-part="push-result-line"] svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--vxs-diff-del);
+}
+html[data-shell="signature"] [data-part="push-result"][data-ok] [data-part="push-result-line"] svg {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-toggle"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 6px 0 0 -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  cursor: default;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-toggle"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-toggle"] svg {
+  color: var(--vxs-text-3);
+  transition: transform var(--vxs-dur-segment) var(--vxs-ease);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-toggle"][aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-log"] {
+  max-height: 144px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  font: 400 11px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  user-select: text;
+  scrollbar-width: thin;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-log"] [data-command] {
+  color: var(--vxs-text);
+}
+
+/* Delete. */
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="title"],
+html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-part="title"],
+html[data-shell="signature"] [data-vxs-session-dialog="workspace"] [data-part="title"] {
+  margin: 0;
+  font: 600 15px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="workspace-note"] {
+  margin-top: 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="delete-text"] {
+  margin: 4px 0 0;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="links"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  list-style: none;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="links"] li {
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text);
+  word-break: break-all;
+  user-select: text;
+}
+
+/* Watch: the holder's card. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="hands"] {
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--vxs-accent-40);
+  border-radius: 10px;
+  background: var(--vxs-card);
+}
+html[data-shell="signature"] [data-part="hands"]:is([data-tone="stopped"], [data-tone="done"]) {
+  border-color: var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-part="hands"][data-tone="needs"] {
+  border-color: rgba(226, 171, 87, 0.35);
+}
+html[data-shell="signature"] [data-part="hands-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-part="hands-head"] h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-part="hands-status"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-tone="working"] [data-part="hands-status"] svg {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-tone="needs"] [data-part="hands-status"] svg {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"]
+  [data-part="hands"]:is([data-tone="stopped"], [data-tone="done"])
+  [data-part="hands-status"]
+  svg {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-part="hands-from"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-part="hands-from"] > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-part="hands-from"] [data-component="vxs-button"][data-size] {
+  padding: 0 6px;
+  border-radius: 5px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="hands-line"] {
+  margin-top: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="hands-line"][data-quiet] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-part="hands"] [data-part="hands-line"] + [data-part="note"] {
+  margin-top: 4px;
+}
+html[data-shell="signature"] [data-part="hands-media"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-part="hands-shot"] {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  width: 160px;
+  height: 100px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: #1c1824;
+}
+html[data-shell="signature"] [data-part="hands-shot"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+html[data-shell="signature"] [data-part="hands-tag"] {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(12, 11, 15, 0.78);
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-part="hands-tag"]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--vxs-running);
+}
+html[data-shell="signature"] [data-part="hands-tag"][data-paused]::before {
+  background: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-part="hands-facts"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 2px;
+}
+html[data-shell="signature"] [data-part="hands-app"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--vxs-card-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-part="hands-app"] svg {
+  flex: none;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-part="hands-meta"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-part="hands-actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+html[data-shell="signature"] [data-part="hands-actions"] [data-component="vxs-button"][data-size="24"] {
+  border-radius: 7px;
+}
+
+/* Watch: the steps. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="steps"] {
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+html[data-shell="signature"] [data-part="steps-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-part="steps-head"] > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-part="steps-head"] svg {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-part="steps"] ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-shell="signature"] [data-part="step-note"] {
+  padding: 8px 12px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="steps-note"] {
+  padding: 0 12px 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-part="step"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-part="step"] > svg {
+  flex: none;
+  margin: 0 2px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-part="step"][data-state="running"] > svg {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-part="step"][data-state="failed"] > svg {
+  color: var(--vxs-failed);
+}
+html[data-shell="signature"] [data-part="step"]:is([data-state="paused"], [data-state="stopped"]) > svg {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-part="step-shot"] {
+  position: relative;
+  box-sizing: border-box;
+  display: block;
+  flex: none;
+  width: 96px;
+  height: 60px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: #1c1824;
+  cursor: default;
+}
+html[data-shell="signature"] button[data-part="step-shot"]:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+html[data-shell="signature"] [data-part="step-shot"][data-empty] {
+  display: grid;
+  place-items: center;
+  border-color: transparent;
+  background: transparent;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  text-align: center;
+}
+html[data-shell="signature"] [data-part="step-shot"] :is(img, svg) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+html[data-shell="signature"] [data-part="step-marker"] circle {
+  fill: rgba(165, 140, 242, 0.3);
+  stroke: var(--vxs-running);
+}
+html[data-shell="signature"] [data-part="step-text"] {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] :is([data-part="step-label"], [data-part="step-sub"]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-part="step-label"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-part="step-status"] {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-part="step-sub"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-part="step"] > [data-part="time"] {
+  color: var(--vxs-text-3);
+}
+
+/* The status chip opens the popover; open, it is pressed. */
+html[data-shell="signature"]
+  [data-vxs-part="header-status"]:is([data-status="offline"], [data-mcp="failed"])
+  [data-vxs-part="header-status-dot"] {
+  background: var(--vxs-failed);
+}
+html[data-shell="signature"] button[data-vxs-part="header-status"] {
+  cursor: default;
+  transition:
+    background-color var(--vxs-dur-select) var(--vxs-ease-exit),
+    border-color var(--vxs-dur-select) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] button[data-vxs-part="header-status"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] button[data-vxs-part="header-status"][aria-expanded="true"] {
+  border-color: var(--vxs-hairline-strong);
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-status-popover] {
+  box-sizing: border-box;
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
+  padding: 8px;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="tabs"] {
+  box-sizing: border-box;
+  display: flex;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-tab"] {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  cursor: default;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-tab"][aria-selected="true"] {
+  background: var(--vxs-seg-active);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="panel"] {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, calc(60vh / var(--vxs-zoom, 1)));
+  margin-top: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row"][data-size="server"] {
+  min-height: 36px;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row"][data-size="mcp"] {
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 2px 4px 8px;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row-text"] {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row-name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row-state"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-component="vxs-dialog-link"] {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-link"]:hover:not(:disabled) {
+  color: var(--vxs-text);
+  text-decoration: underline;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-link"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row-word"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="row-tag"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="foot"] {
+  padding: 6px 8px 2px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-status-popover] [data-part="manage"] {
+  align-self: flex-start;
+  margin: 4px 0 0 2px;
+  padding: 0 8px;
+}
+
+/* Find in chat. */
+html[data-shell="signature"] [data-vxs-find] {
+  position: fixed;
+  z-index: 30;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 300px;
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
+  height: 36px;
+  padding: 0 4px;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  box-shadow: var(--vxs-menu-shadow);
+  animation: vxs-ov-pop-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
+}
+html[data-shell="signature"] [data-vxs-find] > svg {
+  flex: none;
+  margin-left: 6px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-component="vxs-find-field"] {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  appearance: none;
+}
+html[data-shell="signature"] [data-component="vxs-find-field"]:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-component="vxs-find-field"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-component="vxs-find-button"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+  cursor: default;
+}
+html[data-shell="signature"] [data-component="vxs-find-button"]:hover:not(:disabled) {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-component="vxs-find-button"]:disabled {
+  color: var(--vxs-text-disabled);
+}
+/* Only while the bar is open (find-bar.tsx), and on the transcript alone, from which the text in it inherits: as every
+   element's own rules they make the browser style the whole page again for each row that a scroll draws. "each" is for a
+   browser that does not inherit them. */
+html[data-shell="signature"][data-vxs-finding] [data-timeline-virtual-content]::highlight(vxs-find),
+html[data-shell="signature"][data-vxs-finding="each"] [data-timeline-virtual-content] ::highlight(vxs-find) {
+  background-color: rgba(214, 169, 92, 0.22);
+}
+html[data-shell="signature"][data-vxs-finding] [data-timeline-virtual-content]::highlight(vxs-find-current),
+html[data-shell="signature"][data-vxs-finding="each"] [data-timeline-virtual-content] ::highlight(vxs-find-current) {
+  background-color: rgba(214, 169, 92, 0.45);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-find] {
+    animation: none;
+  }
+}

@@ -1,8 +1,19 @@
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import type { Page } from "@playwright/test"
-import { expect, harness, newSession, openProject, restartEngine, test } from "../helpers"
-import { engine, modelButton, openModelPicker, openSessionID, paths, pickModel, typeAndSend } from "./support"
+import { composer, expect, harness, newSession, openProject, restartEngine, test } from "../helpers"
+import { modelSearch, signature } from "../../utils/app"
+import {
+  engine,
+  modelButton,
+  openHelp,
+  openModelPicker,
+  openSessionID,
+  paths,
+  pickModel,
+  ROW,
+  typeAndSend,
+} from "./support"
 
 // Feature 18: free models and the one-time "may train on your prompts" consent. The free catalog comes from
 // vectordev.ai, which this suite cannot reach: the spec plants the catalog file the engine keeps in its cache (the
@@ -91,13 +102,13 @@ test("the picker labels the model that may train; sending to it asks first, and 
 
   // Both free models are offered; only the one whose provider may train carries the label.
   const picker = await openModelPicker(page)
-  await picker.getByRole("searchbox").first().fill("free")
-  const laguna = picker.locator('[data-component="menu-v2-item"]').filter({ hasText: /Laguna/ }).first()
-  const gemma = picker.locator('[data-component="menu-v2-item"]').filter({ hasText: /Gemma/ }).first()
+  await modelSearch(page).fill("free")
+  const laguna = picker.locator(ROW).filter({ hasText: /Laguna/ }).first()
+  const gemma = picker.locator(ROW).filter({ hasText: /Gemma/ }).first()
   await expect(laguna).toBeVisible()
   await expect(gemma).toBeVisible()
-  await expect(laguna.locator('[data-slot="model-row-training"]')).toHaveText("May train on your prompts")
-  await expect(gemma.locator('[data-slot="model-row-training"]')).toHaveCount(0)
+  await expect(laguna.getByText("May train on your prompts", { exact: true })).toBeVisible()
+  await expect(gemma).not.toContainText("May train on your prompts")
   await laguna.click()
   await expect(picker).toBeHidden()
   await expect(modelButton(page)).toContainText(/Laguna/)
@@ -112,7 +123,7 @@ test("the picker labels the model that may train; sending to it asks first, and 
   await expect(question).toContainText("May train on your prompts")
   await question.locator('[data-action="free-model-training-cancel"]').click()
   await expect(question).toBeHidden()
-  await expect(page.getByRole("textbox", { name: /^Ask anything/ })).toContainText("Summarise the README for me")
+  await expect(composer(page)).toContainText("Summarise the README for me")
   expect(posts).toEqual([])
   expect(page.url()).not.toMatch(/\/session\/ses_/)
   expect(existsSync(paths().trainingConsent)).toBe(false)
@@ -154,15 +165,24 @@ test("Accept and send records the consent and sends; the next prompt does not as
   await expect(question).toHaveCount(0)
   await stop(id)
 
-  // The free models card says it was accepted and offers to withdraw it.
-  await page.reload()
-  const card = page.locator('[data-component="free-models-card"]').filter({ visible: true }).first()
-  const accepted = card.locator('[data-slot="free-models-training-consent"]')
+  // The free models card in the Help panel says it was accepted, at once and after a reload, and offers to withdraw it.
+  // The new design keeps the line and says on it that Vector asks again.
+  const card = (await openHelp(page)).locator(
+    '[data-component="free-models-card"], [data-part="free-models"]',
+  )
+  const accepted = card
+    .locator('[data-slot="free-models-training-consent"]')
+    .filter({ hasNotText: "Vector asks again before" })
   await expect(accepted).toBeVisible()
-  await accepted.getByRole("button", { name: "Withdraw" }).click()
+  await page.reload()
+  const help = await openHelp(page)
+  await expect(accepted).toBeVisible()
+  await card.getByRole("button", { name: "Withdraw" }).click()
   await expect(accepted).toBeHidden()
   expect(existsSync(paths().trainingConsent)).toBe(false)
   expect(await consent()).toEqual({ training: false })
+  await help.getByRole("button", { name: "Close help" }).click()
+  await expect(help).toBeHidden()
 
   // Withdrawn, the next prompt asks again.
   await typeAndSend(page, "One more question")

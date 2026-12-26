@@ -11,14 +11,17 @@ import {
   waitForIdle,
   waitForReply,
 } from "../helpers"
+import { signature } from "../../utils/app"
 import { messageText, openSessionID, sessionMessages, slash, usageProxy } from "./support"
 
 // Feature 7: compaction. /compact (the "Compact session" command) summarises the conversation on the model's helper
-// request; a turn whose reply fills the context window compacts on its own and the run continues from the summary.
+// request; a step that fills the context window compacts on its own and the run continues from the summary.
 
 const SUMMARY = "SUMMARY-OF-SESSION: the layout and the tests were discussed."
-const divider = (page: Page) =>
-  transcript(page).locator('[data-slot="session-turn-compaction"]', { hasText: "Session compacted" })
+const divider = async (page: Page) =>
+  transcript(page).locator('[data-slot="session-turn-compaction"]', {
+    hasText: (await signature(page)) ? "Conversation compacted" : "Session compacted",
+  })
 
 test("/compact summarises the session, and the next turn starts from the summary", async ({ page, model }) => {
   await model.queue(
@@ -38,7 +41,7 @@ test("/compact summarises the session, and the next turn starts from the summary
   await model.setHelper({ text: SUMMARY })
   const before = (await model.hits()).length
   await slash(page, "compact")
-  await expect(divider(page)).toBeVisible()
+  await expect(await divider(page)).toBeVisible()
   await waitForIdle(page)
   await model.setHelper({ text: "" })
 
@@ -83,20 +86,23 @@ test.describe("automatic compaction", () => {
     await state.proxy?.close()
   })
 
-  test("a turn that fills the context window is compacted and the run continues from the summary", async ({
+  test("a step that fills the context window is compacted and the run continues from the summary", async ({
     page,
     model,
   }) => {
     await model.setHelper({ text: SUMMARY })
-    await model.queue({ text: "Read everything, the context is now full." }, { text: "Continued after compaction." })
+    await model.queue(
+      { text: "Read everything, the context is now full.", tools: [{ name: "glob", input: { pattern: "*" } }] },
+      { text: "Continued after compaction." },
+    )
     await openProject(page)
     await newSession(page)
     await sendPrompt(page, "FILL-THE-CONTEXT: read every file in the project")
     await waitForReply(page, "Continued after compaction.")
-    await expect(divider(page)).toBeVisible()
+    await expect(await divider(page)).toBeVisible()
     const id = await openSessionID(page)
 
-    // In order: the full turn, the summary on the helper request, then the turn that continues.
+    // In order: the full step, the summary on the helper request, then the step that continues.
     const chats = await model.chats()
     expect(chats).toHaveLength(2)
     const summaries = (await model.hits()).filter(

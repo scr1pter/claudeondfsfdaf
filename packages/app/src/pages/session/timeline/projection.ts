@@ -1,7 +1,10 @@
 import { Binary } from "@vectordevai/core/util/binary"
 import type { AssistantMessage, Message, Part, SessionStatus, UserMessage } from "@vectordevai/sdk/v2"
+import { Equal } from "effect"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { runPartIDs } from "@vectordevai/session-ui/message-part"
+import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
+import { same } from "@/utils/same"
 import { reuseTimelineRows } from "./row-reconciliation"
 import { Timeline, TimelineRow } from "./rows"
 
@@ -15,6 +18,8 @@ export function createTimelineProjection(input: {
   parts: (messageID: string) => Part[]
   status: Accessor<SessionStatus>
   showReasoningSummaries: Accessor<boolean>
+  /** The Signature design: the reviews started from this session, oldest first, and a file's path in the repository. */
+  signature?: Accessor<{ reviews: readonly SessionReview[]; path: (file: string) => string } | undefined>
 }) {
   const messageByID = createMemo(() => new Map(input.messages().map((message) => [message.id, message] as const)))
   const assistantMessagesByParent = createMemo(() => {
@@ -47,23 +52,52 @@ export function createTimelineProjection(input: {
     if (input.status().type === "idle") return
     return input.messages().findLast((message) => message.role === "user")?.id
   })
+  const signaturePath = createMemo(() => input.signature?.()?.path)
+  // When the message after each of the user's was sent, looked up once for all turns.
+  const nextSent = createMemo(() => {
+    if (!signaturePath()) return
+    // Every message counts here, those a rewind hides too: their reviews go with them.
+    const messages = input.messages().filter((message) => message.role === "user")
+    return new Map(
+      messages.map((message, index) => [message.id, messages[index + 1]?.time.created ?? Infinity] as const),
+    )
+  })
   const messageRowMemos = createMemo(
-    mapArray(input.userMessages, (userMessage, indexAccessor) =>
-      createMemo((previous: TimelineRow.TimelineRow[] | undefined) =>
-        reuseTimelineRows(
+    mapArray(input.userMessages, (userMessage, indexAccessor) => {
+      // A message or a review of another turn leaves both lists as they were, and with them this turn's rows.
+      const assistantMessages = createMemo(
+        () => assistantMessagesByParent().get(userMessage.id) ?? emptyAssistantMessages,
+        undefined,
+        { equals: same },
+      )
+      // A turn owns the reviews that started before the next message was sent.
+      const reviews = createMemo(
+        () => {
+          const next = nextSent()?.get(userMessage.id) ?? Infinity
+          return input
+            .signature?.()
+            ?.reviews.filter((review) => review.startedAt >= userMessage.time.created && review.startedAt < next)
+        },
+        undefined,
+        { equals: (a, b) => Equal.equals(a, b) },
+      )
+      return createMemo((previous: TimelineRow.TimelineRow[] | undefined) => {
+        const path = signaturePath()
+        return reuseTimelineRows(
           previous,
           Timeline.constructMessageRows(
             userMessage,
             input.parts,
-            assistantMessagesByParent().get(userMessage.id) ?? emptyAssistantMessages,
+            assistantMessages(),
             indexAccessor(),
             input.showReasoningSummaries(),
             input.status().type,
             activeMessageID() === userMessage.id,
+            path && { path, reviews: reviews() ?? [] },
           ),
-        ),
-      ),
-    ),
+        )
+      })
+    }),
   )
   const rows = createMemo((previous: TimelineRow.TimelineRow[] | undefined) =>
     reuseTimelineRows(

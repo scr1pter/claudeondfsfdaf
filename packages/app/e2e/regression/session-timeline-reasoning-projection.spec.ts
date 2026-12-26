@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import {
   assistantMessage,
   reasoningPart,
@@ -21,10 +21,21 @@ const profiles = [
   },
   {
     name: "summaries off with visible tool",
+    design: "old",
     summaries: false,
     reasoning: "## Inspecting stability",
     other: true,
     thinking: true,
+    body: false,
+  },
+  {
+    // The new design says it once: while a tool runs, its own row does.
+    name: "summaries off with visible tool",
+    design: "new",
+    summaries: false,
+    reasoning: "## Inspecting stability",
+    other: true,
+    thinking: false,
     body: false,
   },
   { name: "summaries on no content", summaries: true, reasoning: "", other: false, thinking: true, body: false },
@@ -54,28 +65,38 @@ const profiles = [
   },
 ] as const
 
-for (const profile of profiles) {
-  test(`projects busy reasoning profile ${profile.name}`, async ({ page }) => {
-    const reasoningID = `prt_reasoning_matrix_${profiles.indexOf(profile)}`
-    const parts = [
-      ...(profile.reasoning ? [reasoningPart(reasoningID, profile.reasoning)] : []),
-      ...(profile.other
-        ? [toolPart(`prt_reasoning_tool_${profiles.indexOf(profile)}`, "skill", "running", { name: "inspect" })]
-        : []),
-    ]
-    const timeline = await setupTimeline(page, {
-      messages: [userMessage(), assistantMessage(parts, { completed: false })],
-      settings: { showReasoningSummaries: profile.summaries },
-    })
-    await timeline.send(status("busy"), 150)
+for (const profile of profiles)
+  test.describe("design" in profile ? `${profile.design} design` : "both designs", () => {
+    if ("design" in profile) test.use({ design: profile.design })
 
-    await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(profile.thinking ? 1 : 0)
-    await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(profile.body ? 1 : 0)
-    if (!profile.summaries && profile.reasoning.trim()) {
-      await expect(page.getByText("Inspecting stability", { exact: true })).toBeVisible()
-    }
+    test(`projects busy reasoning profile ${profile.name}`, async ({ page }) => {
+      const reasoningID = `prt_reasoning_matrix_${profiles.indexOf(profile)}`
+      const parts = [
+        ...(profile.reasoning ? [reasoningPart(reasoningID, profile.reasoning)] : []),
+        ...(profile.other
+          ? [toolPart(`prt_reasoning_tool_${profiles.indexOf(profile)}`, "skill", "running", { name: "inspect" })]
+          : []),
+      ]
+      const timeline = await setupTimeline(page, {
+        messages: [userMessage(), assistantMessage(parts, { completed: false })],
+        settings: { showReasoningSummaries: profile.summaries },
+      })
+      await timeline.send(status("busy"), 150)
+
+      await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(profile.thinking ? 1 : 0)
+      await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(profile.body ? 1 : 0)
+      if (!profile.summaries && profile.reasoning.trim()) {
+        const heading = page.getByText("Inspecting stability", { exact: true })
+        if (profile.thinking) await expect(heading).toBeVisible()
+        if (!profile.thinking) await expect(heading).toHaveCount(0)
+      }
+      if (profile.other) {
+        await expect(
+          page.locator(`[data-timeline-part-id="prt_reasoning_tool_${profiles.indexOf(profile)}"]`),
+        ).toBeVisible()
+      }
+    })
   })
-}
 
 test("does not infer reasoning visibility from provider identity", async ({ page }) => {
   const timeline = await setupTimeline(page, {

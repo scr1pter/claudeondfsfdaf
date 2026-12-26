@@ -168,7 +168,13 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
       </button>
     )
   const computer = plans.some((plan) => plan.cloudComputer.listed)
-  const groups: { label: string; coming?: boolean; rows: { label: string; values: (string | boolean)[] }[] }[] = [
+  // `none` is what a screen reader hears for a dash, where "Not included" would be wrong.
+  const groups: {
+    label: string
+    coming?: boolean
+    none?: string
+    rows: { label: string; values: (string | boolean)[] }[]
+  }[] = [
     { label: "Usage", rows: [{ label: "Monthly usage", values: plans.map((plan) => plan.usage) }] },
     {
       label: "Headline perks",
@@ -206,6 +212,7 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
     },
     {
       label: "Typical tasks a month",
+      none: "No estimate",
       rows: pricing.models.flatMap((model, index) =>
         plans.some((plan) => plan.tasks[index])
           ? [
@@ -435,7 +442,7 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
                                 </span>
                               ) : value === false ? (
                                 <span className="cx-mark cx-mark--no cx-type-md">
-                                  —<span className="cx-visually-hidden">Not included</span>
+                                  —<span className="cx-visually-hidden">{group.none ?? "Not included"}</span>
                                 </span>
                               ) : (
                                 <span className="cx-compare-text">{value}</span>

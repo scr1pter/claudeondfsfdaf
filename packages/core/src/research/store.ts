@@ -1407,7 +1407,9 @@ function make(input: {
   })
 
   const forget = Effect.fn("ResearchStore.forget")(function* (place: Brain.Place, runID: string) {
-    return yield* lock.withPermit(drop(place, runID, { tombstones: true }))
+    const forgotten = yield* lock.withPermit(drop(place, runID, { tombstones: true }))
+    if (forgotten) yield* BrainDatabase.scrub(db)
+    return forgotten
   })
 
   const forgetSource = Effect.fn("ResearchStore.forgetSource")(function* (
@@ -1427,6 +1429,7 @@ function make(input: {
         yield* touch(found.db, runID, {})
         state.fingerprints.delete(runID)
         yield* publish(place, runID, found.row.status, { sourceID: `S${row.ordinal}` })
+        yield* BrainDatabase.scrub(db)
         return true
       }),
     )
@@ -1456,6 +1459,7 @@ function make(input: {
           // Another repository's run has no working tree here, so its event names none rather than this one.
           drop(row.repository === place.repository ? place : rootless(row.repository), row.id, { tombstones: true }),
         )
+        if (dropped.length > 0) yield* BrainDatabase.scrub(db)
         return dropped.filter(Boolean).length
       }),
     )

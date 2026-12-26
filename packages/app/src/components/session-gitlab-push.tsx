@@ -6,93 +6,15 @@ import { Spinner } from "@vectordevai/ui/spinner"
 import { TextField } from "@vectordevai/ui/text-field"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
-import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount, type ComponentProps } from "solid-js"
+import { For, Match, Show, Switch, type ComponentProps } from "solid-js"
 
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { showToast } from "@/utils/toast"
 import { OffInLocal } from "@/features/local/off-in-local"
-
-type GitlabPublishResult = {
-  ok: boolean
-  url?: string
-  error?: string
-  log: string
-}
-
-type GitlabAuthStatus = {
-  configured: boolean
-  authenticated: boolean
-  login?: string
-  avatarUrl?: string
-}
-
-type GitlabDeviceCode = {
-  userCode: string
-  verificationUri: string
-  expiresIn: number
-}
-
-type GitlabRepo = {
-  id: number
-  name: string
-  pathWithNamespace: string
-  private: boolean
-  lastActivityAt?: string
-  defaultBranch?: string
-  webUrl: string
-  httpUrl: string
-}
-
-type GitlabApi = {
-  auth?: {
-    status(): Promise<GitlabAuthStatus>
-    start(): Promise<GitlabDeviceCode>
-    openVerification(): Promise<void>
-    complete(): Promise<{ ok: boolean; login?: string; error?: string }>
-    cancel(): Promise<void>
-    logout(): Promise<void>
-  }
-  repos?: {
-    list(): Promise<GitlabRepo[]>
-    create(input: { name: string; private: boolean; description?: string }): Promise<GitlabRepo>
-  }
-  pushOauth?(input: {
-    projectPath: string
-    repo?: { pathWithNamespace: string; httpUrl: string; webUrl?: string }
-    createNew?: { name: string; private: boolean; description?: string }
-    commitMessage?: string
-  }): Promise<GitlabPublishResult>
-}
-
-type DialogMode = "checking" | "unavailable" | "signed-out" | "device-code" | "picker"
-
-type RepoSelection = { kind: "repo"; repo: GitlabRepo } | { kind: "create" }
-
-function gitlabApi() {
-  return (globalThis.window as unknown as { api?: { gitlab?: GitlabApi } }).api?.gitlab
-}
-
-function messageOf(error: unknown) {
-  if (error instanceof Error && error.message) return error.message
-  return String(error)
-}
-
-function relativeTime(iso?: string) {
-  if (!iso) return undefined
-  const then = new Date(iso).getTime()
-  if (Number.isNaN(then)) return undefined
-  const minutes = Math.round((Date.now() - then) / 60000)
-  if (minutes < 1) return "just now"
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.round(hours / 24)
-  if (days < 30) return `${days}d ago`
-  const months = Math.round(days / 30)
-  if (months < 12) return `${months}mo ago`
-  return `${Math.round(months / 12)}y ago`
-}
+import { useSignature } from "@/signature/flag"
+import { GitlabPushDialog } from "@/signature/screens/session-dialogs/gitlab-push"
+import { relativeTime } from "./github-connect-domain"
+import { createGitlabPush, type GitlabPublishResult } from "./session/gitlab-push"
 
 export function SessionGitlabPush(props: { placement?: ComponentProps<typeof TooltipV2>["placement"] }) {
   const dialog = useDialog()
@@ -140,232 +62,54 @@ function ResultPanel(props: { result?: GitlabPublishResult }) {
   )
 }
 
+/** Every opener of the GitLab push dialog comes through here; the Signature shell draws its own. */
 export function DialogGitlabPush(props: { projectPath: string }) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<GitlabPush projectPath={props.projectPath} />}>
+      <GitlabPushDialog projectPath={props.projectPath} />
+    </Show>
+  )
+}
+
+function GitlabPush(props: { projectPath: string }) {
   const dialog = useDialog()
   const platform = usePlatform()
-  const api = gitlabApi()
-  const projectName = () => props.projectPath.split(/[\\/]/).filter(Boolean).at(-1) || "vector-app"
-
-  const [mode, setMode] = createSignal<DialogMode>("checking")
-  // Why the picker/sign-in isn't available (no desktop bridge vs no client ID).
-  const [unavailableReason, setUnavailableReason] = createSignal<string>()
-
-  const [name, setName] = createSignal(projectName())
-  const [description, setDescription] = createSignal("")
-  const [commitMessage, setCommitMessage] = createSignal("Update from Vector")
-  const [isPrivate, setPrivate] = createSignal(true)
-  const [result, setResult] = createSignal<GitlabPublishResult>()
-
-  // OAuth flow state.
-  const [authStatus, setAuthStatus] = createSignal<GitlabAuthStatus>()
-  const [deviceCode, setDeviceCode] = createSignal<GitlabDeviceCode>()
-  const [authError, setAuthError] = createSignal<string>()
-  const [starting, setStarting] = createSignal(false)
-  const [copied, setCopied] = createSignal(false)
-  const [repos, setRepos] = createSignal<GitlabRepo[]>()
-  const [repoError, setRepoError] = createSignal<string>()
-  const [search, setSearch] = createSignal("")
-  const [selection, setSelection] = createSignal<RepoSelection>()
-  const [pushing, setPushing] = createSignal(false)
-
-  let disposed = false
-  let copyTimer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => {
-    disposed = true
-    if (copyTimer) clearTimeout(copyTimer)
-    if (mode() === "device-code") void api?.auth?.cancel().catch(() => {})
-  })
-
-  const oauthReady = createMemo(() => {
-    const current = selection()
-    if (!current || pushing()) return false
-    if (current.kind === "create") return Boolean(name().trim())
-    return true
-  })
-
-  const filteredRepos = createMemo(() => {
-    const query = search().trim().toLowerCase()
-    const list = repos() ?? []
-    if (!query) return list
-    return list.filter((repo) => repo.pathWithNamespace.toLowerCase().includes(query))
-  })
-
-  const dialogDescription = createMemo(() => {
-    switch (mode()) {
-      case "signed-out":
-      case "device-code":
-        return "Connect your GitLab account to commit and push this repository."
-      case "picker":
-        return "Commit your changes and push them to a GitLab project on your account."
-      case "unavailable":
-        return "GitLab publishing isn't available here."
-      default:
-        return "Checking your GitLab connection."
-    }
-  })
-
-  async function initialize() {
-    if (!api?.auth || !api.pushOauth) {
-      setUnavailableReason("Open this repository in the Vector desktop app to push to GitLab.")
-      setMode("unavailable")
-      return
-    }
-    try {
-      const auth = await api.auth.status()
-      if (!auth.configured) {
-        setUnavailableReason(
-          "GitLab sign-in isn't set up in this build of Vector yet. Add a GitLab Application ID to enable it.",
-        )
-        setMode("unavailable")
-        return
-      }
-      setAuthStatus(auth)
-      if (auth.authenticated) {
-        setMode("picker")
-        void loadRepos()
-      } else {
-        setMode("signed-out")
-      }
-    } catch (error) {
-      setUnavailableReason(messageOf(error))
-      setMode("unavailable")
-    }
-  }
-
-  async function startAuth() {
-    const auth = api?.auth
-    if (!auth || starting()) return
-    setStarting(true)
-    setAuthError(undefined)
-    try {
-      setDeviceCode(await auth.start())
-      setMode("device-code")
-      void waitForAuthorization()
-    } catch (error) {
-      setAuthError(messageOf(error))
-      showToast({ variant: "error", title: "Could not reach GitLab", description: messageOf(error) })
-    }
-    setStarting(false)
-  }
-
-  async function waitForAuthorization() {
-    const auth = api?.auth
-    if (!auth) return
-    try {
-      const outcome = await auth.complete()
-      if (disposed) return
-      if (outcome.ok) {
-        setAuthStatus({ configured: true, authenticated: true, login: outcome.login })
-        showToast({
-          variant: "success",
-          title: outcome.login ? `Connected as ${outcome.login}` : "GitLab connected",
-          description: "Pick a GitLab project to push to.",
-        })
-        setMode("picker")
-        void loadRepos()
-      } else {
-        setAuthError(outcome.error || "GitLab did not authorize this device.")
-      }
-    } catch (error) {
-      if (!disposed) setAuthError(messageOf(error))
-    }
-  }
-
-  async function openVerification() {
-    try {
-      await api?.auth?.openVerification()
-    } catch (error) {
-      showToast({ variant: "error", title: "Could not open GitLab", description: messageOf(error) })
-    }
-  }
-
-  async function copyCode() {
-    const code = deviceCode()?.userCode
-    if (!code) return
-    try {
-      await navigator.clipboard.writeText(code)
-      setCopied(true)
-      if (copyTimer) clearTimeout(copyTimer)
-      copyTimer = setTimeout(() => setCopied(false), 2000)
-    } catch (error) {
-      showToast({ variant: "error", title: "Copy failed", description: messageOf(error) })
-    }
-  }
-
-  async function loadRepos() {
-    setRepoError(undefined)
-    setRepos(undefined)
-    try {
-      setRepos(api?.repos ? await api.repos.list() : [])
-    } catch (error) {
-      setRepos([])
-      setRepoError(messageOf(error))
-    }
-  }
-
-  async function signOut() {
-    const auth = api?.auth
-    if (!auth) return
-    try {
-      await auth.logout()
-    } catch (error) {
-      showToast({ variant: "error", title: "Sign out failed", description: messageOf(error) })
-      return
-    }
-    setAuthStatus({ configured: true, authenticated: false })
-    setRepos(undefined)
-    setRepoError(undefined)
-    setSelection(undefined)
-    setResult(undefined)
-    setSearch("")
-    setMode("signed-out")
-  }
-
-  async function pushViaOauth(event: SubmitEvent) {
-    event.preventDefault()
-    const current = selection()
-    if (!api?.pushOauth || !current || !oauthReady()) return
-    setPushing(true)
-    setResult(undefined)
-    let next: GitlabPublishResult
-    try {
-      next = await api.pushOauth({
-        projectPath: props.projectPath,
-        repo:
-          current.kind === "repo"
-            ? {
-                pathWithNamespace: current.repo.pathWithNamespace,
-                httpUrl: current.repo.httpUrl,
-                webUrl: current.repo.webUrl,
-              }
-            : undefined,
-        createNew:
-          current.kind === "create"
-            ? { name: name().trim(), private: isPrivate(), description: description().trim() || undefined }
-            : undefined,
-        commitMessage: commitMessage().trim() || undefined,
-      })
-    } catch (error) {
-      next = { ok: false, error: messageOf(error), log: "" }
-    }
-    setResult(next)
-    setPushing(false)
-    if (!next.ok) {
-      showToast({
-        variant: "error",
-        title: "GitLab push failed",
-        description: next.error || "GitLab did not accept the push.",
-      })
-      return
-    }
-    showToast({
-      variant: "success",
-      title: "Pushed to GitLab",
-      description: "Your repository's files are committed and available on GitLab.",
-    })
-  }
-
-  onMount(() => void initialize())
+  // Destructured so the markup below stays as it was before the logic moved out.
+  const {
+    mode,
+    unavailableReason,
+    dialogDescription,
+    authStatus,
+    deviceCode,
+    authError,
+    starting,
+    startAuth,
+    copied,
+    copyCode,
+    openVerification,
+    signOut,
+    repos,
+    filteredRepos,
+    repoError,
+    loadRepos,
+    search,
+    setSearch,
+    selection,
+    setSelection,
+    name,
+    setName,
+    description,
+    setDescription,
+    commitMessage,
+    setCommitMessage,
+    isPrivate,
+    setPrivate,
+    result,
+    oauthReady,
+    pushing,
+    pushViaOauth,
+  } = createGitlabPush(props)
 
   return (
     <Dialog
@@ -374,7 +118,7 @@ export function DialogGitlabPush(props: { projectPath: string }) {
       class="w-full max-w-[560px] mx-auto [&_[data-slot=dialog-body]]:min-h-0 [&_[data-slot=dialog-body]]:overflow-y-auto [&_[data-slot=dialog-body]]:overscroll-contain"
     >
       <div class="px-6 empty:hidden">
-        <OffInLocal source="gitlab" named />
+        <OffInLocal source={["gitlab", "git-remote"]} named />
       </div>
       <Switch>
         <Match when={mode() === "checking"}>
@@ -465,7 +209,13 @@ export function DialogGitlabPush(props: { projectPath: string }) {
         </Match>
 
         <Match when={mode() === "picker"}>
-          <form onSubmit={pushViaOauth} class="flex flex-col gap-4 p-6 pt-2">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              void pushViaOauth()
+            }}
+            class="flex flex-col gap-4 p-6 pt-2"
+          >
             <div class="flex items-center justify-between gap-3 rounded-lg border border-border-weak-base bg-surface-base px-4 py-2.5">
               <div class="flex min-w-0 items-center gap-2">
                 <Show when={authStatus()?.avatarUrl}>

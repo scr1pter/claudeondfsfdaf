@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 
 // Track B B09 (codium-build-spec.md, Track B B09; the checkpoint's "Actual paired desktop/phone browser check"). On A42's
 // fixture (e2e/fixtures/remote-phone.jsx): a phone paired with a passkey opens a session's Tasks view and stops it

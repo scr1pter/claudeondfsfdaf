@@ -8,6 +8,7 @@ import {
   Message,
   SystemPart,
   isContextOverflowFailure,
+  isThinkingMismatchFailure,
   type ProviderErrorEvent,
 } from "@vectordevai/llm"
 import { Cause, DateTime, Effect, FiberSet, Layer, Option, Semaphore, Stream } from "effect"
@@ -35,16 +36,19 @@ import { SessionHistory } from "../history"
 import { SessionMessage } from "../message"
 import { TaskSize } from "../../task-size"
 import { SessionInput } from "../input"
+import { PlanHold } from "../plan-hold"
 import { SessionSchema } from "../schema"
 import { SessionStore } from "../store"
 import { SessionMessageTable } from "../sql"
 import { internalSessionPermissions } from "../permission"
-import { type RunError, Service } from "./index"
+import { PermissionV2 } from "../../permission"
+import { OutdatedError, type RunError, Service } from "./index"
 import { SessionRunnerModel } from "./model"
 import { codiumError } from "./model-plan-route"
 import { createLLMEventPublisher } from "./publish-llm-event"
 import { toLLMMessages } from "./to-llm-message"
 import { MAX_STEPS_PROMPT } from "./max-steps"
+import { SignedThinking } from "./signed-thinking"
 import { Snapshot } from "../../snapshot"
 import { SpendGuard } from "../../spend-guard"
 import { ResearchPlan } from "../../research/plan"
@@ -212,6 +216,8 @@ const layer = Layer.effect(
       | { readonly _tag: "ContinueAfterCompaction"; readonly step: number }
       // Overflow compaction completed; rebuild once through the path without overflow recovery.
       | { readonly _tag: "ContinueAfterOverflowCompaction"; readonly step: number }
+      // The provider refused the signed thoughts and they have left the history; send the step without them.
+      | { readonly _tag: "ContinueWithoutSignedThinking"; readonly step: number }
 
     class TurnTransitionError extends Error {
       constructor(readonly transition: TurnTransition) {
@@ -222,6 +228,38 @@ const layer = Layer.effect(
     const continueAfterCompaction = (step: number) => new TurnTransitionError({ _tag: "ContinueAfterCompaction", step })
     const continueAfterOverflowCompaction = (step: number) =>
       new TurnTransitionError({ _tag: "ContinueAfterOverflowCompaction", step })
+    const continueWithoutSignedThinking = (step: number) =>
+      new TurnTransitionError({ _tag: "ContinueWithoutSignedThinking", step })
+
+    // A thought Claude refused behind this history is refused in every later request too, so the signatures leave the
+    // stored history. All of them do: the refusal names only the first that does not fit, by a place counted in the
+    // provider's own way. Claude goes on without them, also between a tool call and its result. Says whether there was
+    // any, so a step is not sent again unchanged.
+    const dropSignedThinking = Effect.fn("SessionRunner.dropSignedThinking")(function* (
+      sessionID: SessionSchema.ID,
+      messages: readonly SessionMessage.Message[],
+    ) {
+      const signed = messages.flatMap((message) =>
+        message.type === "assistant"
+          ? message.content.flatMap((item) =>
+              item.type === "reasoning" && SignedThinking.isSigned(item.providerMetadata)
+                ? [{ assistantMessageID: message.id, item }]
+                : [],
+            )
+          : [],
+      )
+      for (const thought of signed)
+        yield* events.publish(SessionEvent.Reasoning.Ended, {
+          sessionID,
+          // The thought ended when it did; how long it took is shown from this.
+          timestamp: thought.item.time?.completed ?? (yield* DateTime.now),
+          assistantMessageID: thought.assistantMessageID,
+          reasoningID: thought.item.id,
+          text: thought.item.text,
+          providerMetadata: {},
+        })
+      return signed.length > 0
+    })
 
     const loadSystemContext = (agent: AgentV2.Selection) =>
       Effect.all([systemContext.load(), skillGuidance.load(agent), referenceGuidance.load()], {
@@ -232,6 +270,7 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
       step: number,
+      reopened: boolean,
       recoverOverflow?: typeof compaction.compactAfterOverflow,
     ) {
       // Compaction rebuilds recurse here without returning to the outer drain's guard check.
@@ -280,15 +319,41 @@ const layer = Layer.effect(
       }
       const system =
         initialized ?? (yield* SessionContextEpoch.prepare(db, events, loadSystemContext(agent), session.id))
-      const model = yield* models.resolve(session)
+      const chosen = session.model ?? agent.info?.model
+      const model = yield* models.resolve(session, agent.info).pipe(
+        // The person moved a provider and saved its new key before this message: nothing of it went out yet, so it is
+        // answered with the new settings. An agent in the middle of its work stops and says so.
+        Effect.catchIf(
+          (error) => error._tag === "SessionRunnerModel.SettingsChangedError" && currentStep === 1 && !reopened,
+          () => Effect.fail(new OutdatedError({ began: true })),
+        ),
+        // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
+        // caller that reads the session once it is idle takes the turn for a finished one.
+        Effect.tapError((error) => {
+          if (error._tag === "SessionRunner.OutdatedError") return Effect.void
+          return createLLMEventPublisher(events, {
+            sessionID: session.id,
+            agent: agent.id,
+            // Empty ids stand for no model, as in the classic reads of a session without one: none was chosen, or the
+            // sign-in of the one picked for this turn failed.
+            model:
+              chosen ??
+              ("modelID" in error
+                ? { id: error.modelID, providerID: error.providerID }
+                : { id: ModelV2.ID.make(""), providerID: ProviderV2.ID.make("") }),
+          }).failAssistant(error.message)
+        }),
+      )
       const entries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const context = entries.map((entry) => entry.message)
       const isLastStep = agent.info?.steps !== undefined && currentStep >= agent.info.steps
       const toolMaterialization = isLastStep
         ? undefined
         : yield* tools.materialize(
+            ...(yield* agents.held(agent.id)),
             agent.info?.permissions ?? [],
             internalSessionPermissions(session.internal),
+            PermissionV2.unattendedPermissions(),
             AgentV2.reserved(agent),
             ResearchPlan.withheld(),
           )
@@ -296,13 +361,22 @@ const layer = Layer.effect(
       // no tools and any other request every tool. V2 has no subagents or judge, so no size brings them in. Vector's
       // own helper sessions keep every tool they were given.
       const size = session.internal ? undefined : requestSize(context)
-      const withheld = size ? TaskSize.withheld(size.tier, size.agents.length) : new Set<string>()
-      const definitions =
-        size?.tier === "chat"
-          ? []
-          : (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
+      const social = size?.tier === "chat"
+      const withheld = size ? TaskSize.withheld(social ? "standard" : size.tier, size.agents.length) : new Set<string>()
+      const offered = (toolMaterialization?.definitions ?? []).filter((definition) => !withheld.has(definition.name))
+      const instructions = [agent.info?.system, system.baseline]
+        .filter((part): part is string => part !== undefined && part.length > 0)
+        .map(SystemPart.make)
+      // A thanks after work goes with the tools of that work while signed thoughts hold behind them. Without the tools
+      // the model would lose those thoughts, and the provider the whole cached conversation, which costs more than the
+      // tools do. Forbidding their use for this one request would lose the cached messages as well.
+      const bare =
+        social &&
+        !SignedThinking.holds(context, model, SignedThinking.prefix(model, { system: instructions, tools: offered }))
+      const definitions = bare ? [] : offered
       const promptCacheKey = /^ses_[0-9a-f]{64}$/.test(session.id) ? session.id.slice(4) : session.id
       const output = model.route.defaults.limits?.output
+      const prefix = SignedThinking.prefix(model, { system: instructions, tools: definitions })
       const request = LLM.request({
         model,
         providerOptions: { openai: { promptCacheKey } },
@@ -313,14 +387,13 @@ const layer = Layer.effect(
         // the steps before it from the cache. A breakpoint only on the user's prompt re-sends every tool call and
         // result after it at the full input price on every step.
         cache: { tools: true, system: true, messages: { tail: 2 } },
-        system: [agent.info?.system, system.baseline]
-          .filter((part): part is string => part !== undefined && part.length > 0)
-          .map(SystemPart.make),
+        system: instructions,
         messages: [
-          ...toLLMMessages(context, model, {
+          ...toLLMMessages(SignedThinking.fitting(context, model, prefix), model, {
             computerScreenshots: !session.internal && SessionRunnerModel.computerScreenshotsAllowed(model),
           }),
-          ...(isLastStep ? [Message.assistant(MAX_STEPS_PROMPT)] : []),
+          // Current Claude models refuse a request that ends with a reply.
+          ...(isLastStep ? [Message.user(MAX_STEPS_PROMPT)] : []),
         ],
         tools: definitions,
         toolChoice: isLastStep ? "none" : undefined,
@@ -336,25 +409,29 @@ const layer = Layer.effect(
         model: {
           id: ModelV2.ID.make(model.id),
           providerID: ProviderV2.ID.make(model.provider),
-          ...(session.model?.variant === undefined ? {} : { variant: session.model.variant }),
+          ...(chosen?.variant === undefined ? {} : { variant: chosen.variant }),
         },
         snapshot: startSnapshot,
       })
       const withPublication = Semaphore.makeUnsafe(1).withPermit
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
-      let overflowFailure: ProviderErrorEvent | undefined
-      const providerStream = llm.stream(request).pipe(
+      // A refusal that came before any output, held back until it is known whether the step can be repaired.
+      let refusal: ProviderErrorEvent | undefined
+      const providerStream = llm.stream(SessionRunnerModel.sent(request)).pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
-            if (overflowFailure || publisher.hasProviderError()) return
+            if (refusal || publisher.hasProviderError()) return
             if (LLMEvent.is.providerError(event)) {
-              if (isContextOverflowFailure(event) && !publisher.hasAssistantStarted()) {
-                overflowFailure = event
+              if (
+                (isContextOverflowFailure(event) || isThinkingMismatchFailure(event)) &&
+                !publisher.hasAssistantStarted()
+              ) {
+                refusal = event
                 return
               }
             }
-            yield* publish(event)
+            yield* publish(SignedThinking.stamp(event, prefix))
             if (event.type !== "tool-call" || event.providerExecuted) return
             if (!toolMaterialization) {
               yield* withPublication(publisher.failUnsettledTools("Tools are disabled after the maximum agent steps"))
@@ -397,11 +474,17 @@ const layer = Layer.effect(
           if (
             recoverOverflow &&
             !publisher.hasAssistantStarted() &&
-            isContextOverflowFailure(overflowFailure ?? failure) &&
+            isContextOverflowFailure(refusal ?? failure) &&
             (yield* restore(recoverOverflow({ sessionID: session.id, entries, model, request })))
           )
             return yield* Effect.die(continueAfterOverflowCompaction(currentStep))
-          if (overflowFailure) yield* publish(overflowFailure)
+          if (
+            !publisher.hasAssistantStarted() &&
+            isThinkingMismatchFailure(refusal ?? failure) &&
+            (yield* dropSignedThinking(session.id, context))
+          )
+            return yield* Effect.die(continueWithoutSignedThinking(currentStep))
+          if (refusal) yield* publish(refusal)
           const llmFailure = failure instanceof LLMError ? failure : undefined
           if (llmFailure && !publisher.hasProviderError()) {
             yield* withPublication(publisher.failUnsettledTools("Provider did not return a tool result", true))
@@ -508,31 +591,32 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
       step: number,
-    ) => Effect.Effect<{ readonly needsContinuation: boolean; readonly step: number }, RunError>
+      reopened: boolean,
+    ) => Effect.Effect<{ readonly needsContinuation: boolean; readonly step: number }, RunError | OutdatedError>
 
-    const runAfterOverflowCompaction: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step) {
-      return yield* runTurnAttempt(sessionID, promotion, step).pipe(
+    const runAfterOverflowCompaction: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step, reopened) {
+      return yield* runTurnAttempt(sessionID, promotion, step, reopened).pipe(
         Effect.catchDefect(
           Effect.fnUntraced(function* (defect) {
             if (!(defect instanceof TurnTransitionError)) return yield* Effect.die(defect)
             if (defect.transition._tag === "ContinueAfterOverflowCompaction")
               return yield* Effect.die("Post-compaction provider attempt cannot recover another overflow")
             yield* Effect.yieldNow
-            return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step)
+            return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step, reopened)
           }),
         ),
       )
     })
 
-    const runTurn: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step) {
-      return yield* runTurnAttempt(sessionID, promotion, step, compaction.compactAfterOverflow).pipe(
+    const runTurn: RunTurn = Effect.fnUntraced(function* (sessionID, promotion, step, reopened) {
+      return yield* runTurnAttempt(sessionID, promotion, step, reopened, compaction.compactAfterOverflow).pipe(
         Effect.catchDefect(
           Effect.fnUntraced(function* (defect) {
             if (!(defect instanceof TurnTransitionError)) return yield* Effect.die(defect)
             yield* Effect.yieldNow
             if (defect.transition._tag === "ContinueAfterOverflowCompaction")
-              return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step)
-            return yield* runTurn(sessionID, undefined, defect.transition.step)
+              return yield* runAfterOverflowCompaction(sessionID, undefined, defect.transition.step, reopened)
+            return yield* runTurn(sessionID, undefined, defect.transition.step, reopened)
           }),
         ),
       )
@@ -541,6 +625,7 @@ const layer = Layer.effect(
     const run = Effect.fn("SessionRunner.run")(function* (input: {
       readonly sessionID: SessionSchema.ID
       readonly force: boolean
+      readonly reopened?: Pick<OutdatedError, "began">
     }) {
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
@@ -550,16 +635,30 @@ const layer = Layer.effect(
       // it, so only the root begins and ends one: a subagent would otherwise hold an empty run of its own and push
       // a stray finished run into the guard's bounded history.
       const owner = (yield* guard.rootOf(input.sessionID)) === input.sessionID
-      // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps the stopped run's cap
-      // unless a new budget was armed. That drain often starts at once: a prompt admitted during the stopped turn
-      // wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed stays the
-      // owner's in the successor, so research's default caps do not replace it. A run with neither starts under the
-      // user's budget.run.
+      // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps a cap the owner armed for
+      // the stopped run unless a new budget was armed. That drain often starts at once: a prompt admitted during the
+      // stopped turn wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed
+      // stays the owner's in the successor, so research's default caps do not replace it. A run that goes on in the
+      // folder opened anew for it keeps its cap the same way, and what it has used of it. Any other run starts under the
+      // user's budget.run as it is now, none included.
       const previous = owner ? yield* guard.snapshot(input.sessionID) : undefined
-      if (owner) yield* guard.begin(input.sessionID, yield* ownBudget(), previous?.stopped ? previous : undefined)
+      if (owner)
+        yield* guard.begin(
+          input.sessionID,
+          (yield* ownBudget()) ?? {},
+          previous?.stopped ? previous : previous && input.reopened ? { ...previous, used: previous } : undefined,
+        )
       yield* Effect.gen(function* () {
-        let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
+        // A turn that had begun in the folder before goes on with its own message. Whatever waits is for the next one.
+        let promotion: SessionInput.Delivery | undefined = input.reopened?.began
+          ? undefined
+          : hasSteer
+            ? "steer"
+            : hasQueue
+              ? "queue"
+              : undefined
         let shouldRun = input.force || hasSteer || hasQueue
+        let reopened = input.reopened !== undefined
         while (shouldRun) {
           let needsContinuation = true
           let step = 1
@@ -567,7 +666,15 @@ const layer = Layer.effect(
             // Every provider turn starts here, including the ones re-armed by pending steer or queued input, so a
             // stopped run (or a stopped root, for a subagent) never starts another.
             if (yield* guard.stopped(input.sessionID)) return
-            const result = yield* runTurn(input.sessionID, promotion, step)
+            // A planning conversation only reads, which nothing here holds a turn to. What waits stays waiting.
+            if (yield* PlanHold.refusal(db, input.sessionID)) return
+            // A message is answered with the settings that hold as it is taken, not with those of a repository whose
+            // approval is gone by then. The work on the one before it went on as it began.
+            const taken = step === 1 || (yield* SessionInput.hasPending(db, input.sessionID, "steer"))
+            if (taken && !reopened && (yield* config.outdated?.() ?? Effect.succeed(false)))
+              return yield* new OutdatedError({ began: false })
+            const result = yield* runTurn(input.sessionID, promotion, step, reopened)
+            reopened = false
             needsContinuation = result.needsContinuation
             step = result.step + 1
             promotion = "steer"

@@ -4,7 +4,7 @@
 
 import { minimatch } from "minimatch"
 export { instructionPathExcluded } from "./instruction-path"
-import { NOT_A_NAME, readZdrAttestation } from "./privacy"
+import { NOT_A_NAME, projectProblem, readZdrAttestation, regionProblem } from "./privacy"
 import {
   DEFAULT_REVIEW_CONFIG,
   OPTIONAL_REVIEW_DEFAULT_OF,
@@ -100,7 +100,7 @@ const STRICTEST = "the strictest of every entry that attests a route applies, wh
 // server is written as its host alone, for every port, or with one port. An object privacy.ts's readZdrAttestation
 // cannot read is dropped with its reason, naming the entry by its `id`, or by its place when that is unreadable, and
 // never echoing the rest of it (a `project` can be an account ID in a public run log). A list of text alone gives
-// exactly the value and notes it gave before VS-33.
+// exactly the value it gave before VS-33, and the notes too, but for a Google Vertex or Azure entry (projectProblem).
 const attestations: Field = {
   parse: (value) => {
     if (!Array.isArray(value)) return undefined
@@ -120,6 +120,14 @@ const attestations: Field = {
         ? `${named.map((item) => JSON.stringify(item)).join(", ")} ${named.length === 1 ? "names" : "name"} neither a provider ID nor a host, so ${named.length === 1 ? "it was" : "they were"} dropped; write a server as its host, such as "gpu-box:8080"`
         : undefined,
       ...read.flatMap((item) => item.problem ?? []),
+      ...kept.flatMap((entry) => {
+        const problem = typeof entry === "string" ? undefined : regionProblem(entry)
+        return typeof entry !== "string" && problem ? [`the entry for ${JSON.stringify(entry.id)} ${problem}`] : []
+      }),
+      ...kept.flatMap((entry) => {
+        const problem = projectProblem(entry)
+        return problem ? [`the entry for ${JSON.stringify(idOf(entry))} ${problem}`] : []
+      }),
       ...shared.map((id) =>
         kept.includes(id)
           ? `${JSON.stringify(id)} is also listed as text, which accepts no "extendedCache", and ${STRICTEST}`
@@ -143,7 +151,7 @@ function attestedEntry(
     return NOT_A_NAME.test(text) ? { named: text } : { entry: text }
   }
   if (typeof item !== "object" || item === null || Array.isArray(item)) return { notText: true }
-  const read = readZdrAttestation(item)
+  const read = readZdrAttestation(item, true)
   if ("attestation" in read) return { entry: read.attestation }
   const subject = read.id === undefined ? `entry ${index + 1}` : `the entry for ${JSON.stringify(read.id)}`
   return { problem: `${subject} ${read.problem}, so it was dropped` }
@@ -539,7 +547,11 @@ function settle(
   }
   if (github || trigger === "desktop") {
     if (config.cards === "brain")
-      warnings.push(github ? "Brain context cards are available in local CLI reviews. GitHub reviews omit them." : DESKTOP_CARDS_NOTICE)
+      warnings.push(
+        github
+          ? "Brain context cards are available in local CLI reviews. GitHub reviews omit them."
+          : DESKTOP_CARDS_NOTICE,
+      )
     delete config.cards
   }
   if (config.largeChanges === "batch" && (github || trigger === "desktop"))

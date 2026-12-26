@@ -1,0 +1,571 @@
+/*
+ * Sidebar top, footer and menus (U08): the Agent | Editor switch, the verbs, the Live strip, the account row.
+ * FRAME 3.1-3.4 and 3.9; values are the boards' (Chat 102-213 and 296-304, More 89-311). Every selector starts with
+ * html[data-shell="signature"]; px and --vxs-* only. The chrome row's own box is in frame/frame.css.
+ */
+
+/*
+ * The legacy component CSS sets `* { text-rendering: geometricPrecision }` for the whole page, which draws 13 px
+ * labels a pixel higher than the boards do. These parts draw text the boards' way.
+ */
+html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] *,
+html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] *,
+html[data-shell="signature"] [data-vxs-part="live"] *,
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] *,
+html[data-shell="signature"] [data-vxs-sidebar-menu],
+html[data-shell="signature"] [data-vxs-sidebar-menu] * {
+  text-rendering: auto;
+}
+
+/*
+ * Agent | Editor (FRAME 3.1): a 56 x 26 track with a 26 x 22 thumb under the pressed segment. The group keeps
+ * today's hook (data-vector-mode-switch), which the legacy sheet rings with an inset shadow: none here.
+ */
+html[data-shell="signature"] [data-vxs-part="mode-switch"] {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 56px;
+  height: 26px;
+  margin-left: auto;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"] {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 26px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--vxs-seg-active);
+  box-shadow: var(--vxs-seg-shadow);
+  transition: left var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-part="mode-switch"][data-mode="editor"] [data-slot="thumb"] {
+  left: 27px;
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"] {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"] + [data-component="vxs-mode-segment"] {
+  left: 27px;
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="true"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="false"] [data-component="vxs-logo"] {
+  opacity: 0.55;
+}
+
+/* With more contrast asked for, the lit half alone says which one is on. */
+html[data-shell="signature"][data-vector-high-contrast="true"]
+  [data-component="vxs-mode-segment"]
+  [data-component="vxs-logo"] {
+  opacity: 1;
+}
+
+@media (prefers-contrast: more) {
+  html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="false"] [data-component="vxs-logo"] {
+    opacity: 1;
+  }
+}
+
+/* Larger click targets: the track grows with its 42 px segments. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] [data-slot="thumb"] {
+  height: 42px;
+}
+
+/* Verbs (FRAME 3.2): six rows from the row recipe, 32 px high like the sessions, 2 px apart. */
+html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] [data-component="vxs-row"] {
+  box-sizing: border-box;
+  height: 32px;
+  border-radius: 8px;
+  font: var(--vxs-type-row-comfortable);
+}
+
+html[data-shell="signature"] [data-vxs-part="verb-needs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+html[data-shell="signature"] [data-vxs-part="verb-needs"] [data-slot="mark"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+
+/* Menus opened from the sidebar draw over it (the sidebar is 50, toasts are 60). */
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-sidebar-menu],
+html[data-shell="signature"] [data-vxs="menu"][data-sub][data-vxs-sidebar-menu] {
+  z-index: 55;
+}
+
+/* Live strip (FRAME 3.4). */
+html[data-shell="signature"] [data-vxs-part="live"] {
+  position: relative;
+  flex: none;
+  margin: 12px 8px 0;
+  padding: 4px;
+  border: 1px solid var(--vxs-live-border);
+  border-radius: 10px;
+  background: var(--vxs-live-fill);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="edge"] {
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  height: 1px;
+  background: var(--vxs-gradient-line);
+  opacity: 0.55;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="edge"][data-plain] {
+  background: var(--vxs-accent-40);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 0 0 5px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="live"] [data-slot="head"] {
+  height: 42px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] [data-slot="title"] {
+  font: var(--vxs-type-section);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] [data-slot="count"] {
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] [data-slot="needs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"] [data-slot="chevron"] {
+  display: grid;
+  place-items: center;
+  transition: transform var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"][aria-expanded="false"] [data-slot="chevron"] {
+  transform: rotate(-90deg);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/*
+ * Live's rows are the tree's session rows (tree/tree.css) on the card's own insets (Chat 166-220): the row fills the
+ * card and starts at 5 px; a helper's trunk is at 12, its node at 18 and its glyph at 23.
+ */
+html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-part="tree-row"] {
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-component="vxs-tree-row"] {
+  padding-right: 5px;
+  padding-left: 5px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-component="vxs-tree-row"][data-level="1"] {
+  padding-left: 23px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-part="tree-row"] [data-slot="trunk"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-part="tree-row"] [data-slot="elbow"] {
+  left: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-part="tree-row"] [data-slot="node"] {
+  left: 18px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-part="tree-actions"] {
+  right: 4px;
+}
+
+/* A row with Review keeps 66 px clear for it; the hover actions sit beside it, so Review stays where it is. */
+html[data-shell="signature"] [data-vxs-part="live"] [data-review] [data-slot="line1"] {
+  padding-right: 61px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-review] [data-vxs-part="tree-actions"] {
+  right: 62px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:hover [data-slot="line1"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:has(:focus-visible) [data-slot="line1"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-open] [data-slot="line1"] {
+  padding-right: 111px;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-review"] {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  display: grid;
+  place-items: center end;
+  /* What stands beside it counts on this, whatever the font makes of its word. */
+  width: 57px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-review"] [data-slot="pill"] {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-more"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0 5px 0 29px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-line2);
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+/* "+N more" under a row's helpers lines up with their titles. */
+html[data-shell="signature"] [data-component="vxs-live-more"][data-level="1"] {
+  padding-left: 47px;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"]:hover,
+html[data-shell="signature"] [data-component="vxs-live-more"]:hover,
+html[data-shell="signature"] [data-component="vxs-live-review"]:hover [data-slot="pill"],
+html[data-shell="signature"] [data-component="vxs-account-chip"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"]:active,
+html[data-shell="signature"] [data-component="vxs-live-more"]:active,
+html[data-shell="signature"] [data-component="vxs-live-review"]:active [data-slot="pill"],
+html[data-shell="signature"] [data-component="vxs-account-chip"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+/*
+ * Account row (FRAME 3.9): the chip takes the room, then Help, Update while one waits, Settings. The row keeps
+ * today's hook (data-vector-nav-footer), which vector-premium.css fills with !important: the row has no fill of its
+ * own, so that fill is taken off the same way.
+ */
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  height: 50px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--vxs-hairline);
+  background: transparent !important;
+  container: vxs-sidebar-footer / inline-size;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"][data-update] {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="avatar"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--vxs-avatar);
+  color: var(--vxs-avatar-text);
+  font: 500 11px/14px var(--vxs-font-ui);
+  object-fit: cover;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12.5px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="name"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="dot"] {
+  color: var(--vxs-text-3);
+  white-space: pre;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="plan"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="founding"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 16px;
+  margin-left: -2px;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-accent-40);
+  border-radius: 8px;
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="account-plain"] {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12.5px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* Help keeps its quiet glyph on the pressed fill while its menu is open (More board 306 and 1454). */
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-footer"]
+  [data-component="vxs-icon-button"][aria-expanded="true"]:not(:hover) {
+  color: var(--vxs-icon-quiet);
+}
+
+/* Settings on screen: the gear takes the selected row's fill (FRAME 3.9). */
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] [data-component="vxs-icon-button"][aria-current="page"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+
+/* Update: the tint button at 24, with the board's 5 px gap and 10 px padding. */
+html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
+  flex: none;
+  gap: 5px;
+  padding: 0 10px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+/* In a narrow sidebar the name needs the room, and sooner beside the Founding pill: Update is its glyph alone, and keeps
+   its name and tooltip. */
+@container vxs-sidebar-footer (max-width: 270px) {
+  html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
+    width: 24px;
+    padding: 0;
+  }
+
+  html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] > span {
+    display: none;
+  }
+}
+
+@container vxs-sidebar-footer (max-width: 320px) {
+  html[data-shell="signature"]
+    [data-vxs-part="sidebar-footer"]:has([data-slot="founding"])
+    [data-component="vxs-button"][data-vxs-part="update"] {
+    width: 24px;
+    padding: 0;
+  }
+
+  html[data-shell="signature"]
+    [data-vxs-part="sidebar-footer"]:has([data-slot="founding"])
+    [data-component="vxs-button"][data-vxs-part="update"]
+    > span {
+    display: none;
+  }
+}
+
+/* The spinner keeps today's hook (data-vector-update-spinner); the legacy sheet's ring around it is taken off. */
+html[data-shell="signature"] [data-vxs-part="update"] [data-vxs-spin] {
+  border: 0;
+  border-radius: 0;
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 0.9s linear infinite;
+}
+
+/* Announces "ready to update" to screen readers only. */
+html[data-shell="signature"] [data-vxs-part="update-status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Holds the sidebar and its handle, both fixed: it takes no box of its own. */
+html[data-shell="signature"] [data-vxs-part="sidebar-slot"] {
+  display: contents;
+}
+
+/*
+ * The resize handle (specs/1-concept.md 5.7): 6 px of hit area over the sidebar's edge line, above the sidebar (50)
+ * and, coming later in the document, under dialogs. At rest it draws nothing. It is cut out of the window's drag
+ * region, so the top 44 px resize too.
+ */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"] {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 50;
+  width: 6px;
+  margin-left: -4px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  app-region: no-drag;
+}
+
+/* Hidden, during a drag: the whole handle stays inside the window. */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"][data-mode="hidden"] {
+  margin-left: 0;
+}
+
+/* The edge line itself: the sidebar's last pixel column. */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]:focus-visible::after,
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"][data-dragging]::after {
+  background: color-mix(in srgb, var(--vxs-focus) 60%, transparent);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="sidebar-resize"]::after {
+    transition: none;
+  }
+  html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"],
+  html[data-shell="signature"] [data-component="vxs-live-toggle"] [data-slot="chevron"] {
+    transition: none;
+  }
+  html[data-shell="signature"] [data-vxs-part="update"] [data-vxs-spin] {
+    animation: none;
+  }
+}

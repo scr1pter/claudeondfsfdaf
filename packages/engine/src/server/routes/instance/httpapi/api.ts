@@ -7,6 +7,7 @@ import { Integration } from "@vectordevai/core/integration"
 import { SkillV2 } from "@vectordevai/core/skill"
 import { InstanceDisposed } from "@/server/event"
 import { Question } from "@/question"
+import { ArtifactApi } from "./groups/artifact"
 import { ConfigApi } from "./groups/config"
 import { ComputerApi } from "./groups/computer"
 import { ControlApi } from "./groups/control"
@@ -75,6 +76,7 @@ export const RootHttpApi = HttpApi.make("vector-root")
   .middleware(Authorization)
 
 export const InstanceHttpApi = HttpApi.make("vector-instance")
+  .addHttpApi(ArtifactApi)
   .addHttpApi(ComputerApi)
   .addHttpApi(ConfigApi)
   .addHttpApi(ExperimentalApi)

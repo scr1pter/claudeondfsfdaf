@@ -94,7 +94,12 @@ const layer = Layer.effectDiscard(
                   directory,
                   output: toModelOutput(skill, files),
                 }
-              }).pipe(Effect.mapError((error) => unableToLoad(input.name, error)))
+              }).pipe(
+                Effect.mapError((error) => {
+                  const reason = Tool.refusal(error)
+                  return reason === undefined ? unableToLoad(input.name, error) : new ToolFailure({ message: reason })
+                }),
+              )
             }),
         }),
       })

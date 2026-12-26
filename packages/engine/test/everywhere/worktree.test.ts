@@ -111,6 +111,10 @@ const removeFolder = (target: string, left = 50): Promise<void> =>
     return removeFolder(target, left - 1)
   })
 
+// Git as a person starts it: Vector's own runs nothing that only the repository's settings name.
+const plain = (cwd: string, args: string[]) =>
+  Effect.promise(() => Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "ignore" }).exited)
+
 // The fixture's own git runs with hooks off, so only the positive controls fire them.
 const git = Effect.fn("EverywhereWorktreeTest.git")(function* (cwd: string, args: string[]) {
   const service = yield* Git.Service
@@ -212,7 +216,7 @@ describe("Worktree.createUnattended", () => {
         const service = yield* Git.Service
         const input = yield* job(f.base)
         // Positive control: plain git in this repository fires its hooks.
-        yield* service.run(["branch", "vector/control"], { cwd: f.ctx.directory })
+        yield* plain(f.ctx.directory, ["branch", "vector/control"])
         expect(yield* Effect.promise(() => present(f.hook))).toBe(true)
         yield* git(f.ctx.directory, ["branch", "-D", "vector/control"])
         yield* Effect.promise(() => rm(f.hook))
@@ -470,7 +474,7 @@ describe("Worktree.createUnattended", () => {
           `echo x >> '${filter.replaceAll("\\", "/")}'; cat`,
         ])
         // Positive control: plain git runs the smudge filter.
-        yield* git(f.ctx.directory, ["cat-file", "--filters", "HEAD:a.txt"])
+        yield* plain(f.ctx.directory, ["cat-file", "--filters", "HEAD:a.txt"])
         expect(yield* Effect.promise(() => present(filter))).toBe(true)
         yield* Effect.promise(() => rm(filter))
 
@@ -736,14 +740,13 @@ describe("ordinary worktree mutations preserve unattended reservations", () => {
   )
 })
 
-// EV-13: the same service through the real HTTP API, with the owner's and a guest's credentials. The route must refuse
+// EV-13: the same service through the real HTTP API, with the owner's credentials and with a guest's mark. The route must refuse
 // a guest, a folder the user's own config does not allow (checked before anything looks for an instance), a project
 // the owner has not opened and an untrusted one, and it must never load an instance itself. The server's own
 // InstanceStore is observed through the memo map the handler shares.
 describe("POST /experimental/worktree/unattended (EV-13)", () => {
   const ROUTE = "/experimental/worktree/unattended"
   const OWNER_PASSWORD = "ev13-owner-secret"
-  const GUEST_PASSWORD = "ev13-guest-secret"
   const TASK = "EV13-TASK-MARKER"
   const OFF = "Vector everywhere is off for this folder."
   const CLOSED = "This project is not open in Vector. No unattended worktree was created."
@@ -752,7 +755,6 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
   const basic = (username: string, password: string) =>
     `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`
   const owner = { authorization: basic("vector", OWNER_PASSWORD) }
-  const guest = { authorization: basic("guest", GUEST_PASSWORD) }
   const forwarded = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   const managedDirectory = process.env.VECTOR_TEST_MANAGED_CONFIG_DIR!
   const preferencesPath = path.join(Global.Path.state, "everywhere-preferences.fixture.json")
@@ -762,14 +764,14 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
   const memo = Layer.makeMemoMapUnsafe()
   let privateSession: EverywhereSession.Handler | undefined
   const web = HttpRouter.toWebHandler(
-    HttpApiApp.createRoutes(undefined, preferencesPath, (handler) => { privateSession = handler }).pipe(
+    HttpApiApp.createRoutes(undefined, preferencesPath, (handler) => {
+      privateSession = handler
+    }).pipe(
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
             VECTOR_SERVER_USERNAME: "vector",
             VECTOR_SERVER_PASSWORD: OWNER_PASSWORD,
-            VECTOR_SERVER_GUEST_USERNAME: "guest",
-            VECTOR_SERVER_GUEST_PASSWORD: GUEST_PASSWORD,
             VECTOR_DISABLE_DEFAULT_PLUGINS: true,
           }),
         ),
@@ -919,7 +921,6 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     const answer = await call(ROUTE, { headers: owner })
     expect(answer.status).toBe(200)
     expect(answer.body).toEqual({ policy: "unattended-v1" })
-    expect((await call(ROUTE, { headers: guest })).status).toBe(403)
     expect((await call(ROUTE, { headers: forwarded })).status).toBe(403)
     expect((await call(ROUTE)).status).toBe(401)
   }, 30_000)
@@ -973,14 +974,12 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     expect((listed.body as string[]).map((item) => FileLock.key(item))).toContain(FileLock.key(directory))
   }, 30_000)
 
-  test("a guest or a guest-marked request is refused before anything exists", async () => {
+  test("a guest-marked request is refused before anything exists", async () => {
     const f = await repository(true)
     await allow([f.repo])
     await open(f.repo)
-    for (const headers of [guest, forwarded]) {
-      expect((await post(f.input, headers)).status).toBe(403)
-      await untouched(f)
-    }
+    expect((await post(f.input, forwarded)).status).toBe(403)
+    await untouched(f)
   }, 30_000)
 
   test("a folder the user's own config does not allow is refused and never gets an instance", async () => {
@@ -1057,7 +1056,7 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     const original = await readFile(file, "utf8")
     await run(Config.Service.use((config) => config.invalidate()))
     await writeFile(preferencesPath, JSON.stringify({ version: 1, revision: 2, settings: block }))
-    for (const headers of [guest, forwarded]) expect((await post(f.input, headers)).status).toBe(403)
+    expect((await post(f.input, forwarded)).status).toBe(403)
     refusedWith(await post(wrongBase), 400, baseError)
     expect(await readFile(file, "utf8")).toBe(original)
     expect((await call("/global/config", { headers: owner })).body.everywhere).toEqual({ ...block, enabled: false })
@@ -1095,13 +1094,23 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     const access = EverywherePreferences.access(preferencesPath)
     const read = { version: 1, kind: "read" }
     const update = { version: 1, kind: "update", revision: 0, settings: { enabled: false } }
-    expect(await run(access(read))).toMatchObject({ kind: "ready", snapshot: { revision: 0, everywhere: { enabled: true } } })
+    expect(await run(access(read))).toMatchObject({
+      kind: "ready",
+      snapshot: { revision: 0, everywhere: { enabled: true } },
+    })
     expect(await run(access({ ...update, version: 2 }))).toEqual({ version: 1, kind: "invalid" })
     expect(await run(access({ ...update, consent: true }))).toEqual({ version: 1, kind: "invalid" })
     const writes = await Promise.all([run(access(update)), run(access(update))])
     expect(writes.map((result) => result.kind).sort()).toEqual(["ready", "stale"])
-    expect(await run(access(read))).toMatchObject({ kind: "ready", snapshot: { revision: 1, everywhere: { enabled: false } } })
-    expect(JSON.parse(await readFile(preferencesPath, "utf8"))).toEqual({ version: 1, revision: 1, settings: { enabled: false } })
+    expect(await run(access(read))).toMatchObject({
+      kind: "ready",
+      snapshot: { revision: 1, everywhere: { enabled: false } },
+    })
+    expect(JSON.parse(await readFile(preferencesPath, "utf8"))).toEqual({
+      version: 1,
+      revision: 1,
+      settings: { enabled: false },
+    })
     const name = path.basename(preferencesPath)
     expect(readdirSync(path.dirname(preferencesPath)).filter((item) => item.startsWith(name))).toEqual([name])
     expect(await readFile(file, "utf8")).toBe(original)
@@ -1121,7 +1130,13 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     const placedPath = path.join(folder, `${f.input.jid}.placed.json`)
     const receipt = path.join(folder, `${f.input.jid}.session.json`)
     const command = {
-      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture setting", permission: [], claim: "a".repeat(64),
+      ...f.input,
+      directory,
+      version: 1,
+      platform: "slack",
+      title: "Slack: Fixture setting",
+      permission: [],
+      claim: "a".repeat(64),
     }
     const bind = (payload: unknown) => Effect.runPromise(privateSession!(payload))
     // Placement never loads a checkout. A direct broker request cannot use the session creator to bootstrap it.
@@ -1184,9 +1199,19 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     expect(await bind({ ...command, terminal: true })).toEqual({ version: 1, kind: "refused" })
     const details = await call(scoped(`/session/${created.sessionID}`), { headers: owner })
     expect(details.status).toBe(200)
-    expect(details.body.metadata["vector.unattended"]).toEqual({ by: "everywhere", jid: f.input.jid, platform: "slack" })
+    expect(details.body.metadata["vector.unattended"]).toEqual({
+      by: "everywhere",
+      jid: f.input.jid,
+      platform: "slack",
+    })
     const saved = JSON.parse(await readFile(receipt, "utf8"))
-    expect(saved).toMatchObject({ version: 1, sessionID: created.sessionID, directory, jid: f.input.jid, claim: command.claim })
+    expect(saved).toMatchObject({
+      version: 1,
+      sessionID: created.sessionID,
+      directory,
+      jid: f.input.jid,
+      claim: command.claim,
+    })
     expect(saved).not.toHaveProperty("terminal")
   }, 30_000)
 
@@ -1230,15 +1255,27 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     expect(placed.status).toBe(200)
     const directory = placed.body.directory as string
     const request = {
-      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture", permission: [], claim: "a".repeat(64),
+      ...f.input,
+      directory,
+      version: 1,
+      platform: "slack",
+      title: "Slack: Fixture",
+      permission: [],
+      claim: "a".repeat(64),
     }
     const inline = await call(`/session?${new URLSearchParams({ directory })}`, {
-      method: "POST", headers: owner,
-      body: { title: request.title, metadata: { "vector.unattended": { by: "everywhere", jid: f.input.jid, platform: "slack" } } },
+      method: "POST",
+      headers: owner,
+      body: {
+        title: request.title,
+        metadata: { "vector.unattended": { by: "everywhere", jid: f.input.jid, platform: "slack" } },
+      },
     })
     expect(inline.status).toBe(200)
-    expect(await Effect.runPromise(privateSession!({ ...request, sessionID: inline.body.id })))
-      .toEqual({ version: 1, kind: "refused" })
+    expect(await Effect.runPromise(privateSession!({ ...request, sessionID: inline.body.id }))).toEqual({
+      version: 1,
+      kind: "refused",
+    })
     const folder = path.join(Global.Path.state, "everywhere-worktree-reservations")
     expect(await present(path.join(folder, `${f.input.jid}.session-intent.json`))).toBe(false)
     expect(await present(path.join(folder, `${f.input.jid}.session.json`))).toBe(false)
@@ -1265,9 +1302,17 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
       switched = true
     }
     GlobalBus.on("event", on)
-    const reply = await Effect.runPromise(privateSession!({
-      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture", permission: [], claim: "a".repeat(64),
-    })).finally(() => GlobalBus.off("event", on))
+    const reply = await Effect.runPromise(
+      privateSession!({
+        ...f.input,
+        directory,
+        version: 1,
+        platform: "slack",
+        title: "Slack: Fixture",
+        permission: [],
+        claim: "a".repeat(64),
+      }),
+    ).finally(() => GlobalBus.off("event", on))
     expect(switched).toBe(true)
     expect(reply).toEqual({ version: 1, kind: "refused" })
     expect(await present(receipt)).toBe(false)

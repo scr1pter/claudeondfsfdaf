@@ -1,0 +1,126 @@
+/* Settings › Agents (U42A): sizes are the Settings-General board's. */
+html[data-shell="signature"] [data-vxs-agents] [data-part="unknown"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="specialists"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-settings="card-row"] {
+  padding-right: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-settings="card-row"] > [data-part="glyph"] {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="agent"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="pill"] {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="fixed"] {
+  padding: 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-settings="select"] {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="other"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="other"] [data-component="vxs-text-field"] {
+  width: 96px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="error"] {
+  color: var(--vxs-diff-del);
+}
+
+/* This board's Open has its chevron 6 px from the edge. */
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-link-row] [data-component="vxs-button"][data-kind="ghost"] {
+  height: 24px;
+  gap: 4px;
+  padding: 0 6px 0 8px;
+}
+
+/* This board draws the link row's title at the weight of the other rows, 2 px over its second line. */
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-link-row] [data-part="name"] {
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-link-row] [data-part="meta"] {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* As the Tasks pane draws them (screens/tasks/tasks.css). */
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-kind="specialist"] {
+  margin-right: 2px;
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-status="running"] {
+  background: var(--vxs-running);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-status="waiting"] {
+  background: var(--vxs-needs);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-status="done"] {
+  background: rgba(236, 235, 239, 0.3);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-status="failed"] {
+  background: var(--vxs-failed);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="before"][data-off] {
+  color: var(--vxs-text-2);
+}

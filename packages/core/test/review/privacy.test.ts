@@ -4,6 +4,7 @@ import { openRouterModelRouting } from "@vectordevai/core/free-model-catalog"
 import {
   decideRoute,
   extendedCacheOnly,
+  projectProblem,
   readZdrAttestation,
   ROUTE_REFUSALS,
   zdrBatchBodyRefusal,
@@ -960,6 +961,33 @@ describe("readZdrAttestation", () => {
       "attested-provider",
     )
     expect(verdict(model, ["google-vertex"])).toBe("attested-provider")
+  })
+
+  test("a review's own Google Vertex or Azure entry may name no project, as before one was checked", () => {
+    const entry = { id: "azure", operator: "Microsoft" }
+    expect(readZdrAttestation(entry, true)).toStrictEqual({ attestation: entry })
+    // Everything else an entry must say is still needed.
+    expect(readZdrAttestation({ id: "azure" }, true)).toMatchObject({ id: "azure" })
+    expect(readZdrAttestation({ ...entry, project: " " }, true)).toStrictEqual({
+      problem: 'has a "project" that is not text',
+      id: "azure",
+    })
+    const model: RouteModel = {
+      providerID: "azure",
+      modelID: "gpt-4.1",
+      destinations: ["https://beta.openai.azure.com/openai/v1"],
+      defaultOrigins: ["https://beta.openai.azure.com"],
+    }
+    const decided = (unpinned: boolean) =>
+      decideRoute(model, { privacy: "zdr", attested: [entry], ...(unpinned ? { unpinned } : {}) })
+    expect(decided(true)).toEqual({ allowed: true, kind: "attested-provider", attestations: [entry] })
+    expect(decided(false)).toEqual({ allowed: false, refusal: "unattested-provider" })
+    // What to add, for text and for an object; nothing for one that names its project or needs none.
+    expect(projectProblem("Azure")).toContain('write it as {"id": "Azure", ')
+    expect(projectProblem(entry)).toEndWith('add "project" to it, with the Azure resource name')
+    expect(projectProblem({ ...entry, project: "beta" })).toBeUndefined()
+    expect(projectProblem("anthropic")).toBeUndefined()
+    expect(projectProblem({ id: "beta.openai.azure.com", operator: "Microsoft" })).toBeUndefined()
   })
 })
 

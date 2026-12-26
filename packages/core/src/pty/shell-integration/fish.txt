@@ -1,0 +1,22 @@
+# Vector's shell integration for fish. It marks where each command the user runs starts and ends, so Vector's terminal
+# can say which one failed. fish reads it after the user's own configuration (--init-command). Nothing the user owns is
+# changed. The marks go to the terminal alone, and Vector takes them out of what it shows.
+
+if set -q VECTOR_SHELL_NONCE
+    set -g __vector_nonce $VECTOR_SHELL_NONCE
+    set -e VECTOR_SHELL_NONCE
+
+    function __vector_preexec --on-event fish_preexec
+        printf '\e]633;%s;C;%s;%s;1\a' $__vector_nonce (__vector_field $argv[1]) (__vector_field $PWD) >/dev/tty 2>/dev/null
+    end
+
+    function __vector_postexec --on-event fish_postexec
+        set -l code $status
+        printf '\e]633;%s;D;%s\a' $__vector_nonce $code >/dev/tty 2>/dev/null
+    end
+
+    # Writes text so it stays inside its field of a mark.
+    function __vector_field
+        string sub -l 4096 -- $argv[1] | string replace -a '\\' '\\\\' | string replace -a ';' '\\x3b' | string replace -a \e '\\x1b' | string replace -a \a '\\x07' | string join '\\x0a'
+    end
+end

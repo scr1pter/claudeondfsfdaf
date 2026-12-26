@@ -355,6 +355,34 @@ describe("Bedrock Converse route", () => {
     }),
   )
 
+  it.effect("leaves out reasoning that has no signature", () =>
+    Effect.gen(function* () {
+      const prepared = yield* LLMClient.prepare<BedrockConverse.BedrockConverseBody>(
+        LLM.request({
+          model,
+          messages: [
+            Message.user("One"),
+            Message.assistant([
+              { type: "reasoning", text: "stopped halfway" },
+              { type: "text", text: "Half an answer" },
+            ]),
+            Message.user("Two"),
+            Message.assistant({ type: "reasoning", text: "stopped before any words" }),
+            Message.user("Three"),
+          ],
+          cache: "none",
+        }),
+      )
+
+      expect(prepared.body.messages).toEqual([
+        { role: "user", content: [{ text: "One" }] },
+        { role: "assistant", content: [{ text: "Half an answer" }] },
+        { role: "user", content: [{ text: "Two" }] },
+        { role: "user", content: [{ text: "Three" }] },
+      ])
+    }),
+  )
+
   it.effect("emits provider-error for throttlingException", () =>
     Effect.gen(function* () {
       const body = eventStreamBody(
@@ -383,6 +411,22 @@ describe("Bedrock Converse route", () => {
         type: "provider-error",
         message: "Input is too long for requested model",
         classification: "context-overflow",
+        retryable: false,
+      })
+    }),
+  )
+
+  it.effect("classifies a thought that does not fit its conversation", () =>
+    Effect.gen(function* () {
+      const message = "messages.1.content.0: Invalid `signature`. The block is bound to a different conversation."
+      const response = yield* LLMClient.generate(baseRequest).pipe(
+        Effect.provide(fixedBytes(eventStreamBody(["validationException", { message }]))),
+      )
+
+      expect(response.events.find((event) => event.type === "provider-error")).toEqual({
+        type: "provider-error",
+        message,
+        classification: "thinking-mismatch",
         retryable: false,
       })
     }),

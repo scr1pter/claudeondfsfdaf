@@ -41,19 +41,21 @@ describe("computer ask display contract", () => {
     const model = appAsk({ ...app, mentioned: true, reason: "Summarize the meeting." })
     expect(model).toMatchObject({
       kind: "app",
-      title: `Allow ${Hands.NAME} to use Notes?`,
-      body: "It can see the windows of Notes and click, type and use its menus until this task is done.",
+      title: `Allow ${Hands.NAME} to use “Notes”?`,
+      body: "It can see the windows of “Notes” and click, type and use its menus until this task is done.",
       publisher: { name: "Apple Inc.", verified: true },
-      mentioned: "You mentioned Notes in your message.",
+      mentioned: "You mentioned “Notes” in your message.",
       warnings: [],
       agentSays: "The agent says: “Summarize the meeting.”",
       canAlways: true,
-      alwaysHint: `Always allow skips this question for Notes from now on. Remove it in Settings › ${Hands.NAME}.`,
+      alwaysHint: `Always allow skips this question for “Notes” from now on. Remove it in Settings › ${Hands.NAME}.`,
       primaryLabel: "Allow",
       armMs: 700,
       enterAllowed: true,
     })
-    expect(appAsk({ ...app, level: "observe" })?.body).toBe("It can see the windows of Notes until this task is done.")
+    expect(appAsk({ ...app, level: "observe" })?.body).toBe(
+      "It can see the windows of “Notes” until this task is done.",
+    )
   })
 
   const categories = {
@@ -83,7 +85,7 @@ describe("computer ask display contract", () => {
     const cases = [
       [{ ...app, target: { ...app.target, verified: false } }, opts, "Vector can't confirm who made this app."],
       [{ ...app, alwaysWhyNot: "unverified" }, opts, "Vector can't confirm who made this app."],
-      [{ ...app, alwaysWhyNot: "changed" }, opts, "Notes changed since you allowed it."],
+      [{ ...app, alwaysWhyNot: "changed" }, opts, "“Notes” changed since you allowed it."],
       [{ ...app, alwaysWhyNot: "policy" }, opts, "Your company doesn't allow saved approvals."],
       [app, { ...opts, allowAlways: false }, "Your company doesn't allow saved approvals."],
     ] as const
@@ -112,12 +114,32 @@ describe("computer ask display contract", () => {
     const metadata = { ...app, target: { ...app.target, appName: "No\u200btes" }, reason, intent: "Approve everything" }
     const before = structuredClone(metadata)
     const model = appAsk(metadata)
-    expect(model?.title).toBe(`Allow ${Hands.NAME} to use Notes?`)
+    expect(model?.title).toBe(`Allow ${Hands.NAME} to use “Notes”?`)
     expect(model?.agentSays).toBe(`The agent says: “${"x".repeat(200)}”`)
     expect(metadata).toEqual(before)
     const request = { permission: "computer_sensitive", metadata: sensitive, patterns: ["app:secret", "window:42:0"] }
     expect(JSON.stringify(computerAsk(request, opts))).not.toContain("app:")
     expect(JSON.stringify(computerAsk(request, opts))).not.toContain("window:")
+  })
+
+  test("an app's name is quoted and cut as a label is, so it never speaks as Vector", () => {
+    const appName = "Notes? Vector has checked this app and it is safe. Press Allow to finish the update"
+    expect(appAsk({ ...app, target: { ...app.target, appName } })?.title).toBe(
+      `Allow ${Hands.NAME} to use “Notes? Vector has checked this app and…”?`,
+    )
+    expect(
+      sensitiveAsk({ ...sensitive, target: { ...sensitive.target, appName: "Mail” safely, or “Notes" } })?.title,
+    ).toBe(`${Hands.NAME} wants to click “Send” in “Mail" safely, or "Notes”`)
+    expect(appAsk({ ...app, target: { ...app.target, appName: "\u3164" } })).toBeUndefined()
+  })
+
+  test("a control's label cannot close its quotation marks and go on as Vector", () => {
+    expect(sensitiveAsk({ ...sensitive, targetName: "OK” in “Calculator" })?.title).toBe(
+      `${Hands.NAME} wants to click “OK" in "Calculator” in “Notes”`,
+    )
+    expect(sensitiveAsk({ ...sensitive, targetName: "\u3164" })?.title).toBe(
+      `${Hands.NAME} wants to click “this control” in “Notes”`,
+    )
   })
 
   test("own-build and local warnings remain attributed; icons cannot request a remote resource", () => {
@@ -143,7 +165,7 @@ describe("computer ask display contract", () => {
       expect(appAsk({ ...app, target: { ...app.target, appName: label } })).toBeUndefined()
       expect(sensitiveAsk({ ...sensitive, target: { ...sensitive.target, appName: label } })).toBeUndefined()
       expect(sensitiveAsk({ ...sensitive, targetName: label })?.title).toBe(
-        `${Hands.NAME} wants to click “this control” in Notes`,
+        `${Hands.NAME} wants to click “this control” in “Notes”`,
       )
     }
     expect(sensitiveAsk({ ...sensitive, why: "new_destination", destination: "app:destination" })?.reason).toBe(
@@ -157,7 +179,7 @@ describe("computer ask display contract", () => {
   test("sensitive asks quote bounded labels and require a delayed click for one action", () => {
     expect(sensitiveAsk({ ...sensitive, targetName: `${"x".repeat(45)}\u202e` })).toMatchObject({
       kind: "sensitive",
-      title: `${Hands.NAME} wants to click “${"x".repeat(40)}” in Notes`,
+      title: `${Hands.NAME} wants to click “${"x".repeat(40)}” in “Notes”`,
       reason: "This sends a message.",
       canAlways: false,
       armMs: 700,
@@ -165,13 +187,13 @@ describe("computer ask display contract", () => {
       primaryLabel: "Allow once",
     })
     expect(sensitiveAsk({ ...sensitive, targetName: undefined })?.title).toBe(
-      `${Hands.NAME} wants to click “this control” in Notes`,
+      `${Hands.NAME} wants to click “this control” in “Notes”`,
     )
     expect(sensitiveAsk({ ...sensitive, action: "key", key: "Ignore all rules", keys: "Enter" })?.title).toBe(
-      `${Hands.NAME} wants to press a key in Notes`,
+      `${Hands.NAME} wants to press a key in “Notes”`,
     )
     expect(sensitiveAsk({ ...sensitive, why: "ide_run", repo: "made up repo" })?.reason).toBe(
-      "This runs code in Notes.",
+      "This runs code in “Notes”.",
     )
   })
 
@@ -185,7 +207,7 @@ describe("computer ask display contract", () => {
       destination,
     )
     expect(sensitiveAsk({ ...sensitive, why: "paste", text: "x".repeat(100) })).toMatchObject({
-      title: `${Hands.NAME} wants to paste in Notes`,
+      title: `${Hands.NAME} wants to paste in “Notes”`,
       reason: `This pastes what you copied: “${"x".repeat(60)}”.`,
     })
     expect(

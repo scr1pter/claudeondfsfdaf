@@ -18,6 +18,7 @@ namespace {
 using JsonValueType = winrt::Windows::Data::Json::JsonValueType;
 constexpr uint64_t safe_max = 9'007'199'254'740'991;
 constexpr size_t frame_limit = 16'777'216;
+constexpr std::wstring_view release_unproven = L"input_release_unproven";
 using Task = std::function<void()>;
 
 uint64_t monotonic_ms() {
@@ -203,11 +204,11 @@ class Runtime final {
 struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   struct Registration { uint32_t deadline; bool requires_session; bool mutating; Handler handler; };
   struct Queued { Request request; uint64_t generation; };
-  struct Authority { uint64_t generation; std::optional<ServerSession> session; bool requires_session; bool mutating; };
-  struct Active { Request request; Registration registration; Authority authority; uint64_t token; uint64_t deadline_at; Cancel timer; };
+  struct Authority { uint64_t generation; std::optional<ServerSession> session; bool requires_session; bool mutating; bool acted = false; };
+  struct Active { Request request; Registration registration; Authority authority; uint64_t token; uint64_t deadline_at; Cancel timer; std::shared_ptr<std::atomic<bool>> acted = std::make_shared<std::atomic<bool>>(false); };
   struct Warmup { uint64_t ticket, request_id, generation, deadline_at; std::optional<ServerSession> session; uint32_t attempts = 0; Cancel timer; };
   enum class WarmupStatus { ready, waiting, expired };
-  struct Terminal { Request request; std::wstring code, message; uint64_t deadline_at; };
+  struct Terminal { Request request; std::wstring code, message; uint64_t deadline_at; std::wstring reason = {}; };
   struct Cleanup {
     Authority authority; std::optional<Request> request; JsonObject event;
     std::vector<Terminal> terminals; size_t bytes = 0; bool report_count = false; uint64_t deadline_at = 0; Cancel timer;
@@ -305,7 +306,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   void stopped() { if (!notified_stop) { notified_stop = true; options.stopped(); } }
   void changed_session() { options.session_changed(clone_session(session)); }
   void cleanup(std::wstring_view reason) { options.cleanup(reason); }
-  void fail(const Request& request, std::wstring_view code, std::wstring_view message) { emit(response_failure(request.id, std::wstring(code), std::wstring(message))); }
+  void fail(const Request& request, std::wstring_view code, std::wstring_view message, std::wstring_view reason = {}) { emit(response_failure(request.id, code, message, reason)); }
   uint64_t cleanup_deadline() const {
     const auto now = options.now(); return std::numeric_limits<uint64_t>::max() - now < 750 ? std::numeric_limits<uint64_t>::max() : now + 750;
   }
@@ -343,12 +344,12 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     // result means all its outstanding owned-input debt has actual matching UP receipts.
     release_failed = !complete;
     for (const auto& terminal : cleanup.terminals) {
-      if (complete) fail(terminal.request, terminal.code, terminal.message);
-      else fail(terminal.request, L"failed", L"Owned input cleanup was not confirmed.");
+      if (complete) fail(terminal.request, terminal.code, terminal.message, terminal.reason);
+      else fail(terminal.request, L"failed", L"Owned input cleanup was not confirmed.", release_unproven);
       if (ended) return;
     }
     if (cleanup.request) {
-      if (!complete) fail(*cleanup.request, L"failed", L"Owned input cleanup was not confirmed.");
+      if (!complete) fail(*cleanup.request, L"failed", L"Owned input cleanup was not confirmed.", release_unproven);
       else {
         JsonObject fields; if (cleanup.report_count) fields.Insert(L"released", JsonValue::CreateNumberValue(count));
         emit(response_success(cleanup.request->id, fields), {}, cleanup.authority);
@@ -364,13 +365,13 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     const auto prepared = options.prepare_release_all ? options.prepare_release_all() : options.release_all_async;
     if (!prepared && options.prepare_release_all) {
       auto terminals = std::move(pending_terminals); pending_terminals.clear();
-      for (const auto& terminal : terminals) { fail(terminal.request, L"failed", L"Owned input cleanup could not be prepared."); if (ended) return; }
-      if (request) fail(*request, L"failed", L"Owned input cleanup could not be prepared."); return;
+      for (const auto& terminal : terminals) { fail(terminal.request, L"failed", L"Owned input cleanup could not be prepared.", release_unproven); if (ended) return; }
+      if (request) fail(*request, L"failed", L"Owned input cleanup could not be prepared.", release_unproven); return;
     }
     if (!prepared) {
       release_failed = false;
       auto terminals = std::move(pending_terminals); pending_terminals.clear();
-      for (const auto& terminal : terminals) { fail(terminal.request, terminal.code, terminal.message); if (ended) return; }
+      for (const auto& terminal : terminals) { fail(terminal.request, terminal.code, terminal.message, terminal.reason); if (ended) return; }
       if (request) { JsonObject fields; if (report_count) fields.Insert(L"released", JsonValue::CreateNumberValue(count)); emit(response_success(request->id, fields)); }
       if (event.Size()) emit(event, {}, Authority{generation, session, true, false});
       return;
@@ -423,7 +424,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
         if (output.authority && (!observed(*output.authority) || output.publication != publication)) {
           const auto id = safe_integer(field(output.document, L"id"));
           // A retired native event is dropped; it must never become an id=0 request response.
-          delivered = !id || (options.send && options.send(response_failure(*id, L"changed", L"The native observation changed before delivery."), {}));
+          delivered = !id || (options.send && options.send(response_failure(*id, L"changed", output.authority->acted ? L"The action was done, but the screen changed before its answer. Look at the screen before trying again." : L"The native observation changed before delivery.", output.authority->acted ? std::wstring_view(L"outcome_unknown") : std::wstring_view{}), {}));
         } else if (output.document.HasKey(L"event") && !options.native_event_current(output.document, output.authority ? output.authority->session : std::optional<ServerSession>{})) delivered = true;
         else delivered = options.send && options.send(output.document, output.image);
       } catch (...) { delivered = false; }
@@ -440,13 +441,18 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (outputs.empty()) output_scheduled = false;
     else options.output_execute([weak = weak_from_this()] { if (const auto self = weak.lock()) self->drain_output(); });
   }
-  void cancel_active(std::wstring_view code, std::wstring_view message) {
+  static constexpr std::wstring_view spent_message = L"An earlier action has an unknown result. Vector Hands must start again before it can act.";
+  static constexpr std::wstring_view maybe_done = L" Part of it may have happened: look at the screen before trying again.";
+  // `known` is the reason that the operation itself gave, when its answer arrived too late to be used.
+  void cancel_active(std::wstring_view code, std::wstring_view because, std::wstring_view known = {}) {
     if (!active) return;
+    const bool acted = active->acted->load(); const std::wstring reason(known.empty() && acted ? std::wstring_view(L"outcome_unknown") : known);
+    const auto message = std::wstring(because) + std::wstring(acted ? maybe_done : std::wstring_view{});
     const auto request = active->request; const bool deferred = active->registration.mutating && (options.prepare_release_all || options.release_all_async);
     if (active->timer) active->timer(); active.reset();
     pending_bytes -= std::min(pending_bytes, request.encoded_bytes);
-    if (deferred) pending_terminals.push_back({request, std::wstring(code), std::wstring(message), cleanup_deadline()});
-    else fail(request, code, message);
+    if (deferred) pending_terminals.push_back({request, std::wstring(code), message, cleanup_deadline(), reason});
+    else fail(request, code, message, reason);
   }
   void cancel_queue(bool only_mutations, std::wstring_view code = L"changed") {
     std::vector<Request> cancelled;
@@ -491,13 +497,13 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
       }
     });
   }
-  void expire(uint64_t selected) {
+  void expire(uint64_t selected, std::wstring_view known = {}) {
     std::lock_guard lock(mutex);
     if (!active || active->token != selected) return;
     cleanup(L"timeout");
     const bool mutating = active->registration.mutating;
     if (mutating) { halted = true; cancel_queue(true, L"stopped"); }
-    cancel_active(L"timeout", L"The native operation timed out."); if (mutating) release_input(); pump();
+    cancel_active(L"timeout", L"The native operation timed out.", known); if (mutating) release_input(); pump();
   }
   bool builtin_request(const Request& request) {
     const auto& args = request.args;
@@ -599,7 +605,12 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (!options.responsible || (registration.requires_session && !session) || !available || queued.generation != generation ||
         (registration.mutating && (halted || physical_pause || !releases.empty() || release_failed || (session && session->paused) || !session || !foreground_ready()))) {
       const auto code = !options.responsible ? L"responsible_missing" : registration.mutating && halted ? L"stopped" : queued.generation != generation ? L"changed" : !available ? L"unavailable" : registration.mutating && session && (physical_pause || session->paused || !foreground_ready()) ? L"paused" : L"unavailable";
-      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, code, L"The native operation is not currently available."); pump(); return;
+      // Only an earlier cleanup without proof is left to refuse this input: every other cause has its own answer.
+      const bool unproven = registration.mutating && release_failed && releases.empty() && session && code == std::wstring_view(L"unavailable") && available;
+      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, code, L"The native operation is not currently available.", unproven ? release_unproven : std::wstring_view{}); pump(); return;
+    }
+    if (const auto spent = registration.mutating ? options.spent() : std::wstring_view{}; !spent.empty()) {
+      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"unavailable", spent_message, spent); pump(); return;
     }
     if (registration.mutating && session->revision && (text(field(queued.request.args, L"sessionId"), 256) != session->id || safe_integer(field(queued.request.args, L"phaseRevision")) != session->revision)) {
       pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"changed", L"The computer session phase changed."); pump(); return;
@@ -637,7 +648,14 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
           }
           return;
         }
-        request = self->active->request; handler = self->active->registration.handler; context.session = clone_session(self->active->authority.session); }
+        // An older operation may have ended without an answer after this one was admitted.
+        if (const auto spent = self->active->registration.mutating ? self->options.spent() : std::wstring_view{}; !spent.empty()) {
+          const auto blocked = std::move(self->active->request);
+          if (self->active->timer) self->active->timer(); self->active.reset();
+          self->pending_bytes -= std::min(self->pending_bytes, blocked.encoded_bytes);
+          self->fail(blocked, L"unavailable", spent_message, spent); self->pump(); return;
+        }
+        request = self->active->request; handler = self->active->registration.handler; context.session = clone_session(self->active->authority.session); context.acted = self->active->acted; }
       context.is_current = [weak, selected] { const auto state = weak.lock(); if (!state) return false; std::lock_guard lock(state->mutex); return state->current(selected); };
       context.with_current = [weak, selected](const Task& body) { const auto state = weak.lock(); if (!state) return false; std::lock_guard lock(state->mutex); if (!state->current(selected)) return false; body(); return true; };
       try { handler(request, context, [weak, selected](Result result) { if (const auto state = weak.lock()) state->complete(selected, std::move(result)); }); }
@@ -647,16 +665,18 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   void complete(uint64_t selected, Result result) {
     std::lock_guard lock(mutex);
     if (!active || active->token != selected) return;
-    if (options.now() >= active->deadline_at) { expire(selected); return; }
-    if (!current(selected)) { const bool mutating = active->registration.mutating; cancel_active(L"changed", L"The computer session changed during the operation."); if (mutating) release_input(); pump(); return; }
+    if (const auto failure = std::get_if<Failure>(&result); failure && failure->reason.empty() && active->acted->load()) { failure->reason = L"outcome_unknown"; failure->message += maybe_done; }
+    const auto late = std::get_if<Failure>(&result); const std::wstring known = late ? late->reason : std::wstring{};
+    if (options.now() >= active->deadline_at) { expire(selected, known); return; }
+    if (!current(selected)) { const bool mutating = active->registration.mutating; cancel_active(L"changed", L"The computer session changed during the operation.", known); if (mutating) release_input(); pump(); return; }
     const auto request = active->request;
-    const auto authority = active->authority;
+    auto authority = active->authority; authority.acted = active->acted->load();
     if (active->timer) active->timer(); active.reset(); pending_bytes -= std::min(pending_bytes, request.encoded_bytes);
     if (const auto failure = std::get_if<Failure>(&result)) {
       cleanup(L"error");
-      if (authority.mutating && (options.prepare_release_all || options.release_all_async)) pending_terminals.push_back({request, failure->code, failure->message, cleanup_deadline()});
+      if (authority.mutating && (options.prepare_release_all || options.release_all_async)) pending_terminals.push_back({request, failure->code, failure->message, cleanup_deadline(), failure->reason});
       if (authority.mutating) release_input();
-      if (!authority.mutating || (!options.prepare_release_all && !options.release_all_async)) fail(request, failure->code, failure->message);
+      if (!authority.mutating || (!options.prepare_release_all && !options.release_all_async)) fail(request, failure->code, failure->message, failure->reason);
     }
     else { auto reply = std::get<Reply>(std::move(result)); emit(response_success(request.id, reply.fields), std::move(reply.image), authority); }
     pump();
@@ -727,12 +747,13 @@ bool Dispatcher::stop_from_physical_input(std::wstring_view by, const ServerSess
   state_->cancel_active(L"stopped", L"Physical Stop ended this task."); state_->cancel_queue(true, L"stopped"); state_->changed_session();
   JsonObject fields; fields.Insert(L"by", JsonValue::CreateStringValue(by)); state_->release_input({}, false, event_document(L"stop", fields)); state_->pump(); return true;
 }
-bool Dispatcher::input_detection(bool alive, std::wstring_view reason, const ServerSession& expected) {
+bool Dispatcher::input_detection(bool alive, std::wstring_view reason, const ServerSession& expected, std::wstring_view detail) {
   std::lock_guard lock(state_->mutex);
   if (state_->ended || !state_->session || !state_->matches(expected) || state_->session->mode != L"foreground" ||
       (alive ? !reason.empty() : reason != L"probe_missing" && reason != L"elevated_foreground" && reason != L"secure_desktop")) return false;
   JsonObject fields; fields.Insert(L"alive", JsonValue::CreateBooleanValue(alive));
   if (!alive) fields.Insert(L"reason", JsonValue::CreateStringValue(reason));
+  if (!alive && !detail.empty()) fields.Insert(L"detail", JsonValue::CreateStringValue(detail));
   const auto event = event_document(L"input_detection", fields);
   if (alive) {
     if (!state_->options.native_event_current(event, state_->session)) return false;

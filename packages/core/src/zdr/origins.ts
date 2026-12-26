@@ -21,6 +21,8 @@ import type { RouteRefusal } from "../review/privacy"
 //   own host forms, label for label.
 // - authOnly: a provider's own `fetch` that only adds credentials and sends to the URL it was given, as Google Vertex's
 //   loader does. Any other `fetch` may send anywhere, so it is "forwarding-provider".
+// - withHeld: a provider's own `fetch` that changes the transport, as OpenAI's WebSocket one does, with the ordinary one
+//   a held call goes out through instead (heldFetch).
 
 export type Kind = "direct" | "gateway" | "subscription-sign-in" | "plugins" | "unchecked"
 
@@ -419,6 +421,20 @@ export function isAuthOnly(value: unknown): boolean {
 }
 
 const AUTH_ONLY = new WeakSet<object>()
+
+/** Names the `fetch` that a call zero data retention holds goes out through instead of a provider's own `fetch`. */
+export function withHeld<T extends object>(fetch: T, held: T): T {
+  HELD.set(fetch, held)
+  return fetch
+}
+
+/** The `fetch` a held call goes out through: the one withHeld named for a provider's own, else that one itself. */
+export function heldFetch<T>(value: T): T {
+  // withHeld takes both of one type.
+  return typeof value === "function" ? ((HELD.get(value) as T | undefined) ?? value) : value
+}
+
+const HELD = new WeakMap<object, object>()
 
 // Where these SDKs send requests when nothing names a base URL.
 const STATIC: Readonly<Record<string, string>> = {

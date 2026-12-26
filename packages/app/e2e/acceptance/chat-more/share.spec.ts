@@ -1,5 +1,7 @@
+import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import { composer, expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
-import { engineJSON, openSessionID } from "./support"
+import { engineJSON, openSessionID, reviewTranscript, shareDialog } from "./support"
 
 // Feature 13: public sharing. "/share" opens "Share session publicly", which prepares the transcript a public copy would
 // hold for the user to read, and publishes only once they say they reviewed it. Publishing goes to the Vector service
@@ -32,11 +34,21 @@ test("the share dialog shows what would be public and publishes only after the r
   await composer(page).click()
   await page.keyboard.type("/share")
   await page.locator('[data-slash-id="session.share"]').click()
-  const dialog = page.locator('[data-component="share-session-dialog"]')
+  const dialog = shareDialog(page)
   await expect(page.getByRole("dialog").getByText("Share session publicly", { exact: true })).toBeVisible()
 
+  // A week by default. The new design asks for it before the review, today's dialog after it.
+  const redesigned = await signature(page)
+  if (redesigned) {
+    const expiry = dialog.getByRole("button", { name: /^Public copy expiry/ })
+    await expect(expiry).toHaveText("7 days")
+    await expiry.click()
+    await page.getByRole("menuitemradio", { name: "30 days", exact: true }).click()
+    await expect(expiry).toHaveText("30 days")
+  }
+
   // The transcript a public copy would hold, for the user to read first.
-  await dialog.getByText(/^Review included transcript \(\d+ messages\)$/).click()
+  await reviewTranscript(dialog)
   const included = dialog.getByLabel("Included transcript")
   await expect(included).toHaveValue(/Find where the deploy script lives/)
   await expect(included).toHaveValue(/The deploy script lives in scripts\/deploy\.sh\./)
@@ -44,11 +56,13 @@ test("the share dialog shows what would be public and publishes only after the r
   const preview = await engineJSON<Archive>(`/session/${sessionID}/share/preview`, project)
   expect(JSON.stringify(preview.messages)).toContain("The deploy script lives in scripts/deploy.sh.")
 
-  // A week by default; automatic sharing needs future updates first.
-  const expiry = dialog.getByLabel("Public copy expiry")
-  await expect(expiry).toHaveValue("7")
-  await expiry.selectOption("30")
-  await expect(expiry).toHaveValue("30")
+  // Automatic sharing needs future updates first.
+  if (!redesigned) {
+    const expiry = dialog.getByLabel("Public copy expiry")
+    await expect(expiry).toHaveValue("7")
+    await expiry.selectOption("30")
+    await expect(expiry).toHaveValue("30")
+  }
   const automatic = dialog.getByRole("checkbox", { name: /Also allow automatic public sharing/ })
   await expect(automatic).toBeDisabled()
   await dialog.getByText("Include future updates to this conversation until expiry", { exact: true }).click()
@@ -57,7 +71,7 @@ test("the share dialog shows what would be public and publishes only after the r
   await expect(automatic).toBeDisabled()
 
   // Publishing waits for the user's acknowledgement.
-  const publish = dialog.getByRole("button", { name: "Publish public copy" })
+  const publish = dialog.getByRole("button", { name: /^(Publish|Create) public copy$/ })
   await expect(publish).toBeDisabled()
   await dialog.getByText("I have reviewed the included content and want to make it public", { exact: true }).click()
   await expect(publish).toBeEnabled()
@@ -75,17 +89,13 @@ test("the share dialog shows what would be public and publishes only after the r
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(/^Sign in to your Vector account/)
   const session = await engineJSON<Session>(`/session/${sessionID}`, project)
   expect(session.share).toBeUndefined()
+  // The review is a step of its own in the new design, and Back leads out of it.
+  if (redesigned) await dialog.getByRole("button", { name: "Back", exact: true }).click()
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(dialog).toBeHidden()
 })
 
-// Repro: in a signed-out app, send a reply, open /share, tick "I have reviewed…", press "Publish public copy". The engine
-// answers 400 {"_tag":"PublicSessionError","code":"SIGN_IN_REQUIRED",…}. The dialog maps that code to its own guidance
-// (shareError in components/dialog-share-session.tsx), but the SDK's throwOnError wrapper (sdk/js/src/error-interceptor.ts)
-// turns the body into an Error whose `cause.body` holds the code, which shareError and shareCode never look at: the
-// dialog shows the engine's raw message instead, and the same lookup decides the TOO_LARGE notice for screenshots.
 test("signed out, publishing shows the dialog's own sign-in guidance", async ({ page, model }) => {
-  test.fail(true, "bug: the share dialog never reads the error code the SDK wraps in Error.cause.body")
   const project = await newProject("share-guidance")
   await model.text("The build script lives in scripts/build.sh.")
   await openProject(page, project)
@@ -95,11 +105,11 @@ test("signed out, publishing shows the dialog's own sign-in guidance", async ({ 
   await composer(page).click()
   await page.keyboard.type("/share")
   await page.locator('[data-slash-id="session.share"]').click()
-  const dialog = page.locator('[data-component="share-session-dialog"]')
+  const dialog = shareDialog(page)
   // The preview is ready, the review acknowledged, and the engine refused: only the wording is left to check.
-  await expect(dialog.getByText(/^Review included transcript \(\d+ messages\)$/)).toBeVisible()
+  await reviewTranscript(dialog)
   await dialog.getByText("I have reviewed the included content and want to make it public", { exact: true }).click()
-  const publish = dialog.getByRole("button", { name: "Publish public copy" })
+  const publish = dialog.getByRole("button", { name: /^(Publish|Create) public copy$/ })
   await expect(publish).toBeEnabled()
   await publish.click()
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(/^Sign in to your Vector account/)

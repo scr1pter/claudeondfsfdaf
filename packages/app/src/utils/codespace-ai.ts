@@ -1,3 +1,5 @@
+import { heldReason } from "@vectordevai/core/review/holdback"
+
 export type InlineCompletionContext = {
   path: string
   language: string
@@ -42,10 +44,15 @@ export function isCodespaceEditRequest(input: string) {
   )
 }
 
+/**
+ * What autocomplete sends of the open file. Nothing of a `.env`, a key or a credential file: typing in one asks for no
+ * request, and an agent reads them only after a question.
+ */
 export function boundInlineCompletionContext(
   input: InlineCompletionContext,
   limits: { prefix?: number; suffix?: number } = {},
 ) {
+  if (heldReason(input.path)) return
   const prefixLimit = limits.prefix ?? 12_000
   const suffixLimit = limits.suffix ?? 4_000
   return {
@@ -53,6 +60,16 @@ export function boundInlineCompletionContext(
     prefix: input.prefix.slice(-prefixLimit),
     suffix: input.suffix.slice(0, suffixLimit),
   }
+}
+
+/** What a model said in its answer. Its thinking comes as parts of their own and is left out. */
+export function answerText(parts: readonly { type: string; text?: string }[] = []) {
+  return parts.flatMap((part) => (part.type === "text" && part.text?.trim() ? [part.text] : [])).join("\n\n")
+}
+
+/** Whether an answer stopped before its end. The engine writes "unknown" for a provider that never says how it ended. */
+export function answerCutOff(finish: string | undefined) {
+  return finish !== undefined && ["length", "content-filter", "tool-calls", "error"].includes(finish)
 }
 
 export function sanitizeInlineCompletion(text: string, suffix: string) {

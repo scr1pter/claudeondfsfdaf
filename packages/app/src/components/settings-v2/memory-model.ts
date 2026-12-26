@@ -204,6 +204,8 @@ export const RECENT = 8
 
 /** What the page says once the user undoes something Vector learned. */
 export const UNDONE = "Undone. Vector will not learn it again; restore it from Archived to bring it back."
+/** The same for a learned skill: undoing a new version brings back the one it replaced, which Vector may learn from. */
+export const SKILL_UNDONE = "Undone. The version it replaced is back, or Vector will not draft it."
 
 export function summary(stats: { active: number; review: number; archived: number; digestTokens: number }) {
   return [
@@ -344,6 +346,17 @@ export function approvableImports(entries: readonly Pick<MemoryEntryView, "id" |
   return entries.filter((entry) => entry.origin === "import" && entry.status === "proposed" && !entry.hold)
 }
 
+export const NOT_UTF8 = "This file is not UTF-8 text. Save it as UTF-8, then import it."
+
+/** An import's text, or undefined when it is in another encoding: read loosely, it would come in with letters missing. */
+export function importText(bytes: BufferSource) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
 /** What the page says after an import. */
 export function importNotice(result: { entries: readonly unknown[]; known: number; refused: number; over: number }) {
   const count = result.entries.length
@@ -356,7 +369,9 @@ export function importNotice(result: { entries: readonly unknown[]; known: numbe
         ]
       : []),
     ...(result.over > 0
-      ? [`${result.over} past the 500 one import brings in ${result.over === 1 ? "was" : "were"} left out.`]
+      ? [
+          `${result.over} past the 500 one import brings in ${result.over === 1 ? "was" : "were"} left out. Approve these, then import the file again for the rest.`,
+        ]
       : []),
   ].join(" ")
 }
@@ -376,7 +391,7 @@ export const ABOUT = {
   storage:
     "Your brain is a file on this computer (brain.db). You can see, change, export or erase everything in it. With Vector Local on, its contents go only to the model servers you list, and the network log shows which requests carried them.",
   agents:
-    "Every agent uses what Vector has learned about you: coding, subagents, the Vectorscope reviews you run in Vector and Deep research. Sessions with invited guests, and free models that may train on your prompts, get none of it. Reviews and research see how you work, not facts about you.",
+    "Every agent uses what Vector has learned about you: coding, subagents, the Vectorscope reviews you run in Vector and Deep research. Free models that may train on your prompts get none of it. Reviews and research see how you work, not facts about you.",
   erase:
     "Erase removes it from the brain and stops Vector using it. The sessions it came from keep their messages until you delete them. A model server you host may keep its own logs.",
   guest: "What Vector learned about you is the repository owner's, so it shows only to them.",

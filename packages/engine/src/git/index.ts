@@ -1,6 +1,11 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { AppProcess } from "@vectordevai/core/process"
 import { refusal, gitEnvironment } from "@vectordevai/core/git"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitPrograms } from "@vectordevai/core/git-programs"
+import { GitStage } from "@vectordevai/core/git-stage"
+import { GitSubmodule } from "@vectordevai/core/git-submodule"
+import { Global } from "@vectordevai/core/global"
 import { Effect, Layer, Context, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 
@@ -15,6 +20,9 @@ const cfg = [
   "core.longpaths=true",
   "-c",
   "core.quotepath=false",
+  // What reads these patches, the app among it, tells an unchanged blank line by the space before it.
+  "-c",
+  "diff.suppressBlankEmpty=false",
 ] as const
 
 const out = (result: { text(): string }) => result.text().trim()
@@ -24,7 +32,7 @@ const fail = (err: unknown) =>
     exitCode: 1,
     text: () => "",
     stdout: Buffer.alloc(0),
-    stderr: Buffer.from(err instanceof Error ? err.message : String(err)),
+    stderr: Buffer.from(GitGuard.reason(err) ?? (err instanceof Error ? err.message : String(err))),
     truncated: false,
   }) satisfies Result
 
@@ -100,6 +108,50 @@ const kind = (code: string): Kind => {
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Git") {}
 
+/**
+ * Stages `files`, the names `git ls-files -z` lists in `cwd` (GitStage.names), as `git add -A` does and through the same
+ * filters, but looks inside no repository among them (core git-stage.ts).
+ */
+export const stage = Effect.fn("Git.stage")(function* (
+  git: Pick<Interface, "run">,
+  files: readonly string[],
+  opts: Omit<Options, "stdin">,
+) {
+  const plan = GitStage.plan(opts.cwd, files)
+  const index = plan.folders.length ? yield* git.run(GitStage.INDEX, opts) : { ...fail(""), exitCode: 0 }
+  if (index.exitCode !== 0) return index
+  for (const step of plan.commands(index.stdout)) {
+    const done = yield* git.run(step.args, {
+      ...opts,
+      env: { ...opts.env, ...GitStage.LANGUAGE },
+      stdin: Stream.make(step.stdin),
+    })
+    if (done.exitCode !== 0) return done
+    const said = done.stderr.toString("utf8")
+    const refused = GitStage.refused(said) ?? GitStage.unfiltered(said)
+    if (refused) return fail(refused)
+  }
+  return index
+})
+
+/**
+ * Runs `use` with the environment in which git works in the submodule checked out at `top` without reading its settings
+ * (core git-submodule.ts).
+ */
+export function withoutSettings<A, E, R>(
+  input: { readonly top: string; readonly gitFolder: string },
+  use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
+) {
+  return Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: () => GitSubmodule.withoutSettings({ ...input, state: Global.Path.state }),
+      catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+    }),
+    (own) => use(own.env),
+    (own) => Effect.promise(own.release),
+  )
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -133,11 +185,17 @@ const layer = Layer.effect(
           }),
           { maxOutputBytes: opts.maxOutputBytes },
         )
+        const unused =
+          result.exitCode === 0
+            ? undefined
+            : yield* Effect.promise((signal) =>
+                GitPrograms.aside(() => GitGuard.unused(args, opts.cwd, { ...process.env, ...opts.env }), signal),
+              )
         return {
           exitCode: result.exitCode,
           text: () => result.stdout.toString("utf8"),
           stdout: result.stdout,
-          stderr: result.stderr,
+          stderr: unused ? Buffer.concat([result.stderr, Buffer.from(`${unused}\n`)]) : result.stderr,
           truncated: result.stdoutTruncated || result.stderrTruncated,
         } satisfies Result
       },

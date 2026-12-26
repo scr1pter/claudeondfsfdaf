@@ -3,6 +3,7 @@ import { Command } from "@/command"
 import { Format } from "@/format"
 import { LSP } from "@/lsp/lsp"
 import { Vcs } from "@/project/vcs"
+import { SessionID } from "@/session/schema"
 import { Skill } from "@/skill"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
@@ -14,6 +15,7 @@ import {
   WorkspaceRoutingQueryFields,
 } from "../middleware/workspace-routing"
 import { described } from "./metadata"
+import { QueryBoolean } from "./query"
 
 const PathInfo = Schema.Struct({
   home: Schema.String,
@@ -23,18 +25,30 @@ const PathInfo = Schema.Struct({
   directory: Schema.String,
 }).annotate({ identifier: "Path" })
 
+export const CommandQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, sessionID: Schema.optional(SessionID) })
+
+export const VcsStatusQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, stats: Schema.optional(QueryBoolean) })
+
 export const VcsDiffQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
   mode: Vcs.Mode,
   context: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 })
 
+export class ApiVcsReadError extends Schema.ErrorClass<ApiVcsReadError>("VcsReadError")(
+  {
+    name: Schema.Literal("VcsReadError"),
+    data: Schema.Struct({ message: Schema.String }),
+  },
+  { httpApiStatus: 400 },
+) {}
+
 export class ApiVcsApplyError extends Schema.ErrorClass<ApiVcsApplyError>("VcsApplyError")(
   {
     name: Schema.Literal("VcsApplyError"),
     data: Schema.Struct({
       message: Schema.String,
-      reason: Schema.Literals(["non-git", "not-clean"]),
+      reason: Schema.Literals(["non-git", "not-clean", "refused"]),
     }),
   },
   { httpApiStatus: 400 },
@@ -123,18 +137,21 @@ export const InstanceApi = HttpApi.make("instance")
           }),
         ),
         HttpApiEndpoint.get("vcsStatus", InstancePaths.vcsStatus, {
-          query: WorkspaceRoutingQuery,
+          query: VcsStatusQuery,
           success: described(Schema.Array(Vcs.FileStatus), "VCS status"),
+          error: ApiVcsReadError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "vcs.status",
             summary: "Get VCS status",
-            description: "Retrieve changed files in the current working tree without patches.",
+            description:
+              "Retrieve changed files in the current working tree without patches. With stats=false the lines are not counted and every count is 0, which is much faster with many untracked files.",
           }),
         ),
         HttpApiEndpoint.get("vcsDiff", InstancePaths.vcsDiff, {
           query: VcsDiffQuery,
           success: described(Schema.Array(Vcs.FileDiff), "VCS diff"),
+          error: ApiVcsReadError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "vcs.diff",
@@ -148,6 +165,7 @@ export const InstanceApi = HttpApi.make("instance")
             Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/x-diff; charset=utf-8" })),
             "Raw VCS diff",
           ),
+          error: ApiVcsReadError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "vcs.diff.raw",
@@ -204,13 +222,14 @@ export const InstanceApi = HttpApi.make("instance")
           }),
         ),
         HttpApiEndpoint.get("command", InstancePaths.command, {
-          query: WorkspaceRoutingQuery,
+          query: CommandQuery,
           success: described(Schema.Array(Command.Info), "List of commands"),
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "command.list",
             summary: "List commands",
-            description: "Get a list of all available commands in the Vector system.",
+            description:
+              "Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.",
           }),
         ),
         HttpApiEndpoint.get("agent", InstancePaths.agent, {

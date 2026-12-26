@@ -81,10 +81,11 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             access None (see <a href="#not-covered">What Vector Local does not cover</a>).
           </p>
           <p>
-            {release121.since} while Vector Local is on, the shell commands of a conversation and its subagents run in
-            Vector's sandbox on macOS, and on Linux where bubblewrap can start one, so they cannot change Vector's
-            config, its record of what you confirmed, the programs and files Vector keeps in its cache folder, or
-            company policy. Nor can they add a program to a folder on your PATH inside a package cache, such as
+            {release121.since} while Vector Local is on, the agent's shell commands run in Vector's sandbox on macOS, and
+            on Linux where bubblewrap can start one, so they cannot change Vector's config, its record of what you
+            confirmed, the programs and files Vector keeps in its cache folder, or company policy. That holds for a
+            conversation, its subagents, <a href="/docs/parallel-agents">agent workspaces</a>, Swarms and automations.
+            Nor can they add a program to a folder on your PATH inside a package cache, such as
             <code>~/.cargo/bin</code> or <code>~/.bun/bin</code>, so <code>cargo install</code> or <code>bun add
             -g</code> fails there. Vector does not run a command the sandbox cannot wrap. It keeps two copies of that
             record and writes back one that is removed, so a removed copy never turns Vector Local off. On Linux, Vector
@@ -93,18 +94,41 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             access None, where Vector does not run them.
           </p>
           <p>
-            <a href="/docs/parallel-agents">Agent workspaces</a>, Swarms and automations run their shell commands
-            outside the sandbox, whatever Web access is set to. Vector asks before one of those commands that may use
-            the network, but does not limit what it changes or where it connects once you allow it.
-          </p>
-          <p>
             {release121.since} in the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and
-            cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there. On
-            Linux, a program a command leaves running in the background stops when that command ends. In a linked
+            cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there.
+            <code>vector pr</code> does not start the GitHub CLI either: check a pull request out in your own terminal.
+            On Linux, a program a command leaves running in the background stops when that command ends. In a linked
             working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs read-only,
             so <code>git commit</code> and new branches fail there, and Vector says so after the failed command: commit
-            from your own terminal, or turn Vector Local off. A terminal the agent opened before you turned Vector
+            from your own terminal, or turn Vector Local off. The Git config and hooks of the repository you
+            opened, and of its submodules, are read-only too, because Git runs the programs they name: a command there
+            cannot run <code>git remote add</code>, set a branch to track another or install a hook, and Vector says so
+            when one tries. So is the folder <code>core.hooksPath</code> names, such as <code>.githooks</code> or
+            <code>.husky</code>, so a command cannot edit a hook there or switch to a commit whose hooks differ. Filters
+            you set up yourself, such as Git LFS, keep working, but Vector's own Git takes no program from a folder in
+            the repository, such as <code>node_modules/.bin</code>. A terminal the agent opened before you turned Vector
             Local on runs outside the sandbox, so Vector asks before the agent types into it again.
+          </p>
+          <p>
+            {release121.since} only the hook itself is kept as it is. When you commit in Vector, your hooks run outside the sandbox, and a
+            hook that runs the repository's own code, such as <code>npm test</code> or lint-staged, runs whatever the
+            repository holds at that moment, including what an agent wrote. Review the changes before you commit.
+          </p>
+          <p>
+            {release121.since} two kinds of repository inside yours are not covered, and a command can write their config and hooks: one
+            that a command makes, and a submodule whose <code>.git</code> is a folder of its own rather than a file.
+            While Vector Local is on, Vector's own Git does not look inside either. That is the Git behind the changes
+            view, undo, branch switching, the Commit button, agents' working trees, and the desktop app's GitHub and
+            GitLab buttons and parallel workspaces. It saves only the commit such a repository is at. Vector does not run
+            <code>git submodule</code> either, so resetting a working tree does not fetch a missing submodule, and does not reset one that has filters of its own, such as git-crypt. Git in
+            your own terminal does look inside, so check a repository you did not make before you use Git in it. Check
+            it before you open its folder in Vector too, because Vector uses the settings of a repository that was there
+            when you opened it.
+          </p>
+          <p>
+            {release121.since} when a command makes a repository in the very folder you opened, Vector's Git does not use that one. The
+            result of the command says so. The list of changes, or Create Git repository where Vector offers it, says why
+            and names the file to delete if the repository is yours to trust. Commands can go on using it.
           </p>
 
           <h2 id="servers">Model servers</h2>
@@ -167,9 +191,9 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           </ul>
           <p class="note">
             {release121.since} Web access None holds the programs the agent starts as the list says. Up to desktop
-            1.99.112, the shell sandbox blocks the agent's shell commands on macOS and Linux; MCP servers and language
-            servers run outside it, and Windows has no such block. In every version, the shell commands of agent
-            workspaces, Swarms and automations run outside it.
+            1.99.112, the shell sandbox blocks the shell commands of a conversation and its subagents on macOS and
+            Linux; those of agent workspaces, Swarms and automations run outside it, whatever Web access is set to, MCP
+            servers and language servers run outside it, and Windows has no such block.
           </p>
           <p>
             With Web access None, the shell commands of a conversation and its subagents run in Vector's sandbox. On
@@ -178,8 +202,9 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             Either way they can write only in this repository, the working folder, temporary folders and package caches.
           </p>
           <p>
-            {release121.since} the same holds for the stdio MCP servers and language servers Vector starts, and an MCP
-            server that Vector does not start shows why in its status.
+            {release121.since} the same holds for the shell commands of agent workspaces, Swarms and automations and for
+            the stdio MCP servers and language servers Vector starts, and an MCP server that Vector does not start shows
+            why in its status.
           </p>
           <p>
             {release121.since} <a href="/docs/zdr">zero data retention</a> is a separate setting. It lets model calls go to

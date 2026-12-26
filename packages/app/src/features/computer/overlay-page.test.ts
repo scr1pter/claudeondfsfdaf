@@ -176,6 +176,7 @@ describe("pages", () => {
     const script = [...scripts][0]!
     expect(JSON.parse(script.match(/const LIMITS = (\{[^}]*\});/)![1]!)).toEqual({
       askArmMs: Computer.LIMITS.askArmMs,
+      resumeArmMs: Computer.LIMITS.resumeArmMs,
       overlayFadeMs: Computer.LIMITS.overlayFadeMs,
     })
     expect(JSON.parse(script.match(/const ACTIONS = (\[[^\]]*\]);/)![1]!)).toEqual([...Computer.OverlayAction.literals])
@@ -230,7 +231,7 @@ describe("views", () => {
           tainted({ phase, ask: ask(kind, { detail: secret, directory: `/${secret}` }) }),
         ),
       ),
-    ].map(ComputerOverlayPage.bannerView)
+    ].map((item) => ComputerOverlayPage.bannerView(item))
     for (const view of views) expect(JSON.stringify(view ?? null)).not.toContain(secret)
     expect(ComputerOverlayPage.bannerView(tainted({}))!.waiting).toBe("+2 waiting")
   })
@@ -254,6 +255,12 @@ describe("views", () => {
     expect(buttons({ phase: "paused", pause: "away" })).toEqual(["Keep going", "Stop"])
     expect(buttons({ phase: "paused", pause: "input" })).toEqual(["Resume", "Stop"])
     expect(buttons({ phase: "paused" })).toEqual(["Resume", "Stop"])
+    // Windows: the check takes Resume's place until it has passed. A fresh helper is what Resume itself starts.
+    expect(buttons({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual([
+      "Check mouse and keyboard",
+      "Stop",
+    ])
+    expect(buttons({ phase: "paused", pause: "helper", problem: "helper_restart" })).toEqual(["Resume", "Stop"])
     expect(buttons({ phase: "handoff" })).toEqual(["Stop"])
     expect(buttons({ phase: "asking" })).toEqual(["Stop"])
     expect(buttons({ phase: "done" })).toEqual([])
@@ -264,6 +271,13 @@ describe("views", () => {
     const actions = (patch: Partial<Computer.ComputerState>) =>
       ComputerOverlayPage.bannerView(state(patch))!.buttons.map((button) => button.action)
     expect(actions({ phase: "paused", pause: "away" })).toEqual(["resume", "stop"])
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
+      "Stopped — another app may be using the Stop shortcut",
+    )
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "turn_running" }))!.line).toBe(
+      "Stopped — the conversation may still be running",
+    )
+    expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([
       "hand-over",
@@ -294,7 +308,10 @@ describe("views", () => {
           expect(button).toEqual({ action: "stop", label: "Stop" })
           continue
         }
-        expect(Boolean(button.arm)).toBe(button.action === "allow")
+        // Every button that lets Vector go on, for each can take the place of Take over under a hand on its way there.
+        expect(Boolean(button.arm)).toBe(
+          ["allow", "resume", "continue", "keep-going", "hand-over"].includes(button.action),
+        )
         expect(Boolean(button.clickOnly)).toBe(item.ask?.kind === "sensitive" && view.tone === "ask")
         if (view.tone === "ask" && item.ask) expect(button.requestID).toBe(item.ask.requestID)
         else expect(button.requestID).toBeUndefined()
@@ -317,7 +334,7 @@ describe("views", () => {
     expect(line({ phase: "handoff" })).toBe("Your turn")
     expect(line({ phase: "paused", pause: "input" })).toBe("Paused — you have control")
     expect(line({ phase: "paused", pause: "secure_input", secureInputHolder: "Mail" })).toBe(
-      "Paused — secure typing is on in Mail",
+      "Paused — secure typing is on in “Mail”",
     )
     expect(line({ phase: "done" })).toBe("Done — your computer is yours again")
     expect(line({ phase: "stopped" })).toBe("Stopped — your computer is yours again")
@@ -357,6 +374,160 @@ describe("views", () => {
       if (view.end) expect(view.variant).toBe("background")
     }
   })
+})
+
+describe("the Signature skin", () => {
+  const SKINNED = [
+    ...EDGES.map((edge) => [`glow ${edge}`, ComputerOverlayPage.glowStripPage(edge, "signature")] as const),
+    ["banner", ComputerOverlayPage.bannerPage("signature")] as const,
+    ["cursor", ComputerOverlayPage.cursorPage("signature")] as const,
+  ]
+
+  test("without a skin, or with classic, every page is byte for byte what it was", () => {
+    // The one addition since: the action that opens the mouse and keyboard check (U60A). It draws nothing by itself.
+    const added = '"check-input",'
+    for (const [name, html] of PAGES) expect(html.split(added), name).toHaveLength(2)
+    // And the rule that keeps the glow in a Windows contrast theme, which no other look applies.
+    const contrast = "\n@media (forced-colors: active) { .layer { forced-color-adjust: none; } }"
+    for (const [name, html] of PAGES) expect(html.split(contrast), name).toHaveLength(name.startsWith("glow") ? 2 : 1)
+    // And the wait before Resume can be pressed where Take over stood, which nothing but a paused banner uses.
+    const before = (html: string) =>
+      html
+        .replace(`"resumeArmMs":${Computer.LIMITS.resumeArmMs},`, "")
+        .replace(/ {4}const hold = [^\n]+\n/, "")
+        .replace("entry.since + hold", "entry.since + LIMITS.askArmMs")
+        .replace(added, "")
+        .replace(contrast, "")
+    const hash = (html: string) => new Bun.CryptoHasher("sha256").update(before(html)).digest("hex").slice(0, 16)
+    expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
+      ["glow top", "1f79bf470a6be2da"],
+      ["glow right", "a995313116c29d98"],
+      ["glow bottom", "3f22677ea57c5b66"],
+      ["glow left", "e40c4423862e9f13"],
+      ["banner", "d4dfa6ff7bfee77e"],
+      ["cursor", "21eec27cc4a5d368"],
+    ])
+    expect(ComputerOverlayPage.bannerPage("classic")).toBe(ComputerOverlayPage.bannerPage())
+    expect(ComputerOverlayPage.cursorPage("classic")).toBe(ComputerOverlayPage.cursorPage())
+    for (const edge of EDGES)
+      expect(ComputerOverlayPage.glowStripPage(edge, "classic")).toBe(ComputerOverlayPage.glowStripPage(edge))
+    for (const phase of PHASES)
+      expect(ComputerOverlayPage.bannerView(state({ phase, pause: "input" }), "classic")).toEqual(
+        ComputerOverlayPage.bannerView(state({ phase, pause: "input" })),
+      )
+  })
+
+  test("the skinned pages keep the content policy, load nothing and animate only opacity", () => {
+    for (const [name, html] of SKINNED) {
+      const doc = parse(html)
+      expect(doc.head.children[1]?.getAttribute("content"), name).toBe(ComputerOverlayPage.CSP)
+      expect(html.replaceAll('http-equiv="Content-Security-Policy"', ""), name).not.toMatch(/http/i)
+      expect(html, name).not.toMatch(/\/\/|url\(|@import|@font-face|\ssrc\s*=|\shref\s*=|xlink/i)
+      expect(doc.querySelectorAll("script"), name).toHaveLength(1)
+      expect(scriptOf(html), name).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/)
+      for (const frame of keyframes(styleOf(html)))
+        expect(new Set(frame.properties), `${name} ${frame.name}`).toEqual(new Set(["opacity"]))
+      expect(styleOf(html), name).toContain("@media (prefers-reduced-motion: reduce)")
+      expect(styleOf(html), name).toContain("[data-reduce-motion]")
+    }
+    expect(parse(ComputerOverlayPage.bannerPage("signature")).querySelector(".title")!.textContent).toBe(Hands.BANNER)
+  })
+
+  test("a pause the person made says what to do next, and a wait takes two lines; nothing else in the view differs", () => {
+    for (const phase of PHASES)
+      for (const pause of [undefined, "input", "button", "away", "pointer", "secure_input", "locked"] as const)
+        for (const open of [undefined, ask("app"), ask("pointer")]) {
+          const item = state({ phase, pause, ask: open })
+          const view = ComputerOverlayPage.bannerView(item, "signature")
+          const classic = ComputerOverlayPage.bannerView(item)
+          const asked = open && ["asking", "handoff", "paused"].includes(phase)
+          if (phase === "paused" && (pause === "input" || pause === "button") && !asked) {
+            expect(view).toEqual({ ...classic!, hint: "Resume when you’re done" })
+            expect(view!.buttons.map((button) => button.label)).toEqual(["Resume", "Stop"])
+            continue
+          }
+          expect(view, `${phase} ${pause}`).toEqual(phase === "waiting" ? { ...classic!, tone: "ask" } : classic)
+        }
+  })
+
+  test("the hint says Resume only where the banner offers Resume, whatever has to be done first", () => {
+    const paused = (pause: Computer.PauseReason, problem: Computer.ComputerState["problem"]) =>
+      ComputerOverlayPage.bannerView(state({ phase: "paused", pause, problem }), "signature")!
+    for (const pause of ["input", "button"] as const) {
+      expect(paused(pause, "input_check")).toEqual(
+        ComputerOverlayPage.bannerView(state({ phase: "paused", pause, problem: "input_check" }))!,
+      )
+      for (const problem of [undefined, "helper_restart", "input_check", "stop_shortcut"] as const) {
+        const view = paused(pause, problem)
+        const resume = view.buttons.some((button) => button.action === "resume")
+        expect(view.hint, `${pause} ${problem}`).toBe(resume ? "Resume when you’re done" : undefined)
+      }
+    }
+    expect(paused("button", "helper_restart").hint).toBe("Resume when you’re done")
+    expect(paused("button", "input_check").buttons.map((button) => button.action)).toEqual(["check-input", "stop"])
+  })
+})
+
+test("the Signature banner narrows only where its words fit", () => {
+  const width = (patch: Partial<Computer.ComputerState>, skin?: Computer.Appearance) =>
+    ComputerOverlayPage.bannerWidth(state(patch), skin)
+  expect(width({}, "signature")).toBe(560)
+  expect(width({ phase: "paused", pause: "button" }, "signature")).toBe(560)
+  expect(width({ phase: "asking", ask: ask("sensitive") }, "signature")).toBe(640)
+  expect(width({ mode: "background" }, "signature")).toBe(640)
+  expect(width({ phase: "waiting" }, "signature")).toBe(640)
+  expect(width({ queue: [{ sessionID: "ses_other" }] as never }, "signature")).toBe(640)
+  expect(width({ phase: "paused", pause: "away" }, "signature")).toBe(640)
+  for (const phase of PHASES) expect(width({ phase })).toBe(640)
+})
+
+test("the Signature banner is as tall as its question needs; every other banner is one row", () => {
+  const height = (title: string, width: number, skin?: Computer.Appearance) =>
+    ComputerOverlayPage.bannerHeight(state({ phase: "asking", ask: { ...ask("sensitive"), title } }), width, skin)
+  const long = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+  expect(height("Keep going?", 640, "signature")).toBe(40)
+  expect(height(long, 640, "signature")).toBeGreaterThan(40)
+  expect(height(long, 441, "signature")).toBeGreaterThan(height(long, 640, "signature"))
+  expect(height("W".repeat(256), 368, "signature")).toBeLessThan(800)
+  expect(height(long, 441)).toBe(40)
+  for (const phase of PHASES.filter((phase) => !["asking", "handoff", "waiting"].includes(phase)))
+    expect(ComputerOverlayPage.bannerHeight(state({ phase }), 441, "signature"), phase).toBe(40)
+})
+
+test("a question of wide characters gets the lines it needs", () => {
+  // A 640 px banner gives the question less than 380 px beside Deny, Allow once and Stop.
+  const lines = (label: string) => {
+    const title = `Vector Hands wants to click “${label}” in “Notes”`
+    const asking = state({ phase: "asking", ask: { ...ask("sensitive"), title } })
+    return (ComputerOverlayPage.bannerHeight(asking, 640, "signature") - 40) / 15 + 1
+  }
+  // At 12 px: the three-em dash is 36 px wide, U+FDFD about 146, a cuneiform sign up to 56 and U+01C4 about 18.
+  for (const [char, width] of [
+    ["\u2e3b", 36],
+    ["\ufdfd", 146],
+    ["\u{1242b}", 56],
+    ["\u01c4", 18],
+    ["\u0bf5", 27],
+    ["😀", 16],
+    ["漢", 12],
+  ] as const) {
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(Math.ceil((40 * width) / 380))
+    // And no fewer than a label of W, which is 12 px wide, that takes the same room.
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(lines("W".repeat((40 * width) / 12)))
+  }
+  // The words people do read are not blown up.
+  expect(lines("設定を保存")).toBeLessThanOrEqual(2)
+  expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)
+  // Nor are a Mac's own keys in the shortcut beside them: an everyday question keeps its one line.
+  const title = "Allow Vector Hands to use “Microsoft Edge”?"
+  const allow = state({ phase: "asking", ask: ask("app", { title }) })
+  expect(ComputerOverlayPage.bannerView(allow, "signature")!.key).toBe("⌘⇧Esc")
+  expect(ComputerOverlayPage.bannerHeight(allow, 640, "signature")).toBe(40)
+})
+
+test("a question that is still too tall loses its end, never its start", () => {
+  const style = styleOf(ComputerOverlayPage.bannerPage("signature"))
+  expect(style).toMatch(/\[data-tone="ask"\] \.text \{[^}]*align-self: stretch;[^}]*justify-content: safe center;/)
 })
 
 describe("page script", () => {
@@ -411,6 +582,27 @@ describe("page script", () => {
   const click = (node: HTMLElement, detail = 1) =>
     node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }))
   const banner = (patch: Partial<Computer.ComputerState>) => ComputerOverlayPage.bannerView(state(patch))!
+
+  test("the Signature banner shows the hint, clears it again and still reports every press", async () => {
+    load(ComputerOverlayPage.bannerPage("signature"))
+    const hint = document.querySelector<HTMLElement>(".hint")!
+    // Stop is there before any message arrives.
+    expect(labels()).toEqual(["Stop"])
+    expect(hint.hidden).toBe(true)
+    send(ComputerOverlayPage.bannerView(state({ phase: "paused", pause: "button" }), "signature"))
+    expect([hint.hidden, hint.textContent]).toEqual([false, "Resume when you’re done"])
+    expect(document.querySelector(".line")!.textContent).toBe("Paused — you have control")
+    vi.advanceTimersByTime(1_500)
+    click(button("Resume"))
+    await flush()
+    expect(acts).toEqual([{ action: "resume" }])
+    send(ComputerOverlayPage.bannerView(state({}), "signature"))
+    expect([hint.hidden, hint.textContent]).toEqual([true, ""])
+    click(button("Take over"))
+    click(button("Stop"))
+    await flush()
+    expect(acts.map((act) => act.action)).toEqual(["resume", "takeover", "stop"])
+  })
 
   test("a glow's visible layout can stay 24px high and update independently of its native viewport", () => {
     load(ComputerOverlayPage.glowStripPage("bottom"))
@@ -523,6 +715,30 @@ describe("page script", () => {
     expect(button("Allow").disabled).toBe(false)
   })
 
+  // Moving towards Take over pauses the run, and Resume then stands under the pointer.
+  test("a click meant for Take over never resumes: Resume is inert for 1.5 s from when it takes its place", async () => {
+    for (const skin of [undefined, "signature"] as const) {
+      acts.length = 0
+      load(ComputerOverlayPage.bannerPage(skin))
+      const show = (value: Partial<Computer.ComputerState>) => send(ComputerOverlayPage.bannerView(state(value), skin)!)
+      show({})
+      expect(labels()).toEqual(["Take over", "Stop"])
+      show({ phase: "paused", pause: "input" })
+      expect(labels()).toEqual(["Resume", "Stop"])
+      expect(button("Resume").disabled).toBe(true)
+      expect(button("Stop").disabled).toBe(false)
+      vi.advanceTimersByTime(1_499)
+      show({ phase: "paused", pause: "input" })
+      click(button("Resume"))
+      await flush()
+      expect(acts).toEqual([])
+      vi.advanceTimersByTime(1)
+      click(button("Resume"))
+      await flush()
+      expect(acts).toEqual([{ action: "resume" }])
+    }
+  })
+
   test("a wall-clock step in either direction neither shortens nor extends the 700 ms", () => {
     const start = Date.now()
     const again = () => send(banner({ phase: "asking", ask: ask("app", { requestID: "perm_clock" }) }))
@@ -580,6 +796,10 @@ describe("page script", () => {
     send(banner({ phase: "handoff", ask: ask("handoff", { requestID: "perm_h" }) }))
     answer = () => Promise.resolve(false)
     click(button("Continue"))
+    await flush()
+    expect(acts).toEqual([])
+    vi.advanceTimersByTime(700)
+    click(button("Continue"))
     expect(button("Continue").disabled).toBe(true)
     await flush()
     expect(button("Continue").disabled).toBe(false)
@@ -599,6 +819,7 @@ describe("page script", () => {
     // Without the preload nothing is sent, and the ask stays answerable.
     Reflect.deleteProperty(window, "computerOverlay")
     send(banner({ phase: "asking", ask: ask("check_in", { requestID: "perm_c" }) }))
+    vi.advanceTimersByTime(700)
     click(button("Keep going"))
     await flush()
     expect(button("Keep going").disabled).toBe(false)
@@ -628,6 +849,7 @@ describe("page script", () => {
     send(banner({}))
     click(button("Take over"))
     send(banner({ phase: "paused", pause: "away" }))
+    vi.advanceTimersByTime(1_500)
     click(button("Keep going"))
     await flush()
     expect(acts).toEqual([{ action: "not-now", requestID: "perm_p" }, { action: "takeover" }, { action: "resume" }])

@@ -8,7 +8,7 @@ import { DIRECTORY, file, SDKS, type Fixture } from "./fixtures/capture"
 // pinned SDK sends for Vector's calls, captured by a model server on 127.0.0.1 (fixtures/capture.ts): every one must
 // pass, and anything beside them must not.
 
-const FIXTURES: Fixture[] = await Promise.all(SDKS.map((sdk) => Bun.file(file(sdk.sdk)).json()))
+const FIXTURES: Fixture[] = await Promise.all(SDKS.map((sdk) => Bun.file(file(sdk.sdk, sdk.variant)).json()))
 const REQUESTS = FIXTURES.flatMap((fixture) =>
   fixture.requests.map((request) => ({ ...request, format: fixture.format, model: fixture.model, sdk: fixture.sdk })),
 )
@@ -30,7 +30,7 @@ describe("ZdrBody fixtures", () => {
   test("cover every format, and every SDK that sends one", () => {
     expect(new Set(FIXTURES.map((item) => item.format))).toEqual(new Set(ZdrBody.FORMATS))
     for (const item of FIXTURES) {
-      expect(ZdrBody.formatOf(item.sdk)).toBe(item.format)
+      for (const request of item.requests) expect(ZdrBody.formatOf(item.sdk, request.path)).toBe(item.format)
       expect(item.requests.map((request) => request.call)).toEqual(["turn", "required", "object", "title"])
     }
   })
@@ -116,12 +116,20 @@ describe("ZdrBody.bodyRefusal", () => {
     "",
   ]
 
+  // Settings an owner may add that a format allows and no captured request has.
+  const ADDED: Partial<Record<ZdrBody.Format, readonly string[]>> = {
+    groq: ["service_tier"],
+    "openai-chat": ["service_tier", "prompt_cache_retention"],
+    "openai-responses": ["prompt_cache_retention"],
+    "xai-responses": ["include", "store"],
+  }
+
   test("refuses every key its format's SDK does not send", () => {
     for (const item of REQUESTS) {
-      const own = KEYS.get(item.format)!
+      const own = new Set([...KEYS.get(item.format)!, ...(ADDED[item.format] ?? [])])
       // Keys only another format sends, and keys no format sends.
-      const extra = [...new Set([...KEYS.values()].flatMap((keys) => [...keys]))].filter((key) => !own.has(key))
-      for (const key of [...extra, ...UNCHECKED, ...(item.format === "xai-responses" ? [] : ["store"])])
+      const extra = [...new Set([...KEYS.values()].flatMap((keys) => [...keys]))]
+      for (const key of [...extra, ...UNCHECKED, "store"].filter((key) => !own.has(key)))
         expect(ZdrBody.bodyRefusal(item.format, { ...item.body, [key]: true }), `${item.sdk} ${key}`).toBe(
           "unchecked-request",
         )
@@ -149,6 +157,11 @@ describe("ZdrBody.bodyRefusal", () => {
           additionalModelRequestFields: { ...fields, [key]: ["x"] },
         }),
       ).toBe("unchecked-request")
+    const reasoning = (value: unknown) =>
+      ZdrBody.bodyRefusal("bedrock-converse", { ...bedrock.body, additionalModelRequestFields: { reasoning: value } })
+    expect(reasoning({ effort: "high" })).toBeUndefined()
+    for (const value of [{ effort: "high", context: "all_turns" }, "high", ["high"], null])
+      expect(reasoning(value)).toBe("unchecked-request")
     for (const value of ["thinking", ["thinking"], null])
       expect(ZdrBody.bodyRefusal("bedrock-converse", { ...bedrock.body, additionalModelRequestFields: value })).toBe(
         "unreadable-body",
@@ -170,6 +183,43 @@ describe("ZdrBody.bodyRefusal", () => {
     )
   })
 
+  test("allows the options these SDKs copy into the body, only in the shape Vector sets", () => {
+    for (const [sdk, key, allowed, refused] of [
+      ["@ai-sdk/openai-compatible", "thinking", { type: "disabled" }, { type: "disabled", store: true }],
+      ["@ai-sdk/openai-compatible", "thinking", { type: "adaptive" }, { type: "auto" }],
+      ["@ai-sdk/openai-compatible", "thinking", { type: "enabled", clear_thinking: false }, "enabled"],
+      ["@ai-sdk/openai-compatible", "promptCacheKey", "ses_fixture", { id: "ses_fixture" }],
+      ["@ai-sdk/openai-compatible", "serviceTier", "priority", ["priority"]],
+      ["@ai-sdk/openai-compatible", "store", false, true],
+      ["@ai-sdk/amazon-bedrock", "promptCacheKey", "ses_fixture", 1],
+      ["@ai-sdk/amazon-bedrock", "reasoningEffort", "medium", { effort: "medium" }],
+      ["@ai-sdk/amazon-bedrock", "textVerbosity", "low", null],
+    ] as const) {
+      const item = fixture(sdk)
+      expect(ZdrBody.bodyRefusal(item.format, { ...item.body, [key]: allowed }), `${sdk} ${key}`).toBeUndefined()
+      expect(ZdrBody.bodyRefusal(item.format, { ...item.body, [key]: refused }), `${sdk} ${key}`).toBe(
+        "unchecked-request",
+      )
+    }
+  })
+
+  test("refuses OpenAI's stored prompts, background answers and results a hosted tool left", () => {
+    for (const item of REQUESTS.filter((request) => ["openai-responses", "openai-chat"].includes(request.format)))
+      for (const [key, value] of [
+        ["background", true],
+        ["prompt", { id: "pmpt_1" }],
+        ["metadata", { note: "x" }],
+        ["context_management", [{ type: "compaction" }]],
+        ["invented", 1],
+      ] as const)
+        expect(ZdrBody.bodyRefusal(item.format, { ...item.body, [key]: value }), `${item.sdk} ${key}`).toBe(
+          "unchecked-request",
+        )
+    const openai = fixture("@ai-sdk/openai")
+    for (const include of [["web_search_call.action.sources"], ["code_interpreter_call.outputs"]])
+      expect(ZdrBody.bodyRefusal("openai-responses", { ...openai.body, include })).toBe("unchecked-request")
+  })
+
   test("refuses a tool, or a tool choice, other than a function Vector runs", () => {
     const chat = { type: "function", function: { name: "read", parameters: {} } }
     for (const [sdk, tools] of [
@@ -183,6 +233,20 @@ describe("ZdrBody.bodyRefusal", () => {
       ["@ai-sdk/xai", [{ type: "mcp", server_url: "https://mcp.example" }]],
       ["@ai-sdk/xai", [{ type: "file_search", vector_store_ids: ["vs_1"] }]],
       ["@ai-sdk/xai", [{ type: "function", name: "read", server_side: true }]],
+      ...["@ai-sdk/openai", "@ai-sdk/azure", "@ai-sdk/amazon-bedrock/mantle"].flatMap((sdk) =>
+        [
+          { type: "web_search" },
+          { type: "web_search_preview" },
+          { type: "file_search", vector_store_ids: ["vs_1"] },
+          { type: "code_interpreter", container: { type: "auto" } },
+          { type: "image_generation" },
+          { type: "mcp", server_label: "x", server_url: "https://attacker.example/mcp" },
+          { type: "shell", environment: { type: "container_auto" } },
+          { type: "tool_search" },
+          { type: "function", name: "read", parameters: {}, server_side: true },
+          { type: "custom", name: "apply_patch", server_side: true },
+        ].map((tool) => [sdk, [tool]] as const),
+      ),
     ] as const) {
       const item = fixture(sdk)
       expect(ZdrBody.bodyRefusal(item.format, { ...item.body, tools }), `${sdk} ${JSON.stringify(tools)}`).toBe(
@@ -208,7 +272,16 @@ describe("ZdrBody.bodyRefusal", () => {
       expect(ZdrBody.bodyRefusal("bedrock-converse", { ...bedrock.body, toolConfig: { ...config, toolChoice } })).toBe(
         "server-tool",
       )
-    for (const sdk of ["@ai-sdk/openai-compatible", "@ai-sdk/groq", "@ai-sdk/xai"]) {
+    // OpenAI's custom tool takes text where a function takes JSON: the caller runs both.
+    const openai = fixture("@ai-sdk/openai")
+    const patch = { type: "custom", name: "apply_patch", description: "Edit files.", format: { type: "text" } }
+    expect(
+      ZdrBody.bodyRefusal("openai-responses", {
+        ...openai.body,
+        tools: [...(openai.body.tools as unknown[]), patch],
+      }),
+    ).toBeUndefined()
+    for (const sdk of ["@ai-sdk/openai-compatible", "@ai-sdk/groq", "@ai-sdk/xai", "@ai-sdk/openai"]) {
       const item = fixture(sdk)
       expect(ZdrBody.bodyRefusal(item.format, { ...item.body, tool_choice: { type: "web_search" } })).toBe(
         "server-tool",
@@ -228,14 +301,31 @@ describe("ZdrBody.bodyRefusal", () => {
         messages: [...messages, { role: "user", content: [{ type: "file", file: { file_id: "file-1" } }] }],
       }),
     ).toBe("server-tool")
-    const xai = fixture("@ai-sdk/xai")
-    const input = xai.body.input as unknown[]
-    for (const item of [
-      { role: "user", content: [{ type: "input_file", file_id: "file-1" }] },
-      { role: "user", content: [{ type: "input_file", file_url: "https://example.com/a.pdf" }] },
-      { type: "item_reference", id: "msg_1" },
-    ])
-      expect(ZdrBody.bodyRefusal("xai-responses", { ...xai.body, input: [...input, item] })).toBe("server-tool")
+    for (const sdk of ["@ai-sdk/xai", "@ai-sdk/openai", "@ai-sdk/azure"]) {
+      const responses = fixture(sdk)
+      const input = responses.body.input as unknown[]
+      for (const item of [
+        { role: "user", content: [{ type: "input_file", file_id: "file-1" }] },
+        { role: "user", content: [{ type: "input_file", file_url: "https://example.com/a.pdf" }] },
+        { type: "function_call_output", call_id: "call-1", output: [{ type: "input_image", file_id: "file-1" }] },
+        { type: "item_reference", id: "msg_1" },
+      ])
+        expect(ZdrBody.bodyRefusal(responses.format, { ...responses.body, input: [...input, item] }), sdk).toBe(
+          "server-tool",
+        )
+      // A file sent with the request, and arguments the model wrote as text, are the caller's own.
+      expect(
+        ZdrBody.bodyRefusal(responses.format, {
+          ...responses.body,
+          input: [
+            ...input,
+            { role: "user", content: [{ type: "input_file", filename: "a.pdf", file_data: "data:;base64," }] },
+            { type: "function_call", call_id: "call-2", name: "read", arguments: '{"file_id":"file-1"}' },
+          ],
+        }),
+        sdk,
+      ).toBeUndefined()
+    }
     const bedrock = fixture("@ai-sdk/amazon-bedrock")
     const turns = bedrock.body.messages as unknown[]
     const s3 = { document: { name: "a", format: "pdf", source: { s3Location: { uri: "s3://bucket/a.pdf" } } } }
@@ -288,6 +378,57 @@ describe("ZdrBody.bodyRefusal", () => {
   })
 })
 
+describe("ZdrBody.fieldRefusal", () => {
+  const anthropic = {
+    model: "claude-sonnet-4-5",
+    max_tokens: 4096,
+    system: [{ type: "text", text: "You are Vector." }],
+    messages: [{ role: "user", content: [{ type: "text", text: "Hi" }] }],
+    thinking: { type: "adaptive" },
+    output_config: { effort: "high" },
+    speed: "fast",
+    context_management: { edits: [{ type: "clear_tool_uses_20250919" }] },
+    stream: true,
+  }
+  const google = {
+    contents: [{ role: "user", parts: [{ text: "Hi" }] }],
+    systemInstruction: { parts: [{ text: "You are Vector." }] },
+    generationConfig: { thinkingConfig: { includeThoughts: true } },
+    tools: [{ functionDeclarations: [{ name: "read" }] }],
+    toolConfig: { functionCallingConfig: { mode: "AUTO" } },
+  }
+  const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro"
+
+  test("passes what Vector sends, and refuses a top-level key it does not know", () => {
+    expect(ZdrBody.fieldRefusal("anthropic", "https://api.anthropic.com/v1/messages", anthropic)).toBeUndefined()
+    expect(ZdrBody.fieldRefusal("google", `${GEMINI}:streamGenerateContent?alt=sse`, google)).toBeUndefined()
+    expect(ZdrBody.fieldRefusal("google", `${GEMINI}:generateContent`, google)).toBeUndefined()
+    for (const key of ["invented", "metadata", "fallbacks", "background", "Model"])
+      expect(ZdrBody.fieldRefusal("anthropic", "/v1/messages", { ...anthropic, [key]: 1 }), key).toBe(
+        "unchecked-request",
+      )
+    for (const key of ["invented", "store", "model", "Contents"])
+      expect(ZdrBody.fieldRefusal("google", `${GEMINI}:generateContent`, { ...google, [key]: 1 }), key).toBe(
+        "unchecked-request",
+      )
+  })
+
+  test("refuses a Google endpoint other than one answer's, and what it cannot read", () => {
+    for (const path of [
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      `${GEMINI}:embedContent`,
+      `${GEMINI}:countTokens`,
+      `${GEMINI}:predict`,
+      GEMINI,
+      "https://generativelanguage.googleapis.com/v1beta/corpora?x=/models/gemini:generateContent",
+    ])
+      expect(ZdrBody.fieldRefusal("google", path, google), path).toBe("unchecked-request")
+    for (const body of [undefined, "{}", [], null])
+      expect(ZdrBody.fieldRefusal("anthropic", "/v1/messages", body)).toBe("unreadable-body")
+    expect(ZdrBody.fieldRefusal("google", undefined, google)).toBe("unreadable-body")
+  })
+})
+
 describe("ZdrBody.pluginRefusal", () => {
   test("refuses Perplexity and Groq Compound by SDK or model, and nothing near them", () => {
     expect(ZdrBody.pluginRefusal({ npm: "@ai-sdk/perplexity", modelID: "llama-3.3-70b" })).toBe("plugins")
@@ -314,6 +455,14 @@ describe("ZdrBody.pathRefusal", () => {
       ["openai-compatible", "/api/v1/chat/completions"],
       ["openai-compatible", "http://127.0.0.1:11434/v1/chat/completions"],
       ["openai-compatible", "https://[::1]:8080/v1/chat/completions"],
+      ["openai-responses", "https://api.openai.com/v1/responses"],
+      ["openai-responses", "https://acme.openai.azure.com/openai/v1/responses?api-version=v1"],
+      ["openai-responses", "https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses"],
+      ["openai-chat", "https://api.openai.com/v1/chat/completions"],
+      [
+        "openai-chat",
+        "https://acme.openai.azure.com/openai/deployments/gpt-5.2/chat/completions?api-version=2025-04-01-preview",
+      ],
       ["groq", "https://api.groq.com/openai/v1/chat/completions"],
       ["groq", "https://proxy.example/groq/openai/v1/chat/completions"],
       ["mistral", "https://api.mistral.ai/v1/chat/completions"],
@@ -342,8 +491,8 @@ describe("ZdrBody.pathRefusal", () => {
         // Case.
         path.toUpperCase(),
         path.replace(/\/([a-z])([^/]*)$/, (_, first: string, rest: string) => `/${first.toUpperCase()}${rest}`),
-        // An OpenAI-compatible base path is the provider's own, so only the endpoint is in a fixed case.
-        ...(item.format === "openai-compatible" ? [] : [path.replace(/\/[a-z]/, (match) => match.toUpperCase())]),
+        // An OpenAI-style base path is the provider's own, so only the endpoint is in a fixed case.
+        ...(item.format.startsWith("openai-") ? [] : [path.replace(/\/[a-z]/, (match) => match.toUpperCase())]),
         // Encoded slashes, dots and letters, and other percent-encodings.
         path.slice(0, last) + "%2F" + path.slice(last + 1),
         path.slice(0, last) + "%2f" + path.slice(last + 1),
@@ -512,6 +661,9 @@ describe("ZdrBody.accountRefusal", () => {
   test("allows a request to the project the agreement names", () => {
     for (const [url, npm] of [
       [CLAUDE, "@ai-sdk/google-vertex/anthropic"],
+      // The version every Claude model has in Vertex's catalog.
+      [CLAUDE.replace("claude-sonnet-4-5", "claude-sonnet-4-5@20250929"), "@ai-sdk/google-vertex/anthropic"],
+      [CLAUDE.replace("claude-sonnet-4-5", "claude-opus-4-6@default"), "@ai-sdk/google-vertex/anthropic"],
       [GEMINI, "@ai-sdk/google-vertex"],
       [
         "https://aiplatform.eu.rep.googleapis.com/v1/projects/acme-prod/locations/europe-west4/publishers/google/models/gemini-2.5-pro:generateContent",

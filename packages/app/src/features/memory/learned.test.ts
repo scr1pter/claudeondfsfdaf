@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { createGlobalEmitter } from "@solid-primitives/event-bus"
+import { createRoot } from "solid-js"
 import { SKILL_ID, chipLabel, learnedFrom, record, watchLearned } from "./learned"
 
 describe("what Vector learned, for the chip under a reply", () => {
@@ -35,6 +37,20 @@ describe("what Vector learned, for the chip under a reply", () => {
     expect(listeners).toHaveLength(1)
     listeners[0]!({ properties: { sessionID: "ses_d", messageID: "msg_user", entryIDs: ["m4"] } })
     expect(learnedFrom("ses_d", ["msg_user"])).toEqual(["m4"])
+  })
+
+  test("keeps listening after the component that asked first has left the screen", () => {
+    const events = createGlobalEmitter<{
+      "memory.learned": { properties: { sessionID: string; messageID?: string; entryIDs: string[] } }
+    }>()
+    const leave = createRoot((dispose) => {
+      watchLearned(events)
+      return dispose
+    })
+    leave()
+    watchLearned(events)
+    events.emit("memory.learned", { properties: { sessionID: "ses_e", messageID: "msg_user", entryIDs: ["m5"] } })
+    expect(learnedFrom("ses_e", ["msg_user"])).toEqual(["m5"])
   })
 
   test("says one item in full and more as a count, and which wait for review", () => {

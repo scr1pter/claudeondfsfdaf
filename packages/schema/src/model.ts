@@ -67,6 +67,8 @@ export const Codium = Schema.Struct({
   lab: Schema.String.pipe(optional),
   role: Schema.Literals(["floor", "default", "ceiling"]).pipe(optional),
   manualOnly: Schema.Boolean.pipe(optional),
+  // The cheapest plan that includes it. Missing from an older gateway and on Codium Auto.
+  minPlan: Schema.String.pipe(optional),
   locked: Schema.Struct({
     plan: Schema.String,
     name: Schema.String,

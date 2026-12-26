@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  desktopRunCount,
   engineEventSource,
+  onDesktopRunsChanged,
   setDesktopWorkBlocker,
   startKeepAwake,
   whileDesktopWorks,
@@ -138,6 +140,10 @@ async function until(condition: () => boolean, ms = 2_000) {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
+
+// Permissions and questions are asked for at the same moment, so either may arrive first.
+const inOrder = <T extends { path: string }>(seen: readonly T[]) =>
+  seen.toSorted((a, b) => a.path.localeCompare(b.path))
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -427,6 +433,35 @@ describe("startKeepAwake", () => {
     await until(() => blocker.active.size === 0)
     expect(blocker.counts.started).toBe(1)
     keepAwake.stop()
+  })
+
+  // What background mode asks when the last window closes: quitting would end these sessions' turns.
+  test("reports work while any session runs, one waiting on a prompt included, and none once stopped", async () => {
+    const fake = engine()
+    const keepAwake = startKeepAwake({ source: fake.source, blocker: power().blocker, pollMs: 20 })
+    const working = () => keepAwake.sessions().working > 0
+    await until(() => fake.streams.length === 1)
+    expect(working()).toBe(false)
+
+    fake.current().push(fake.status("ses_a", "busy"))
+    await until(working)
+    fake.current().push(fake.event("permission.asked", { id: "per_1", sessionID: "ses_a", permission: "bash" }))
+    await pause(20)
+    expect(working()).toBe(true)
+    fake.current().push(fake.status("ses_a", "idle"))
+    await until(() => !working())
+
+    // A session on the V2 runner, from its first event on.
+    fake.drains.add("ses_worker")
+    fake.current().push(fake.event("session.next.step.started", { sessionID: "ses_worker" }))
+    await until(working)
+    fake.drains.delete("ses_worker")
+    await until(() => !working())
+
+    fake.current().push(fake.status("ses_a", "busy"))
+    await until(working)
+    keepAwake.stop()
+    expect(working()).toBe(false)
   })
 
   test("does not count a V2 session waiting on a permission or question prompt", async () => {
@@ -751,7 +786,7 @@ describe("engineEventSource", () => {
       { id: "per_1", sessionID: "ses_worker" },
       { id: "que_1", sessionID: "ses_worker" },
     ])
-    expect(seen).toEqual(
+    expect(inOrder(seen)).toEqual(
       ["/api/session/active", "/api/session/ses_worker/permission", "/api/session/ses_worker/question"].map((path) => ({
         path,
         authorization: `Basic ${Buffer.from("vector:placeholder-password").toString("base64")}`,
@@ -784,8 +819,8 @@ describe("engineEventSource", () => {
       { id: "per_1", sessionID: "ses_a" },
       { id: "que_1", sessionID: "ses_b" },
     ])
-    expect(seen).toEqual(
-      ["/session/status", "/permission", "/question"].map((path) => ({ path, directory: "/repo", workspace: "wrk_1" })),
+    expect(inOrder(seen)).toEqual(
+      ["/permission", "/question", "/session/status"].map((path) => ({ path, directory: "/repo", workspace: "wrk_1" })),
     )
   })
 
@@ -865,5 +900,270 @@ describe("engineEventSource", () => {
 
     keepAwake.stop()
     await until(() => state.closed === 1)
+  })
+})
+
+// What background mode asks before it lets the last window end Vector.
+describe("sessions at work", () => {
+  const start = (server: ReturnType<typeof engine>, options?: { silenceMs?: number; pollMs?: number }) => {
+    const told: string[] = []
+    const awake = startKeepAwake({
+      source: server.source,
+      blocker: power().blocker,
+      retryMs: 5,
+      ...options,
+      changed: () => told.push(JSON.stringify(awake.sessions())),
+    })
+    return { awake, told, is: (working: number, waiting = 0) => JSON.stringify({ working, waiting }) }
+  }
+
+  test("a session counts while it works and while it waits for an answer, and is over when idle", async () => {
+    const server = engine()
+    const it = start(server)
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    server.current().push(server.event("permission.asked", { id: "per_1", sessionID: "ses_a" }))
+    server.current().push(server.status("ses_a", "idle"))
+    await until(() => it.told.length === 3)
+    expect(it.told).toEqual([it.is(1), it.is(1, 1), it.is(0)])
+    it.awake.stop()
+  })
+
+  test("silence, as after the computer slept, ends no session", async () => {
+    const server = engine()
+    const it = start(server, { silenceMs: 60 })
+    await until(() => server.streams.length === 1)
+    server.statuses.set("/repo", { ses_a: { type: "busy" } })
+    server.current().push(server.status("ses_a", "busy"))
+    await until(() => server.streams.length > 1)
+    await pause(30)
+    expect(it.told).toEqual([it.is(1)])
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 0 })
+    it.awake.stop()
+  })
+
+  test("a session whose status cannot be read again keeps counting until it says otherwise", async () => {
+    const server = engine()
+    const it = start(server)
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    await until(() => it.told.length === 1)
+    server.failing.add("/repo")
+    server.current().end()
+    await until(() => server.streams.length === 2)
+    await pause(30)
+    expect(it.awake.sessions().working).toBe(1)
+    server.current().push(server.status("ses_a", "idle"))
+    await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
+  test("a session that ended unheard, and could not be asked about once, is asked about again", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    server.current().push(server.status("ses_b", "busy"))
+    await until(() => it.awake.sessions().working === 2)
+    server.failing.add("/repo")
+    server.statuses.set("/repo", { ses_b: { type: "busy" } })
+    server.requests.set("/repo", [{ id: "per_1", sessionID: "ses_b" }])
+    server.current().end()
+    await until(() => server.streams.length === 2)
+    await pause(50)
+    expect(it.awake.sessions()).toEqual({ working: 2, waiting: 0 })
+    server.failing.clear()
+    await until(() => it.awake.sessions().working === 1)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    server.current().push(server.status("ses_b", "idle"))
+    await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
+  test("a drain counts through a failed read, and is over once a read no longer lists it", async () => {
+    const server = engine()
+    server.drains.add("ses_v2")
+    const it = start(server, { pollMs: 20 })
+    await until(() => it.awake.sessions().working === 1)
+    server.state.drainsFail = true
+    const reads = server.state.drainReads
+    await until(() => server.state.drainReads > reads + 2)
+    expect(it.awake.sessions().working).toBe(1)
+    server.drains.clear()
+    server.state.drainsFail = false
+    await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
+  test("a drain that just began counts through a failed read, and the prompt it waits on is kept", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.state.drainReads === 1)
+    server.state.drainsFail = true
+    server.drains.add("ses_v2")
+    server.current().push(server.event("permission.v2.asked", { id: "per_1", sessionID: "ses_v2" }))
+    server.current().push(server.event("session.next.step", { sessionID: "ses_v2" }))
+    await until(() => server.state.drainReads > 2)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    server.state.drainsFail = false
+    const reads = server.state.drainReads
+    await until(() => server.state.drainReads > reads + 1)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    server.drains.clear()
+    await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
+  test("a session in doubt by its folder is not taken for a drain when a read of the drains fails", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    server.statuses.set("/repo", { ses_a: { type: "busy" } })
+    server.current().push(server.status("ses_a", "busy"))
+    await until(() => it.awake.sessions().working === 1)
+    server.failing.add("/repo")
+    server.state.drainsFail = true
+    server.current().end()
+    await until(() => server.streams.length === 2)
+    await pause(10)
+    const reads = server.state.drainReads
+    server.current().push(server.event("session.next.ancillary.usage", { sessionID: "ses_a" }))
+    await until(() => server.state.drainReads > reads)
+    await pause(5)
+    server.state.drainsFail = false
+    await pause(80)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 0 })
+    it.awake.stop()
+  })
+
+  test("a session that waits keeps its prompt when its other activity meets a failed read of the drains", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    server.state.drainsFail = true
+    server.current().push(server.status("ses_a", "busy"))
+    server.current().push(server.event("permission.asked", { id: "per_1", sessionID: "ses_a" }))
+    const reads = server.state.drainReads
+    server.current().push(server.event("session.next.ancillary.usage", { sessionID: "ses_a" }))
+    await until(() => server.state.drainReads > reads)
+    await pause(5)
+    server.state.drainsFail = false
+    server.current().push(server.event("session.next.ancillary.usage", { sessionID: "ses_a" }))
+    await pause(80)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    it.awake.stop()
+  })
+
+  test("a drain in doubt after a reconnect is asked what it waits on once it is listed again", async () => {
+    const server = engine()
+    server.drains.add("ses_v2")
+    server.prompts.set("ses_v2", [{ id: "que_1", sessionID: "ses_v2" }])
+    const it = start(server, { pollMs: 20 })
+    await until(() => it.awake.sessions().waiting === 1)
+    server.state.drainsFail = true
+    server.current().end()
+    await until(() => server.streams.length === 2 && it.awake.sessions().waiting === 0)
+    server.state.drainsFail = false
+    await until(() => it.awake.sessions().waiting === 1)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    it.awake.stop()
+  })
+
+  test("another folder that is disposed leaves the prompt of a drain in doubt alone", async () => {
+    const server = engine()
+    server.drains.add("ses_v2")
+    server.prompts.set("ses_v2", [{ id: "que_1", sessionID: "ses_v2" }])
+    const it = start(server, { pollMs: 20 })
+    await until(() => it.awake.sessions().waiting === 1)
+    server.state.drainsFail = true
+    const reads = server.state.drainReads
+    await until(() => server.state.drainReads > reads + 1)
+    server.current().push(server.event("server.instance.disposed", { directory: "/other" }))
+    await pause(10)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    it.awake.stop()
+  })
+
+  test("a drain that just began counts when its read is cut off and the next connection cannot read either", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    await pause(10)
+    const gate = Promise.withResolvers<void>()
+    server.state.gate = gate.promise
+    server.state.drainsFail = true
+    server.drains.add("ses_v2")
+    const reads = server.state.drainReads
+    server.current().push(server.event("session.next.step.started", { sessionID: "ses_v2" }))
+    await until(() => server.state.drainReads > reads)
+    server.current().end()
+    gate.resolve()
+    server.state.gate = undefined
+    await until(() => server.streams.length === 2)
+    await pause(10)
+    server.state.drainsFail = false
+    await pause(80)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 0 })
+    it.awake.stop()
+  })
+
+  test("a prompt answered while a session in doubt is asked about does not come back", async () => {
+    const server = engine()
+    const gate = Promise.withResolvers<void>()
+    const reads = { requests: 0 }
+    const statuses = server.source.statuses
+    server.source.statuses = async (location, signal) => {
+      const answer = await statuses(location, signal)
+      await gate.promise
+      return answer
+    }
+    const requests = server.source.requests
+    server.source.requests = async (location, signal) => {
+      reads.requests += 1
+      return requests(location, signal)
+    }
+    server.statuses.set("/repo", { ses_a: { type: "busy" } })
+    server.requests.set("/repo", [{ id: "per_1", sessionID: "ses_a" }])
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    await until(() => it.told.length === 1)
+    server.failing.add("/repo")
+    server.current().end()
+    await until(() => server.streams.length === 2 && reads.requests > 0)
+    server.failing.clear()
+    // Every read before this one failed; how many there were is the clock's to say.
+    const failed = reads.requests
+    await until(() => reads.requests > failed)
+    await pause(40)
+    server.current().push(server.event("permission.replied", { requestID: "per_1", sessionID: "ses_a" }))
+    await pause(20)
+    gate.resolve()
+    await pause(20)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 0 })
+    it.awake.stop()
+  })
+
+  test("an engine that is gone runs nothing", async () => {
+    const server = engine()
+    const it = start(server)
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    await until(() => it.told.length === 1)
+    server.state.refuse = true
+    server.current().end()
+    await until(() => it.awake.sessions().working === 0, 15_000)
+    expect(it.told).toEqual([it.is(1), it.is(0)])
+    it.awake.stop()
+  }, 20_000)
+
+  test("work this process runs itself is counted until it ends, also when it fails", async () => {
+    const counts: number[] = []
+    onDesktopRunsChanged(() => counts.push(desktopRunCount()))
+    await whileDesktopWorks(async () => {
+      throw new Error("failed")
+    }).catch(() => {})
+    onDesktopRunsChanged(undefined)
+    expect(counts).toEqual([1, 0])
   })
 })

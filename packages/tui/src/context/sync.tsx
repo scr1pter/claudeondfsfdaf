@@ -65,6 +65,7 @@ export type Capabilities = {
   workflows: boolean
   backgroundShells: boolean
   connections: boolean
+  sessionContext: boolean
 }
 
 const CAPABILITY_FLAGS = [
@@ -78,6 +79,7 @@ const CAPABILITY_FLAGS = [
   "workflows",
   "backgroundShells",
   "connections",
+  "sessionContext",
 ] as const
 
 export function readCapabilities(value: unknown): Capabilities {
@@ -495,8 +497,10 @@ export const {
             produce((draft) => {
               const part = draft[result.index]
               const field = event.properties.field as keyof typeof part
-              const existing = part[field] as string | undefined
-              ;(part[field] as string) = (existing ?? "") + event.properties.delta
+              const existing = (part[field] as string | undefined) ?? ""
+              // The messages just loaded may hold the first of these words already.
+              const held = Math.max(0, existing.length - (event.properties.at ?? existing.length))
+              ;(part[field] as string) = existing + event.properties.delta.slice(held)
             }),
           )
           break
@@ -524,14 +528,16 @@ export const {
           break
         }
 
-        // A server's connection closed, it stopped answering, or its tools changed. The MCP dialog shows this status
-        // and its toggle picks connect or disconnect from it, so it is read again rather than kept from bootstrap.
+        // A server was added, connected, disabled or removed, its connection closed, it stopped answering, or its tools
+        // changed. The MCP dialog shows this status and its toggle picks connect or disconnect from it, so it is read
+        // again rather than kept from bootstrap, and so are the commands, which the servers' prompts are part of.
         case "mcp.tools.changed": {
           const workspace = project.workspace.current()
           void sdk.client.mcp.status({ workspace }).then((x) => setStore("mcp", reconcile(x.data ?? {})))
           void sdk.client.experimental.resource
             .list({ workspace })
             .then((x) => setStore("mcp_resource", reconcile(x.data ?? {})))
+          void sdk.client.command.list({ workspace }).then((x) => setStore("command", reconcile(x.data ?? [])))
           break
         }
 

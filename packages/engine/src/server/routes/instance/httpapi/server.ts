@@ -4,7 +4,7 @@ import { SessionAudience } from "@vectordevai/core/session/audience"
 import { AppProcess } from "@vectordevai/core/process"
 import { Config as EffectConfig, Context, Effect, Layer } from "effect"
 import { HttpApiBuilder, OpenApi } from "effect/unstable/httpapi"
-import { HttpClient, HttpMiddleware, HttpRouter, HttpServer, HttpServerResponse } from "effect/unstable/http"
+import { Headers, HttpClient, HttpMiddleware, HttpRouter, HttpServer, HttpServerResponse } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import * as Observability from "@vectordevai/core/observability"
@@ -48,13 +48,16 @@ import { Plugin } from "@/plugin"
 import { PluginPtyEnvironment } from "@/plugin/pty-environment"
 import { InstanceStore } from "@/project/instance-store"
 import { Project } from "@/project/project"
+import { FileUndo } from "@/project/file-undo"
 import { Vcs } from "@/project/vcs"
 import { ProviderAuth } from "@/provider/auth"
 import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { SessionCodeReview } from "@/session/code-review"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { Instruction } from "@/session/instruction"
+import { SystemPrompt } from "@/session/system"
 import { LLM } from "@/session/llm"
 import { SessionProcessor } from "@/session/processor"
 import { SessionPrompt } from "@/session/prompt"
@@ -118,7 +121,8 @@ import {
 } from "./middleware/authorization"
 import { EventApi } from "./groups/event"
 import { PtyConnectApi } from "./groups/pty"
-import { eventHandlers } from "./handlers/event"
+import { eventHandlers, PROFILE_HEADER } from "./handlers/event"
+import { artifactHandlers } from "./handlers/artifact"
 import { configHandlers } from "./handlers/config"
 import { computerHandlers } from "./handlers/computer"
 import { controlHandlers } from "./handlers/control"
@@ -128,7 +132,8 @@ import { reviewHandlers } from "./handlers/review"
 import { reviewMemoryHandlers } from "./handlers/review-memory"
 import { teamsHandlers } from "./handlers/teams"
 import { Teams } from "@vectordevai/core/teams"
-import { VectorTeams } from "@/teams"
+import { EngineCommandScan } from "@/tool/shell/command-scan"
+import { EngineLocalShell } from "@/tool/shell/local-shell"
 import { fileHandlers } from "./handlers/file"
 import { globalHandlers } from "./handlers/global"
 import { instanceHandlers } from "./handlers/instance"
@@ -148,6 +153,8 @@ import { sessionHandlers } from "./handlers/session"
 import { syncHandlers } from "./handlers/sync"
 import { tuiHandlers } from "./handlers/tui"
 import { handlers } from "@vectordevai/server/handlers"
+import { LocalShell } from "@vectordevai/core/local-mode/shell"
+import { CommandScan } from "@vectordevai/core/tool/command-scan"
 import { buildLocationServiceMap, LocationServiceMap } from "@vectordevai/core/location-services"
 import { layer as locationLayer } from "@vectordevai/server/location"
 import { sessionLocationLayer } from "@vectordevai/server/middleware/session-location"
@@ -164,6 +171,7 @@ import { corsVaryFix } from "./middleware/cors-vary"
 import { errorLayer } from "./middleware/error"
 import { fenceLayer } from "./middleware/fence"
 import { hostGuardLayer } from "./middleware/host"
+import { noStoreLayer } from "./middleware/no-store"
 import { schemaErrorLayer } from "./middleware/schema-error"
 import { requestGuardLayer } from "@vectordevai/server/middleware/request-guard"
 
@@ -204,6 +212,7 @@ const ptyConnectApiRoutes = HttpApiBuilder.layer(PtyConnectApi).pipe(
 )
 const instanceApiRoutes = HttpApiBuilder.layer(InstanceHttpApi).pipe(
   Layer.provide([
+    artifactHandlers,
     computerHandlers,
     configHandlers,
     experimentalHandlers,
@@ -338,11 +347,13 @@ const app = LayerNode.group([
   SessionRunState.node,
   SessionProcessor.node,
   SessionCompaction.node,
+  SessionContextBreakdown.node,
   SessionRevert.node,
   SessionSummary.node,
   SessionPrompt.node,
   SessionDistill.node,
   Instruction.node,
+  SystemPrompt.node,
   LLM.node,
   LSP.node,
   MCP.node,
@@ -354,6 +365,7 @@ const app = LayerNode.group([
   Format.node,
   Project.node,
   Vcs.node,
+  FileUndo.node,
   Workspace.node,
   Worktree.node,
   Installation.node,
@@ -374,7 +386,11 @@ export function createRoutes(
   everywherePreferencesPath?: string,
   attachEverywhereSession?: EverywhereSession.Attach,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
-  const locationServiceMapV2 = buildLocationServiceMap([[Teams.node, VectorTeams.node]])
+  const locationServiceMapV2 = buildLocationServiceMap([
+    ...AppNodeBuilderV1.accountReplacements,
+    [LocalShell.node, EngineLocalShell.node],
+    [CommandScan.node, EngineCommandScan.node],
+  ])
 
   return Layer.mergeAll(
     rootApiRoutes,
@@ -389,6 +405,7 @@ export function createRoutes(
     uiRoute,
   ).pipe(
     Layer.provide([
+      noStoreLayer,
       errorLayer,
       compressionLayer,
       corsVaryFix,
@@ -402,6 +419,10 @@ export function createRoutes(
     Layer.provide(Layer.succeed(CorsConfig)(corsOptions)),
     Layer.provide(Layer.succeed(EverywherePreferences.StatePath)(everywherePreferencesPath)),
     Layer.provideMerge(Observability.layer),
+    // The request trace names every header; whoever knows a window's mark could pass for it.
+    Layer.provideMerge(
+      Layer.succeed(Headers.CurrentRedactedNames)([...Headers.CurrentRedactedNames.defaultValue(), PROFILE_HEADER]),
+    ),
 
     Layer.provide(sessionLocationLayer),
     Layer.provide(locationLayer),

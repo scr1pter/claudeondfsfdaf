@@ -11,7 +11,8 @@ import type { CallbackResponse, OnBeforeRequestListenerDetails, Session, WebCont
 // nothing else may call onBeforeRequest itself: a window that needs one of its own (the billing window, the research
 // browsers) registers a step here, which runs after Vector Local's own decision and only when that decision lets the
 // request go. `decideChromium` is that decision, as a pure function of the address, the kind of session and the policy
-// in effect. With Vector Local off it lets everything through and logs nothing, and the steps run as they would alone.
+// in effect. With Vector Local off it lets everything through, the steps run as they would alone, and nothing is logged
+// unless zero data retention is on, when each request is listed as it goes.
 // What Chromium sends that no webRequest listener sees is listed in the registry (LocalSources, chromium-network).
 
 /** What a Chromium session is for, which says what Vector Local lets it reach. */
@@ -27,6 +28,8 @@ export type Target = Pick<Session, "webRequest"> & Partial<Pick<Session, "setSpe
 
 // The renderer's own scheme (windows.ts, rendererProtocol), which serves the app's files from disk.
 const APP_SCHEME = "oc:"
+// The page an artifact's picture is drawn from (artifact-capture.ts), served from memory.
+const ARTIFACT_SCHEME = "vector-artifact:"
 // Addresses that stay on this computer: files, the app's own pages, in-memory data and the browser's own pages.
 const LOCAL_SCHEMES = new Set([
   "file:",
@@ -38,6 +41,7 @@ const LOCAL_SCHEMES = new Set([
   "chrome-error:",
   "chrome-extension:",
   APP_SCHEME,
+  ARTIFACT_SCHEME,
 ])
 // A research browser holds only web pages: in-memory data for what a page builds itself, and blank or inline frames,
 // which inherit their parent (section 5.6a). Its own files, the app's pages and the browser's are never its to load.
@@ -136,7 +140,8 @@ export function decideChromium(input: {
 
 /**
  * The dispatcher for every Chromium session: Vector Local's decision first, then the steps windows registered, in the
- * order they registered. Each request is logged through `record` while Vector Local is on, once its outcome is known:
+ * order they registered. Each request is logged through `record` while Vector Local is on, or while `recording` says
+ * the network log is kept for zero data retention, once its outcome is known:
  * a request a window's step cancels or redirects never leaves, so it is logged as blocked by that window's rule
  * (`window-rule`), never as a page loaded. One line per host per page for what a page loads, and never for what stays
  * on this computer, each attributed to the session whose browser made it (`attribute`), so a research or agent
@@ -145,6 +150,8 @@ export function decideChromium(input: {
 export function createEgressFilter(deps: {
   readonly policy: () => LocalMode.Policy
   readonly record: (request: Egress.Request, verdict: LocalPolicy.Verdict) => void
+  /** Whether requests are logged; without it, while Vector Local is on. */
+  readonly recording?: () => boolean
   readonly platform?: NodeJS.Platform
 }) {
   type State = { kind: Kind; steps: Step[]; granted: Map<string, number> }
@@ -196,6 +203,7 @@ export function createEgressFilter(deps: {
     })
     const settle = (response: CallbackResponse, outcome: Decision) => {
       if (policy.enabled) log(session.kind, details, outcome)
+      if (!policy.enabled && deps.recording?.()) log(session.kind, details, { ...outcome, class: place(details.url) })
       callback(response)
     }
     if (decided.decision !== "allow") return settle({ cancel: true }, decided)
@@ -323,7 +331,14 @@ export type EgressFilter = ReturnType<typeof createEgressFilter>
 export const egressFilter = createEgressFilter({
   policy: () => Egress.policy(),
   record: (request, verdict) => void Egress.record(request, verdict),
+  recording: Egress.recording,
 })
+
+// Where an address is, for a line written while Vector Local is off: what is not a web address stays on this computer.
+function place(input: string) {
+  const web = URL.canParse(input) ? webAddress(new URL(input)) : undefined
+  return web ? LocalPolicy.hostClass(web.hostname) : "this-computer"
+}
 
 // The registry source a request is decided and logged as, by the kind of session and what the address is.
 function label(kind: Kind, input: string): { source: string; purpose: LocalMode.Purpose } {

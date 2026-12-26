@@ -91,12 +91,23 @@ export function configureComputerOverlayWindow(window: BrowserWindow, platform: 
   window.setIgnoreMouseEvents(true)
 }
 
+/** A run keeps the look it started with: its glow, its banner and whether Vector's window moves aside. */
+export function createRunSkin(current: () => Computer.Appearance) {
+  const run: { lease?: number; skin: Computer.Appearance } = { skin: "classic" }
+  return (lease: number) => {
+    if (run.lease !== lease) Object.assign(run, { lease, skin: current() })
+    return run.skin
+  }
+}
+
 /** Local overlays only. Tests inject windows/screen/clock; importing this module never starts Electron. */
 export function createComputerOverlay(options: {
   platform: NodeJS.Platform
   preloadPath?: string
   electron?: OverlayElectron
   clock?: OverlayClock
+  /** The look of the run with this lease, read when its overlays open. */
+  skin?(lease: number): Computer.Appearance
 }) {
   const time = options.clock ?? clock
   const windows = new Map<string, OverlayWindow>()
@@ -104,11 +115,14 @@ export function createComputerOverlay(options: {
   const waits = new Set<() => void>()
   const state: {
     current?: Computer.ComputerState
+    skin: Computer.Appearance
     target?: Rect
     cursor: Cursor
     cursorDisplay?: ComputerOverlayLayout.Display
     display?: ComputerOverlayLayout.Display
     aside: ComputerOverlayLayout.Aside
+    /** Whether the banner's buttons are in the row nearest the bottom of the screen. */
+    low: boolean
     asideTimer?: unknown
     pointerTimer?: unknown
     fadeTimer?: unknown
@@ -119,8 +133,10 @@ export function createComputerOverlay(options: {
     listening: boolean
     dependencies?: OverlayElectron
   } = {
+    skin: "classic",
     cursor: { kind: "hide", visible: false },
     aside: ComputerOverlayLayout.HOME,
+    low: false,
     realPointer: false,
     pointerUntil: 0,
     epoch: 0,
@@ -195,9 +211,10 @@ export function createComputerOverlay(options: {
     const current = state.current
     if (!current || record.intentional || record.window.isDestroyed()) return
     if (record.kind === "banner") {
-      const view = ComputerOverlayPage.bannerView(current)
+      const view = ComputerOverlayPage.bannerView(current, state.skin)
       if (view) {
-        record.window.webContents.send("computer-overlay-state", view)
+        const up = buttonsLow() && record.bounds.height > ComputerOverlayLayout.BANNER.height
+        record.window.webContents.send("computer-overlay-state", up ? { ...view, up } : view)
         const requestID = current.ask?.requestID
         if (!requestID || !view.buttons.some((button) => button.requestID === requestID)) state.armed = undefined
         else if (
@@ -347,18 +364,38 @@ export function createComputerOverlay(options: {
       if (options.platform === "win32" && record.kind === "glow")
         record.window.setShape([{ x: 0, y: 0, width: bounds.width, height: bounds.height }])
       record.bounds = { ...bounds }
+      // What moved under the pointer has to be read again before Allow counts.
+      if (record.kind === "banner" && state.armed) state.armed.at = time.now()
     }
   }
 
-  function bannerBounds() {
-    return (
-      state.display &&
-      ComputerOverlayLayout.bannerBounds(
-        state.display,
-        ComputerOverlayLayout.BANNER.max,
-        state.aside.aside ? "bottom" : "top",
-      )
+  function bannerBounds(place: "top" | "bottom" = state.aside.aside ? "bottom" : "top") {
+    if (!state.current || !state.display) return undefined
+    const bounds = ComputerOverlayLayout.bannerBounds(
+      state.display,
+      ComputerOverlayPage.bannerWidth(state.current, state.skin),
+      place,
     )
+    if (state.skin !== "signature") return bounds
+    const height = Math.min(
+      ComputerOverlayPage.bannerHeight(state.current, bounds.width, state.skin),
+      Math.max(bounds.height, Math.round(state.display.workArea.height) - 2 * ComputerOverlayLayout.BANNER.gap),
+    )
+    // A wider banner grows to the left only, so Stop stays under the pointer when an ask opens.
+    const drawn = ComputerOverlayLayout.bannerBounds(state.display, ComputerOverlayLayout.BANNER.signature, place)
+    return {
+      ...bounds,
+      x: Math.max(Math.round(state.display.workArea.x), drawn.x + drawn.width - bounds.width),
+      // A longer question grows down from the top, and up from the bottom, so Stop keeps its place there too.
+      y: place === "top" ? bounds.y : bounds.y + bounds.height - height,
+      height,
+    }
+  }
+
+  /** The buttons' row follows the banner. As tall as the screen allows it has one place only, so they keep their row. */
+  function buttonsLow() {
+    if (bannerBounds("top")?.y !== bannerBounds("bottom")?.y) state.low = state.aside.aside
+    return state.low
   }
 
   async function render() {
@@ -397,10 +434,15 @@ export function createComputerOverlay(options: {
     }
     for (const display of displays)
       for (const strip of ComputerOverlayLayout.stripBounds(display))
-        put(`${display.id}:${strip.edge}`, "glow", strip.bounds, ComputerOverlayPage.glowStripPage(strip.edge))
-    put("banner", "banner", bannerBounds()!, ComputerOverlayPage.bannerPage())
+        put(
+          `${display.id}:${strip.edge}`,
+          "glow",
+          strip.bounds,
+          ComputerOverlayPage.glowStripPage(strip.edge, state.skin),
+        )
+    put("banner", "banner", bannerBounds()!, ComputerOverlayPage.bannerPage(state.skin))
     if (windows.has("cursor") || (state.cursor.visible && state.cursor.kind !== "hide" && state.cursorDisplay))
-      put("cursor", "cursor", state.cursorDisplay?.bounds ?? primary.bounds, ComputerOverlayPage.cursorPage())
+      put("cursor", "cursor", state.cursorDisplay?.bounds ?? primary.bounds, ComputerOverlayPage.cursorPage(state.skin))
     await Promise.all([...windows.values()].filter((record) => wanted.has(record.key)).map((record) => record.ready))
     if (epoch !== state.epoch || !state.current) return
     for (const [key, record] of windows)
@@ -461,6 +503,7 @@ export function createComputerOverlay(options: {
       for (const event of DISPLAY_EVENTS) state.dependencies.screen.removeListener(event, displaysChanged)
     state.listening = false
     state.aside = ComputerOverlayLayout.HOME
+    state.low = false
     state.cursor = { kind: "hide", visible: false }
     state.cursorDisplay = undefined
     state.realPointer = false
@@ -473,6 +516,7 @@ export function createComputerOverlay(options: {
       return Promise.resolve()
     }
     if (state.current && state.current.lease !== current.lease) close()
+    if (!state.current) state.skin = options.skin?.(current.lease) ?? "classic"
     if (state.fadeTimer !== undefined) {
       time.clearTimeout(state.fadeTimer)
       state.fadeTimer = undefined
@@ -480,16 +524,24 @@ export function createComputerOverlay(options: {
     state.current = structuredClone(current)
     if (state.armed?.requestID !== current.ask?.requestID) state.armed = undefined
     state.target = target ? { ...target } : undefined
+    if (state.aside.aside) step()
     return enqueue()
   }
 
   function step(point?: ComputerOverlayLayout.Point) {
-    if (!state.current || !state.display) return
-    const home = ComputerOverlayLayout.bannerBounds(state.display, ComputerOverlayLayout.BANNER.max)
+    const home = bannerBounds("top")
+    // While its buttons take the pointer the banner holds still; the next working state brings it home.
+    if (!home || (!point && ["asking", "handoff", "paused"].includes(state.current!.phase))) return
     state.aside = ComputerOverlayLayout.stepAside(state.aside, home, point, time.now())
+    buttonsLow()
     const bounds = bannerBounds()
     const banner = windows.get("banner")
-    if (bounds && banner && !banner.window.isDestroyed()) setBounds(banner, bounds)
+    if (bounds && banner && !banner.window.isDestroyed()) {
+      const moved = banner.bounds.y !== bounds.y
+      setBounds(banner, bounds)
+      // A tall banner keeps its buttons in the row nearest the screen's edge, so the page hears where it stands.
+      if (moved && bounds.height > ComputerOverlayLayout.BANNER.height) void paint(banner).catch(() => report(banner))
+    }
     if (state.asideTimer !== undefined) time.clearTimeout(state.asideTimer)
     state.asideTimer = state.aside.aside
       ? time.setTimeout(() => step(), Math.max(0, state.aside.at + ComputerOverlayLayout.ASIDE.ms - time.now()))
@@ -570,7 +622,11 @@ export function createComputerOverlay(options: {
       if (state.pointerTimer !== undefined) time.clearTimeout(state.pointerTimer)
       if (!active) {
         state.pointerUntil = time.now() + 300
-        state.pointerTimer = time.setTimeout(pointerRule, 300)
+        // A timer may fire a fraction of a millisecond early, and nothing would ask the rule again.
+        state.pointerTimer = time.setTimeout(() => {
+          state.pointerUntil = 0
+          pointerRule()
+        }, 300)
       }
       pointerRule()
     },

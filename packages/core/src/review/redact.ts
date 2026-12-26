@@ -6,7 +6,7 @@ export const REDACTED = "[redacted]"
 const SECRET_NAME = /_(?:TOKEN|KEY|SECRET|PASSWORD)$/i
 const MIN_LENGTH = 12
 
-const TOKEN_SHAPES = [
+export const TOKEN_SHAPES = [
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
   /\bsk-ant-[A-Za-z0-9_-]{20,}/g,

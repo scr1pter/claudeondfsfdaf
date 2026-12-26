@@ -91,59 +91,16 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         tip: "Ask for a working outcome and a verification step, not just generated code.",
       },
       {
+        title: "Manual, Plan and Full access",
+        where: "The mode button of the message box.",
+        body: "A new session starts in Manual: Vector asks before every edit and every command, except those your own settings already allow. In Plan it only plans and explains, and changes no files. With Full access it edits files, runs commands and uses the browser without asking. You can change the mode at any time, also while Vector works.",
+        tip: "Always allow on a question stops the same one in this repository until you quit Vector.",
+      },
+      {
         title: "Work with multiple agents",
         where: "Use New workspace under the active repository in the sidebar.",
         body: "Launch isolated agents for separate parts of the same repository. Each one receives its own worktree, conversation, files, and command history. When an agent finishes, review its diff and checks, then merge only the work you trust.",
         tip: "Split work by ownership — for example frontend, backend, auth, and tests — so agents can move in parallel without editing one another's files.",
-      },
-    ],
-  },
-  {
-    kicker: "Vector Cloud",
-    intro:
-      "One repository-scoped console for releases, health, domains, environment, data, and build configuration, on your own Vercel and Supabase accounts. Open it from Vector Home and pick a repository. The agent can do the same work from chat and asks before anything changes.",
-    entries: [
-      {
-        title: "Connections",
-        where: "Vector Cloud → Connections.",
-        body: "Connect your Vercel and Supabase accounts: sign in with each provider, or paste an access token you create on its token page. Vector checks the connection and keeps the credential encrypted on this device. Then link the Vercel project this repository publishes to.",
-        tip: "Vector never shows a saved token again. To replace one, disconnect the account and connect it with the new token.",
-      },
-      {
-        title: "Deployments",
-        where: "Vector Cloud → Deployments.",
-        body: "Publish a preview first: Vector installs, builds, scans for exposed secrets, deploys to the Vercel project you connected and linked once in Vector Cloud → Connections, and checks that the preview responds and renders. Production changes only when you ask for it: Vector builds production, checks it, and promotes it only if the checks pass. Every deployment Vercel has for the linked Vercel project is listed, git pushes included, with logs, promote and roll back. Your code is never proxied through Vector: the build runs on your account. When a release fails, Fix this deploy starts the agent on it with the failing check's evidence.",
-        tip: "Deploy a preview early, even half-finished: a live URL makes every change after it feel real.",
-      },
-      {
-        title: "Observability",
-        where: "Vector Cloud → Observability.",
-        body: "Check every deployed URL from Vector and see real HTTP status, response time, last-check time, and the exact network failure when a release cannot be reached. Results stay attached to the repository, so a different app never inherits the wrong health history.",
-        tip: "Run Check all immediately after a production release, then inspect any degraded endpoint before sharing the link.",
-      },
-      {
-        title: "Domains",
-        where: "Vector Cloud → Domains.",
-        body: "Point a domain you own at the linked Vercel project. Add the domain and Vector shows the exact records Vercel asks for: an A record for an apex domain, a CNAME for a subdomain, and a TXT record when ownership needs verifying. Click Verify and Vector checks them and reports the certificate.",
-        tip: "DNS changes can take a few minutes to propagate. If verification doesn't pass immediately, wait a little and verify again.",
-      },
-      {
-        title: "Environment variables",
-        where: "Vector Cloud → Environment variables.",
-        body: "Manage the repository's configuration as key–value pairs. Add or remove variables in the panel, then apply them and Vector writes them into the repository's .env file, where your app and the code the agent writes can read them. Below them, manage the linked Vercel project's variables per environment: compare with yours, review a sync plan before anything is written, or pull development values.",
-        tip: "Keep secrets out of chat messages: put them here and just tell the agent the variable name.",
-      },
-      {
-        title: "Database",
-        where: "Vector Cloud → Database.",
-        body: "Link a Supabase project from your connected Supabase account: Vector writes its public URL and key to your .env and adds a ready-configured client, so the agent codes against a real database and auth setup instead of mocks. When a task involves accounts, logins, or stored data, a banner offers to ask Vector to set the database up; the agent can link one you already have or create a new one on your account, and asks you first either way.",
-        tip: "Set up the database before asking for signup or login features, so the agent builds against the real client on the first pass.",
-      },
-      {
-        title: "Hosting settings",
-        where: "Vector Cloud → Hosting settings.",
-        body: "Detect the framework, package manager, install command, build command, output directory, and Node requirement from the actual repository. You can correct any value and save it for that repository; Vector Cloud then uses the configured build and output directory when it publishes.",
-        tip: "Detect once after opening a repository, then verify the output directory before the first publish.",
       },
     ],
   },
@@ -188,7 +145,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         title: "Review changes",
         where: "Repository tools in the sidebar, inside an active task.",
-        body: "Everything the task changed, as diffs — read it like a pull request before you accept it. Each file shows its additions and deletions with a Low / Medium / High risk read based on the size and nature of the change, so you know where to slow down. Vector's own guidance applies here too: review carefully and run the app before accepting broad edits, and if a request went the wrong way, Rewind code + chat undoes it.",
+        body: "Everything the task changed, as diffs — read it like a pull request before you accept it. Each file shows its additions and deletions, so you know where to slow down. Vector's own guidance applies here too: review carefully and run the app before accepting broad edits, and if a request went the wrong way, Rewind code + chat undoes it.",
         tip: "Make Review the last step of every task — two minutes of reading beats an hour of debugging a change you never saw.",
       },
       {
@@ -217,8 +174,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       },
       {
         title: "Push to GitHub or GitLab",
-        where: "Vector Cloud → Connections, after choosing a repository.",
-        body: "Commit and push a selected repository from its Vector Cloud workspace. Vector can use an existing origin or create a new GitHub or GitLab repository through your connected account, while keeping source-control publishing attached to the repository it belongs to.",
+        where: "More options (⋯) at the top of a task.",
+        body: "Commit and push the repository the task works in. Vector can use an existing origin or create a new GitHub or GitLab repository through your connected account.",
         tip: "Run Review changes first, then push — a commit should never contain a diff you haven't read.",
       },
       {

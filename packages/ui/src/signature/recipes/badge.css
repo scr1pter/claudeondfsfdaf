@@ -1,0 +1,26 @@
+/* Count badge (BLEND 2.5): min 14 x 14, padding 0 3, radius 4, mono 10 weight 600, tabular. */
+html[data-shell="signature"] [data-component="vxs-badge"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--vxs-badge-fill);
+  color: var(--vxs-badge-text);
+  font: var(--vxs-type-badge);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-component="vxs-badge"][data-tone="accent"] {
+  background: var(--vxs-badge-accent-fill);
+  color: var(--vxs-badge-accent-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-badge"][data-tone="needs"] {
+  background: var(--vxs-badge-needs-fill);
+  color: var(--vxs-badge-needs-text);
+}

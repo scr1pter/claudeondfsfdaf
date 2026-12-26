@@ -28,14 +28,10 @@ const sessionID = SessionID.make("ses_connect_http_owner")
 const basic = (username: string, password: string) =>
   `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`
 const owner = { authorization: basic("vector", "fixture-owner") }
-const guest = { authorization: basic("guest", "fixture-guest") }
 const forwarded = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 const settings = {
   VECTOR_SERVER_USERNAME: "vector",
   VECTOR_SERVER_PASSWORD: "fixture-owner",
-  VECTOR_SERVER_GUEST_USERNAME: "guest",
-  VECTOR_SERVER_GUEST_PASSWORD: "fixture-guest",
-  VECTOR_SERVER_GUEST_SESSIONS: sessionID,
   VECTOR_DISABLE_DEFAULT_PLUGINS: true,
 }
 const provider = ConfigProvider.layer(ConfigProvider.fromUnknown({ ...settings, VECTOR_EXPERIMENTAL_CONNECT: true }))
@@ -133,7 +129,6 @@ it.live("both v1 reply routes keep unconfirmed Connect approvals pending", () =>
         expect((yield* pending(permission)).id).toBe(request.id)
       }
       expect((yield* f.raw(route, owner, { reply: "once", confirm: "true" })).status).toBe(400)
-      expect((yield* f.raw(route, guest, { reply: "once", confirm: true })).status).toBe(403)
       expect((yield* f.raw(route, forwarded, { reply: "once", confirm: true })).status).toBe(403)
       const approved = yield* call(() =>
         f.client.permission.reply({ requestID: request.id, reply: "once", confirm: true }),
@@ -202,7 +197,7 @@ dormant.live("with VECTOR_EXPERIMENTAL_CONNECT unset, connections are off and no
   }),
 )
 
-it.live("connect routes refuse scoped guests and forwarded owner credentials before any work", () =>
+it.live("connect routes refuse owner credentials with the mark of a guest before any work", () =>
   Effect.gen(function* () {
     const f = yield* fixture()
     const routes: [string, unknown?][] = [
@@ -215,11 +210,10 @@ it.live("connect routes refuse scoped guests and forwarded owner credentials bef
       ["/experimental/connect/findings", {}],
       ["/experimental/connect/runs/cr_fixture/dismiss", {}],
     ]
-    for (const headers of [guest, forwarded])
-      for (const [path, body] of routes) {
-        const response = yield* f.raw(path, headers, body)
-        expect(response.status).toBe(403)
-      }
+    for (const [path, body] of routes) {
+      const response = yield* f.raw(path, forwarded, body)
+      expect(response.status).toBe(403)
+    }
     expect(yield* f.llm.pending).toBe(0)
   }),
 )
@@ -295,68 +289,68 @@ it.live("registered desktop findings persist as unverified data and survive the 
   }),
 )
 
-it.live("the actual directory API queues sessionless owner consent and refuses guests or forwarded approvals", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture(true, "web", false)
-    for (const headers of [guest, forwarded]) {
-      const denied = yield* f.raw("/experimental/connect/review", headers, { background: true })
+it.live(
+  "the actual directory API queues sessionless owner consent and refuses approvals with the mark of a guest",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture(true, "web", false)
+      const denied = yield* f.raw("/experimental/connect/review", forwarded, { background: true })
       expect(denied.status).toBe(403)
-    }
-    const wrongOwner = yield* f.raw(
-      "/experimental/connect/review",
-      { authorization: basic("vector", "wrong-fixture-password") },
-      { background: true },
-    )
-    expect(wrongOwner.status).toBe(401)
-    expect((yield* call(() => f.client.session.list())).data).toEqual([])
-    const oldClient = yield* f.raw("/experimental/connect/review", owner, { background: true })
-    expect(oldClient.status).toBe(400)
-    expect((yield* call(() => f.client.session.list({ internal: true }))).data).toEqual([])
-    expect((yield* call(() => f.client.connect.runs())).data).toEqual([])
-    const response = yield* call(() =>
-      f.client.connect.directoryReview({ connectDirectoryReviewInput: { requestKey: randomUUID(), background: true } }),
-    )
-    const run = Schema.decodeUnknownSync(Connect.Run)(response.data)
-    expect(run.status).not.toBe("done")
-    expect(run.request.requester.kind).toBe("user")
-    expect(run.request.requester.sessionID).toBeUndefined()
-    expect(run.request.directory).toBe(f.directory)
-    const pending = yield* pollWithTimeout(
-      call(() => f.client.permission.list()).pipe(
-        Effect.map((value) => value.data?.find((ask) => ask.metadata.runID === run.id)),
-      ),
-      "The actual directory API did not publish owner consent",
-      "10 seconds",
-    )
-    expect(pending.permission).toBe("connect")
-    expect(pending.metadata).toMatchObject({ directoryReview: true, directory: f.directory, runID: run.id })
-    expect((yield* call(() => f.client.session.messages({ sessionID: pending.sessionID }))).data).toEqual([])
-    const fresh = Schema.decodeUnknownSync(Connect.Run)(
-      (yield* call(() => f.client.connect.get({ runID: run.id }))).data,
-    )
-    expect(fresh.request.requester.sessionID).toBeUndefined()
-    expect(fresh.id).toBe(run.id)
-    expect((yield* call(() => f.client.session.list())).data).toEqual([])
-    for (const headers of [guest, forwarded]) {
-      const denied = yield* f.raw(`/experimental/connect/runs/${run.id}/cancel`, headers, {})
-      expect(denied.status).toBe(403)
-      const approval = yield* f.raw(`/permission/${pending.id}/reply`, headers, { reply: "once" })
+      const wrongOwner = yield* f.raw(
+        "/experimental/connect/review",
+        { authorization: basic("vector", "wrong-fixture-password") },
+        { background: true },
+      )
+      expect(wrongOwner.status).toBe(401)
+      expect((yield* call(() => f.client.session.list())).data).toEqual([])
+      const oldClient = yield* f.raw("/experimental/connect/review", owner, { background: true })
+      expect(oldClient.status).toBe(400)
+      expect((yield* call(() => f.client.session.list({ internal: true }))).data).toEqual([])
+      expect((yield* call(() => f.client.connect.runs())).data).toEqual([])
+      const response = yield* call(() =>
+        f.client.connect.directoryReview({
+          connectDirectoryReviewInput: { requestKey: randomUUID(), background: true },
+        }),
+      )
+      const run = Schema.decodeUnknownSync(Connect.Run)(response.data)
+      expect(run.status).not.toBe("done")
+      expect(run.request.requester.kind).toBe("user")
+      expect(run.request.requester.sessionID).toBeUndefined()
+      expect(run.request.directory).toBe(f.directory)
+      const pending = yield* pollWithTimeout(
+        call(() => f.client.permission.list()).pipe(
+          Effect.map((value) => value.data?.find((ask) => ask.metadata.runID === run.id)),
+        ),
+        "The actual directory API did not publish owner consent",
+        "10 seconds",
+      )
+      expect(pending.permission).toBe("connect")
+      expect(pending.metadata).toMatchObject({ directoryReview: true, directory: f.directory, runID: run.id })
+      expect((yield* call(() => f.client.session.messages({ sessionID: pending.sessionID }))).data).toEqual([])
+      const fresh = Schema.decodeUnknownSync(Connect.Run)(
+        (yield* call(() => f.client.connect.get({ runID: run.id }))).data,
+      )
+      expect(fresh.request.requester.sessionID).toBeUndefined()
+      expect(fresh.id).toBe(run.id)
+      expect((yield* call(() => f.client.session.list())).data).toEqual([])
+      const cancel = yield* f.raw(`/experimental/connect/runs/${run.id}/cancel`, forwarded, {})
+      expect(cancel.status).toBe(403)
+      const approval = yield* f.raw(`/permission/${pending.id}/reply`, forwarded, { reply: "once" })
       expect(approval.status).toBe(403)
-    }
-    expect((yield* call(() => f.client.permission.list())).data?.some((ask) => ask.id === pending.id)).toBe(true)
-    expect((yield* call(() => f.client.connect.cancel({ runID: run.id }))).data).toBe(true)
-    const done = yield* pollWithTimeout(
-      call(() => f.client.connect.get({ runID: run.id })).pipe(
-        Effect.map((value) => (value.data?.status === "done" ? value.data : undefined)),
-      ),
-      "The actual directory cancel did not settle",
-      "10 seconds",
-    )
-    expect(done.result?.state).toBe("cancelled")
-    expect((yield* call(() => f.client.permission.list())).data).toEqual([])
-    expect(yield* f.llm.inputs).toHaveLength(0)
-    expect((yield* call(() => f.client.session.list())).data).toEqual([])
-  }),
+      expect((yield* call(() => f.client.permission.list())).data?.some((ask) => ask.id === pending.id)).toBe(true)
+      expect((yield* call(() => f.client.connect.cancel({ runID: run.id }))).data).toBe(true)
+      const done = yield* pollWithTimeout(
+        call(() => f.client.connect.get({ runID: run.id })).pipe(
+          Effect.map((value) => (value.data?.status === "done" ? value.data : undefined)),
+        ),
+        "The actual directory cancel did not settle",
+        "10 seconds",
+      )
+      expect(done.result?.state).toBe("cancelled")
+      expect((yield* call(() => f.client.permission.list())).data).toEqual([])
+      expect(yield* f.llm.inputs).toHaveLength(0)
+      expect((yield* call(() => f.client.session.list())).data).toEqual([])
+    }),
 )
 
 it.live(

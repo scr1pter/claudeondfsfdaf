@@ -1,5 +1,8 @@
 import { checksum } from "@vectordevai/core/util/encode"
 import DOMPurify from "dompurify"
+import { looksSimple } from "./markdown-guard"
+import { STYLE } from "./markdown-limits"
+import { networkAttributes, networkStyle, networkTags, neutralizeNetworkMarkup } from "./markdown-network"
 import { project } from "./markdown-stream"
 
 export type MarkdownCacheEntry = {
@@ -8,57 +11,40 @@ export type MarkdownCacheEntry = {
   html: string
 }
 
-const max = 200
+// In characters: a long answer has many small blocks, and all of them are asked for at each step it grows by.
+const max = 8_000_000
 const cache = new Map<string, MarkdownCacheEntry>()
-const networkTags = [
-  "audio",
-  "base",
-  "embed",
-  "frame",
-  "iframe",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "object",
-  "picture",
-  "source",
-  "track",
-  "video",
-]
-const networkAttributes = new Set([
-  "action",
-  "background",
-  "data",
-  "formaction",
-  "manifest",
-  "ping",
-  "poster",
-  "src",
-  "srcdoc",
-  "srcset",
-  "xlink:href",
-])
-// KaTeX lays out math and Shiki colours code with inline styles, so styles stay. A style that could load anything
-// (url(), image-set(), src(), @import, legacy expression()) or hide such a call behind a CSS escape is removed.
-const networkStyle = /url\s*\(|image-set|image\s*\(|src\s*\(|@import|expression\s*\(|\\/i
-const networkTagPattern = new RegExp(`<\\s*\\/?\\s*(?:${networkTags.join("|")})\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, "gi")
-const openingTagPattern = /<\s*([a-z][\w:-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
-const networkAttributePattern = new RegExp(
-  `\\s+(?:${[...networkAttributes].map((name) => name.replace(":", "\\s*:\\s*")).join("|")})\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)`,
-  "gi",
-)
-const hrefAttributePattern = /\s+(?:href|xlink\s*:\s*href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
-const styleAttributePattern = /\s+style\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi
+const kept = { size: 0 }
+// Its words can be anyone's, so rendered HTML has no control to press and nothing the app knows its own parts by.
+const controls = ["button", "dialog", "form", "label", "optgroup", "option", "select", "textarea"]
 const config = {
   USE_PROFILES: { html: true, mathMl: true },
   SANITIZE_NAMED_PROPS: true,
-  FORBID_TAGS: ["style", ...networkTags],
-  FORBID_ATTR: [...networkAttributes],
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
+  FORBID_TAGS: ["style", ...controls, ...networkTags],
+  FORBID_ATTR: ["role", ...networkAttributes],
   FORBID_CONTENTS: ["style", "script"],
   ADD_TAGS: ["svg", "path"],
-  ADD_ATTR: ["d", "viewBox", "preserveAspectRatio", "xmlns", "target"],
+  ADD_ATTR: ["d", "viewBox", "preserveAspectRatio", "xmlns", "target", "aria-hidden"],
 }
+// Any other class or style could lay a part of a message over the app. KaTeX moves a sign inside its own line.
+const place = /^(?:position\s*:\s*relative$|(?:top|bottom|left)\s*:)/i
+// The renderer's own classes, then all that katex.css draws.
+const classes = new Set(
+  `external-link shiki Vector line
+  accent accent-body accent-full amsrm angl anglpad arraycolsep base boldsymbol boxpad brace-center brace-left
+  brace-right cancel-lap cancel-pad cd-arrow-pad cd-label-left cd-label-right cd-vert-arrow clap col-align-c
+  col-align-l col-align-r delim-size1 delim-size4 delimcenter delimsizing eqn-num fbox fcolorbox fix fleqn
+  fontsize-ensurer frac-line halfarrow-left halfarrow-right hbox hdashline hide-tail hline inner katex
+  katex-display katex-html katex-mathml katex-version large-op leqno llap mainrm mathbb mathbf mathboldfrak
+  mathboldsf mathcal mathfrak mathit mathitsf mathnormal mathrm mathscr mathsf mathsfit mathtt mfrac mml-eqn-num
+  mover mspace msupsub mtable mtr-glue mult munder newline nulldelimiter op-limits op-symbol overlay overline
+  overline-line pstrut rlap root rule sizing small-op sout sqrt stretchy strut svg-align tag textbb textbf
+  textboldfrak textboldsf textfrak textit textitsf textrm textscr textsf texttt thinbox underline underline-line
+  vbox vertical-separator vlist vlist-r vlist-s vlist-t vlist-t2 x-arrow x-arrow-pad`.split(/\s+/),
+)
+const numbered = /^(?:language-\S+|(?:reset-)?size\d+)$/
 
 if (typeof window !== "undefined" && DOMPurify.isSupported) {
   DOMPurify.addHook("afterSanitizeAttributes", (node: Element) => {
@@ -72,6 +58,8 @@ if (typeof window !== "undefined" && DOMPurify.isSupported) {
         node.removeAttribute(attribute.name)
       }
     }
+    keep(node, "style", ";", (line) => !line || STYLE.test(line) || place.test(line))
+    keep(node, "class", " ", (name) => !name || classes.has(name) || numbered.test(name))
 
     if (!(node instanceof HTMLAnchorElement)) return
     const href = node.getAttribute("href")
@@ -101,20 +89,16 @@ if (typeof window !== "undefined" && DOMPurify.isSupported) {
   })
 }
 
+function keep(node: Element, name: string, mark: string, allowed: (part: string) => boolean) {
+  const value = node.getAttribute(name)
+  if (!value) return
+  const parts = value.split(mark).filter((part) => allowed(part.trim()))
+  if (parts.length < value.split(mark).length) node.setAttribute(name, parts.join(mark))
+}
+
 export function sanitizeMarkdown(html: string) {
   if (!DOMPurify.isSupported) return ""
   return DOMPurify.sanitize(neutralizeNetworkMarkup(html), config)
-}
-
-export function neutralizeNetworkMarkup(html: string) {
-  return html.replace(networkTagPattern, "").replace(openingTagPattern, (tag, name: string) => {
-    const withoutNetworkAttributes = tag
-      .replace(networkAttributePattern, "")
-      .replace(styleAttributePattern, (attribute, value: string) => (networkStyle.test(value) ? "" : attribute))
-    return name.toLowerCase() === "a"
-      ? withoutNetworkAttributes
-      : withoutNetworkAttributes.replace(hrefAttributePattern, "")
-  })
 }
 
 export function getCachedMarkdown(key: string) {
@@ -122,14 +106,21 @@ export function getCachedMarkdown(key: string) {
 }
 
 export function touchCachedMarkdown(key: string, value: MarkdownCacheEntry) {
-  cache.delete(key)
+  forget(key)
   cache.set(key, value)
+  kept.size += value.raw.length + value.html.length
 
-  if (cache.size <= max) return
+  for (const first of cache.keys()) {
+    if (kept.size <= max || first === key) return
+    forget(first)
+  }
+}
 
-  const first = cache.keys().next().value
-  if (!first) return
-  cache.delete(first)
+function forget(key: string) {
+  const value = cache.get(key)
+  if (!value) return
+  cache.delete(key)
+  kept.size -= value.raw.length + value.html.length
 }
 
 export async function preloadMarkdown(
@@ -137,6 +128,8 @@ export async function preloadMarkdown(
   cacheKey: string,
   parser: { parse(text: string): string | Promise<string> },
 ) {
+  // Anything else is tried out first, when it is opened (markdown-gate.ts).
+  if (!looksSimple(text)) return
   await Promise.all(
     project(undefined, text, false).blocks.map(async (block, index) => {
       if (block.mode === "code") return

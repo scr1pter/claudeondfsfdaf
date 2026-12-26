@@ -205,47 +205,43 @@ describe("independent overlay source admission", () => {
     expect(timeout).toContain("actor_->quarantined = true")
     expect(timeout).toContain("(void)CoCancelCall(thread, 0); unavailable();")
     expect(implementation).toContain("ticket->deadline = now_ms() + 50")
-    const rootFailure = driver.slice(
-      driver.indexOf("try { root = first_root ? first_root() : uia.root(window); }"),
-      driver.indexOf("stage = OverlayDriverStage::stop_hit;"),
+    // One sampler for every lookup of a Stop observation, called by the two owners before anything closes the actor.
+    const sample = driver.slice(driver.indexOf("void sample_stop("), driver.indexOf("uint64_t refresh_stop("))
+    expect(sample.match(/uia\.available\(\)/g)).toHaveLength(1)
+    expect(sample).toContain("if (!uia.available || !diagnostic->call) return;")
+    expect(sample).toContain("diagnostic->failure_phase(available)")
+    expect(sample).not.toContain("diagnostic->phase.load")
+    expect(sample).toContain(
+      "available ? OverlayDriverStage::stop_root_refused : OverlayDriverStage::stop_root_retired",
     )
-    expect(rootFailure.match(/uia\.available\(\)/g)).toHaveLength(1)
-    expect(rootFailure).toContain("diagnostic->failure_phase(available)")
-    expect(rootFailure).not.toContain("diagnostic->phase.load")
-    expect(rootFailure).toContain(
-      "failure = OverlayDriverUiaFailure{lookup, OverlayDriverUiaCall::root, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};",
+    expect(sample).toContain("available ? OverlayDriverStage::stop_hit_refused : OverlayDriverStage::stop_hit_retired")
+    expect(sample).toContain(
+      "failure = OverlayDriverUiaFailure{lookup, call, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};",
     )
-    // Only these two lines carry which first root lookup failed, and how the wait before it ended, into the report.
-    expect(rootFailure.replace(/\s+/g, " ")).toContain(
+    expect(sample).toContain("noexcept")
+    // Only these two lines carry which first attempt failed, and how the wait before it ended, into the report.
+    expect(sample.replace(/\s+/g, " ")).toContain(
       "diagnostic->failure_status(available)}; if (lookup == OverlayDriverLookup::first) { " +
         "failure->root_attempt = static_cast<OverlayDriverUiaRootAttempt>(diagnostic->root_attempt); " +
         "failure->root_exited = diagnostic->root_exited; }",
     )
-    expect(driver.match(/root_(attempt|exited)\s*=/g)).toHaveLength(2)
+    // A pass names its attempt only when it had to repeat the observation, and the smoke passes that on.
+    expect(driver.replace(/\s+/g, " ")).toContain(
+      'require(confirmed_up, L"cleanup_failed"); OverlayDriverResult passed{true, false, {}}; ' +
+        "if (uia_diagnostic->root_attempt) passed.root_attempt = static_cast<OverlayDriverUiaRootAttempt>(uia_diagnostic->root_attempt); return passed;",
+    )
+    expect(driver.match(/root_(attempt|exited)\s*=/g)).toHaveLength(3)
+    expect(
+      await readFile(fileURLToPath(new URL("./computer-overlay-smoke-native.ts", import.meta.url)), "utf8"),
+    ).toContain("...computerSmokeDriverFailure(result), ...computerSmokeDriverRetry(result) }")
     expect(driver).toContain(
-      "observe_stop(uia, window, *request, stage, uia_diagnostic, OverlayDriverLookup::first, uia_failure, first_root)",
+      "catch (...) { sample_stop(uia, uia_diagnostic, OverlayDriverLookup::first, stage, uia_failure); throw; }",
     )
     expect(driver).toContain(
-      "observe_stop(uia, window, request, stage, diagnostic, OverlayDriverLookup::refresh, failure)",
+      "catch (...) { sample_stop(uia, diagnostic, OverlayDriverLookup::refresh, stage, failure); throw; }",
     )
-    expect(driver).toContain("observe_first_uia_root(uia, uia_diagnostic, window, life->deadline,")
+    expect(driver.match(/sample_stop\(/g)).toHaveLength(3)
     expect(driver).toContain("overlay_driver_caught(options.mode, stage, std::current_exception(), uia_failure)")
-    const hitFailure = driver.slice(
-      driver.indexOf(
-        'try { require(static_cast<bool>(uia.overlay_hit), L"stop_target_invalid"); element = uia.overlay_hit(root, point(request)); }',
-      ),
-      driver.indexOf("for (size_t depth = 0; element && depth < 8; ++depth)"),
-    )
-    expect(hitFailure.match(/uia\.available\(\)/g)).toHaveLength(1)
-    expect(hitFailure).toContain(
-      "available ? OverlayDriverStage::stop_hit_refused : OverlayDriverStage::stop_hit_retired",
-    )
-    expect(hitFailure).toContain("diagnostic->failure_phase(available)")
-    expect(hitFailure).not.toContain("diagnostic->phase.load")
-    expect(hitFailure).toContain(
-      "failure = OverlayDriverUiaFailure{lookup, OverlayDriverUiaCall::hit, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};",
-    )
-    expect(hitFailure).toContain("throw;")
     // expired is pinned above with its worker_budget side.
     for (const phase of ["uninitialized", "cancellation_unavailable", "timer_unavailable"])
       expect(implementation).toContain(`WindowsComObservation::${phase}: note(WindowsUiaPhase::actor_com_${phase})`)
@@ -253,6 +249,19 @@ describe("independent overlay source admission", () => {
     expect(
       implementation.match(/if \(!budget\.current\(\)\) \{ self->note_budget_failure\(budget\); unavailable\(\); \}/g),
     ).toHaveLength(2)
+    // A refusal before the deadline is sampled with no expiry side, before the caller can see it, so a caller that
+    // wakes too late cannot turn that answer into an expiry. Work without a diagnostic reads no clock here.
+    const refused = implementation.slice(
+      implementation.indexOf("self->note(WindowsUiaPhase::actor_complete);"),
+      implementation.indexOf("if (actor_->diagnostic) actor_->diagnostic->ticket_queued.store(true"),
+    )
+    expect(refused).toContain(
+      "if (self->actor_->diagnostic && now_ms() < ticket->deadline) self->actor_->diagnostic->note_timeout(WindowsUiaExpiry::none);",
+    )
+    expect(refused.indexOf("note_timeout(WindowsUiaExpiry::none)")).toBeLessThan(
+      refused.indexOf("promise->set_exception("),
+    )
+    expect(implementation.match(/note_timeout\(/g)).toHaveLength(2)
   })
   test("the first root retry covers exactly the phases that its running lookup can report", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
@@ -277,6 +286,122 @@ describe("independent overlay source admission", () => {
     expect(phases("bool first_root_running(WindowsUiaPhase phase)", "default: return false;").toSorted()).toEqual(
       [...new Set(running)].toSorted(),
     )
+    // The lookups after the root read the point, step to a parent and can meet a known element. Their actor has
+    // answered a root, so a start that is still queued was only slow.
+    const later = [
+      "actor_queued",
+      "actor_budget",
+      "wrap_equal",
+      ...phases("UiaElement parent(const UiaElement& element) {", "bool belongs("),
+      ...phases("UiaPointBackend overlay_backend() {", "UiaElement hit("),
+    ]
+    const named = phases(
+      "bool first_lookup_running(WindowsUiaCall call, WindowsUiaPhase phase)",
+      "default: return false;",
+    )
+    expect(named.toSorted()).toEqual([...new Set(later)].toSorted())
+    expect(named.filter((phase) => running.includes(phase))).toEqual([])
+    expect(implementation).toContain("if (call == WindowsUiaCall::root) return false;")
+  })
+  test("the Stop driver repeats a whole first observation, never a refresh, and shares one retry", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
+    const between = (start: string, end: string) => {
+      const from = driver.indexOf(start)
+      const to = driver.indexOf(end, from)
+      expect(from, start).toBeGreaterThanOrEqual(0)
+      expect(to, end).toBeGreaterThan(from)
+      return driver.slice(from, to)
+    }
+    // Every lookup of an observation goes through the one line that names it, on the actor that it was given.
+    const observation = between("StopElement observe_stop(", "\nvoid sample_stop(")
+    expect(observation).toContain(
+      "stage = at; diagnostic->call = call; const auto result = lookup(); diagnostic->call.reset(); return result;",
+    )
+    const lookups = [...observation.matchAll(/look\(Stage::stop_(\w+), Call::(\w+), \[&\] \{/g)]
+    expect(lookups.map((match) => match[1])).toEqual(["root", "hit", "security", "name", "belongs", "equal", "parent"])
+    expect(lookups.map((match) => match[2])).toEqual(lookups.map((match) => match[1]))
+    expect([...observation.matchAll(/return uia\.(\w+)\(/g)].map((match) => match[1])).toEqual([
+      "root",
+      "overlay_hit",
+      "security",
+      "name",
+      "overlay_belongs",
+      "equal",
+      "parent",
+    ])
+    expect(observation.match(/uia\.\w+\(/g)).toHaveLength(7)
+    // The first observation is repeated before any input exists. The refresh is made once, inside its own 50 ms.
+    expect(driver.match(/observe_first_uia\(/g)).toHaveLength(1)
+    const first = between("observe_first_uia(uia, uia_diagnostic, life->deadline, [&] {", "auto observed_request")
+    expect(first).toContain(
+      "return files.current() && windows_owner_current(bootstrap) && window_current(*request, parent, window, life);",
+    )
+    expect(first).toContain("element = observe_stop(actor, diagnostic, window, *request, stage);")
+    expect(driver.indexOf("observe_first_uia(")).toBeLessThan(driver.indexOf("guardian->reserve("))
+    expect(driver.indexOf("observe_first_uia(")).toBeLessThan(driver.indexOf("backend.post("))
+    const refresh = between("uint64_t refresh_stop(", "\n}\n")
+    expect(refresh.match(/observe_stop\(/g)).toHaveLength(1)
+    expect(refresh).toContain("current = observe_stop(uia, diagnostic, window, request, stage);")
+    expect(driver.match(/observe_stop\(/g)).toHaveLength(3)
+  })
+  test("the 50 ms before the click count from a last look at the same button, as in the shipped helper", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
+    const shipped = await readFile(path.join(native, "uia_native.cpp"), "utf8")
+    expect(shipped).toContain(
+      "if (!backend_.belongs(element, window)) unavailable();\n  const auto sampled = now_(); const auto state = backend_.security(element);",
+    )
+    const refresh = driver.slice(
+      driver.indexOf("uint64_t refresh_stop("),
+      driver.indexOf("OverlayDriverResult click_stop("),
+    )
+    const steps = [
+      "const auto current = observe_stop(uia, diagnostic, window, request, stage);",
+      "require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.name.text == expected.name.text);",
+      "looked = GetTickCount64(); last = uia.security(current.element);",
+      "const auto name = uia.name(current.element);",
+      "const auto hit = uia.overlay_hit(current.root, point(request));",
+      "require(name.complete == expected.name.complete && name.text == expected.name.text && uia.equal(hit, expected.hit));",
+      "require(same_button(last, expected.security) && GetTickCount64() - looked < 50);",
+      "return looked;",
+    ]
+    const places = steps.map((step) => refresh.indexOf(step))
+    expect(places).not.toContain(-1)
+    expect(places).toEqual(places.toSorted((left, right) => left - right))
+    // The click itself still has the same limit, from that same moment.
+    expect(driver.match(/\bprepared = /g)).toHaveLength(1)
+    expect(driver).toContain("const auto prepared = refresh_stop(")
+    expect(driver.match(/GetTickCount64\(\) - prepared (?:<|>=) 50/g)).toHaveLength(2)
+    const same = driver.slice(driver.indexOf("bool same_button("), driver.indexOf("void connect_accessibility("))
+    const facts = [...same.matchAll(/left\.(\w+) == right\.(\w+)/g)]
+    expect(facts.map((match) => match[1])).toEqual(facts.map((match) => match[2]))
+    const header = await readFile(path.join(native, "uia_native.h"), "utf8")
+    const struct = header.slice(header.indexOf("struct UiaSecurity {"), header.indexOf("bool editable() const"))
+    // The role is the control type in words. Whether the button has the keyboard focus, or can have it, is no fact of Stop.
+    expect(
+      [...struct.matchAll(/(\w+)(?: = \w+)?(?=[,;])/g)]
+        .map((match) => match[1])
+        .filter((name) => !["role", "focused", "keyboard_focusable"].includes(name))
+        .toSorted(),
+    ).toEqual(facts.map((match) => match[1]).toSorted())
+  })
+  test("a client of its own asks the window before the proof, and nothing of it is kept", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
+    const call = "connect_accessibility(window.surface, point(*request), life->deadline - std::chrono::seconds(8));"
+    expect(driver.match(/connect_accessibility\(/g)).toHaveLength(2)
+    expect(driver).toContain(`\n  ${call}\n`)
+    // Only the window that was just proved to be Stop's is asked, and the first observation comes after it.
+    expect(driver.indexOf("stage = Stage::window_observe;")).toBeLessThan(driver.indexOf(call))
+    expect(driver.indexOf(call)).toBeLessThan(driver.indexOf("observe_first_uia("))
+    const body = driver.slice(driver.indexOf("void connect_accessibility("), driver.indexOf("uint64_t refresh_stop("))
+    expect([...body.matchAll(/client->(\w+)\(/g)].map((match) => match[1])).toEqual([
+      "ElementFromHandle",
+      "ElementFromPoint",
+    ])
+    expect(body).not.toMatch(/Invoke|SetFocus|SetValue|SendInput|SendMessage|PostMessage/)
+    expect(await readFile(path.join(native, "uia_native.cpp"), "utf8")).not.toContain("connect_accessibility")
   })
   test("only the Stop driver retries a first root, and never beside an actor that has not exited", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
@@ -292,7 +417,7 @@ describe("independent overlay source admission", () => {
         .filter((source) => source.text.includes(name))
         .map((source) => source.file)
         .toSorted()
-    expect(await users("observe_first_uia_root")).toEqual(["overlay_driver.cpp", "uia_native.cpp", "uia_native.h"])
+    expect(await users("observe_first_uia")).toEqual(["overlay_driver.cpp", "uia_native.cpp", "uia_native.h"])
     expect(await users("wait_exited")).toEqual(["uia_native.cpp", "uia_native.h"])
     const implementation = await readFile(path.join(native, "uia_native.cpp"), "utf8")
     // The actor's thread says so last, after it released its interfaces and left COM.
@@ -300,7 +425,7 @@ describe("independent overlay source admission", () => {
       /CoUninitialize\(\);\n\s*\{ std::lock_guard lock\(actor->mutex\); actor->thread = 0; actor->exited = true; actor->condition\.notify_all\(\); \}\n\s*\}\)\.detach\(\);/,
     )
     expect(implementation.match(/exited = true/g)).toHaveLength(2)
-    const retry = implementation.slice(implementation.indexOf("UiaElement observe_first_uia_root("))
+    const retry = implementation.slice(implementation.indexOf("void observe_first_uia("))
     const steps = [
       "if (backend.close) backend.close();",
       "diagnostic->root_exited = first_root_exited(backend, deadline, still_current);",
@@ -311,6 +436,9 @@ describe("independent overlay source admission", () => {
     expect(steps[0]).toBeGreaterThanOrEqual(0)
     expect(steps).toEqual(steps.toSorted((left, right) => left - right))
     expect(retry.match(/open\(replacement_diagnostic/g)).toHaveLength(1)
+    // One loop and one rule for every lookup of the observation.
+    expect(retry.match(/first_lookup_expired\(backend, diagnostic\)/g)).toHaveLength(2)
+    expect(implementation.match(/windows_uia_root_retries/g)).toHaveLength(1)
   })
   test("only keyboard focusability uses its documented negative default and cannot authorize focus", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
@@ -399,15 +527,24 @@ describe("independent overlay source admission", () => {
   test("hit traversal names local guards without extra native queries or stale completed-call phases", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
     const implementation = await readFile(path.join(native, "uia_native.cpp"), "utf8")
-    const hit = implementation.slice(
-      implementation.indexOf("UiaElement hit("),
-      implementation.indexOf("std::optional<std::wstring> value("),
+    // The actor's own lookup only names its first phase and hands over its ticket-bound queries.
+    expect(implementation).toContain(
+      "UiaElement hit(const UiaElement& root, POINT point) { note(WindowsUiaPhase::hit_setup); return resolve_uia_hit(root, point, overlay_backend()); }",
     )
-    expect(hit).toContain("const auto pid = security(root).pid;")
+    const hit = implementation.slice(
+      implementation.indexOf("UiaElement resolve_uia_hit("),
+      implementation.indexOf("bool resolve_uia_overlay_membership("),
+    )
+    expect(hit).toContain("backend.current(); const auto pid = backend.security(root).pid;")
+    // Windows is asked once for the element at the point. A refusal falls back to root only inside a live ticket.
+    expect(hit.match(/observe_point_target\(/g)).toHaveLength(1)
+    expect(hit.match(/require_point_ancestry\(/g)).toHaveLength(1)
+    expect(hit).toContain("catch (const Failure&) { backend.current();")
+    expect(hit.indexOf("catch (const Failure&)")).toBeLessThan(hit.indexOf("std::deque<Node> queue{first}"))
     expect(hit).toContain("while (!queue.empty() && visited.size() < 400)")
-    expect(hit).toContain("note(WindowsUiaPhase::hit_loop); current_call();")
+    expect(hit).toContain("note(WindowsUiaPhase::hit_loop); backend.current();")
     expect(hit).toContain(
-      "const auto state = security(node.element); note(WindowsUiaPhase::hit_pid); if (state.pid != pid) unavailable();",
+      "const auto state = backend.security(node.element); note(WindowsUiaPhase::hit_pid); if (state.pid != pid) unavailable();",
     )
     expect(hit).toContain("note(WindowsUiaPhase::hit_depth); if (node.depth >= 30) unavailable();")
     expect(hit).toContain("if (descendants.truncated) unavailable();")
@@ -417,7 +554,7 @@ describe("independent overlay source admission", () => {
     )
     expect(terminal.every((index) => index >= 0)).toBe(true)
     expect(terminal).toEqual([...terminal].sort((a, b) => a - b))
-    expect(hit.match(/current_call\(\)/g)).toHaveLength(1)
+    expect(hit.match(/backend\.current\(\)/g)).toHaveLength(3)
     expect(hit.match(/security\(/g)).toHaveLength(2)
     expect(hit).not.toMatch(/ElementFromPoint|now_ms|GetTickCount|sleep|wait_for/)
     const children = implementation.slice(
@@ -463,10 +600,19 @@ describe("independent overlay source admission", () => {
     )
     expect(implementation).toContain("ticket->deadline = now_ms() + 50")
     expect(implementation).toContain("actor_->quarantined = true")
-    const guard = implementation.slice(
-      implementation.indexOf("void require_overlay_backend("),
-      implementation.indexOf("std::wstring sanitize_uia("),
-    )
+    // The driver's own path: everything around the app-scoped search, which shares these guards but is not used here.
+    const guard =
+      implementation.slice(
+        implementation.indexOf("void require_overlay_backend("),
+        implementation.indexOf("UiaElement resolve_uia_hit("),
+      ) +
+      implementation.slice(
+        implementation.indexOf("bool resolve_uia_overlay_membership("),
+        implementation.indexOf("std::wstring sanitize_uia("),
+      )
+    expect(guard).toContain("UiaElement resolve_uia_overlay_point(")
+    expect(guard).toContain("bool resolve_uia_overlay_membership(")
+    expect(guard).not.toContain("resolve_uia_hit")
     expect(guard).toContain("depth < 32")
     expect(guard).toContain("state.runtime_id == scope.runtime_id")
     expect(guard).toContain("if (!overlay_equal(cursor, root, backend)) unavailable()")
@@ -475,12 +621,28 @@ describe("independent overlay source admission", () => {
     expect(guard).toContain("security.password")
     expect(guard).toContain("security.bounds != selected_state.bounds")
     expect(guard).toContain("std::find(visited.begin(), visited.end(), state.runtime_id)")
-    expect(guard.indexOf("if (!reached) unavailable();")).toBeLessThan(guard.indexOf("backend.security(selected)"))
+    // The walk to the root returns only at the root and refuses everywhere else, before the element is classified.
+    const ancestry = guard.slice(
+      guard.indexOf("size_t require_point_ancestry("),
+      guard.indexOf("UiaElement require_overlay_ancestry("),
+    )
+    expect(ancestry).toContain(
+      "if (state.runtime_id == scope.runtime_id) { if (!overlay_equal(cursor, root, backend)) unavailable(); return depth; }",
+    )
+    expect(ancestry.match(/\breturn\b/g)).toHaveLength(1)
+    expect(ancestry).toMatch(/\n  }\n  unavailable\(\);\n}\n$/)
+    const reached = guard.indexOf(
+      "(void)require_point_ancestry(root, scope, selected, selected_state, point, backend);",
+    )
+    expect(reached).toBeGreaterThan(guard.indexOf("UiaElement require_overlay_ancestry("))
+    expect(reached).toBeLessThan(guard.indexOf("backend.security(selected)"))
     expect(guard).not.toMatch(/children\(|\.name\(|\.value\(|sleep|wait_for|deadline\s*=/)
-    expect(driver).toContain("element = uia.overlay_hit(root, point(request));")
-    expect(driver).not.toContain("element = uia.hit(root, point(request));")
-    expect(driver).toContain("GetTickCount64() - started < 50")
-    expect(driver).toContain("uia.overlay_belongs && uia.overlay_belongs(element, window, point(request))")
+    expect(driver).toContain("return uia.overlay_hit(root, point(request));")
+    expect(driver).not.toMatch(/uia\.hit\(/)
+    expect(driver).toContain("GetTickCount64() - looked < 50")
+    expect(driver.replace(/\s+/g, " ")).toContain(
+      'name.text == L"Stop" && uia.overlay_belongs && look(Stage::stop_belongs, Call::belongs, [&] { return uia.overlay_belongs(element, window, point(request)); }));',
+    )
     expect(driver).not.toContain("uia.belongs(element, window)")
   })
   test("admits the actual production overlay, native smoke and fake helper workspace graph", async () => {

@@ -105,7 +105,7 @@ const make = Effect.gen(function* () {
       sessionID,
       directory: source.context.directory,
       worktree: source.context.worktree,
-      permission: Permission.merge(agent.permission, source.parent.permission ?? []),
+      permission: Permission.joined(agent.permission, source.parent.permission),
     })
   })
   const get = Effect.fn("ReviewOwner.get")(function* (sessionID: SessionID, runID: SessionID) {

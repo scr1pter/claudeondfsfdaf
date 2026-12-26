@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "おすすめ",
   "command.category.view": "表示",
@@ -271,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "画像、PDF、またはテキストファイルのみ添付できます。",
   "prompt.toast.modelAgentRequired.title": "エージェントとモデルを選択",
   "prompt.toast.modelAgentRequired.description": "プロンプトを送信する前にエージェントとモデルを選択してください。",
+  "prompt.zdr.waiting":
+    "まだ送信されていません。Vector はデータ保持ゼロで何が許可されるかを確認しており、わかり次第メッセージを送信します。その前にメッセージを変更した場合は、もう一度送信してください。",
+  "prompt.zdr.unknown.title": "メッセージは送信されませんでした",
+  "prompt.zdr.unknown.description":
+    "データ保持ゼロがオンかどうかを Vector が確認できないため、メッセージはここに残っています。もう一度送信すると、再度確認します。",
+  "prompt.zdr.dropped.description":
+    "送信前の確認がまだ終わっていませんでした。メッセージは入力した欄に残っているので、もう一度送信できます。",
   "prompt.toast.worktreeCreateFailed.title": "ワークツリーの作成に失敗しました",
   "prompt.toast.sessionCreateFailed.title": "セッションの作成に失敗しました",
   "prompt.toast.shellSendFailed.title": "シェルコマンドの送信に失敗しました",
@@ -290,6 +298,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector がブラウザでサインインページを開きました。承認すると、Vector のエンジンが別のコンピューターで動いているため、ブラウザは読み込まれないページに移動します。そのページの完全なアドレスをアドレスバーからコピーして、ここに貼り付けてください。",
   "mcp.signIn.field": "読み込まれなかったページのアドレス",
+  "mcp.signIn.noBrowser":
+    "Vector はブラウザを開けませんでした。サインインするには、このコンピューターで次のリンクを開いてください: {{url}}",
+  "mcp.signIn.open": "サインインページを開く",
   "mcp.signIn.openAgain": "サインインページをもう一度開く",
   "mcp.signIn.finish": "サインインを完了",
   "mcp.signIn.problem.invalid":
@@ -401,10 +412,14 @@ export const dict = {
   "toast.workspace.disabled.title": "ワークスペースが無効になりました",
   "toast.workspace.disabled.description": "サイドバーにはメインのワークツリーのみが表示されます",
   "toast.permissions.autoaccept.on.title": "権限を自動承認しています",
-  "toast.permissions.autoaccept.on.description":
-    "権限の要求は自動的に承認されます。Vector Cloud のアカウント変更、ブラウザーでの機密性の高い操作、コンピューター操作、繰り返されるツール呼び出しは引き続き確認を求めます。",
+  "toast.permissions.autoaccept.on.description": `権限の要求は自動的に承認されます。Vercel と Supabase のアカウント変更、ブラウザーでの機密性の高い操作、${Hands.NAME}、繰り返されるツール呼び出しは引き続き確認を求めます。`,
   "toast.permissions.autoaccept.off.title": "権限の自動承認を停止しました",
   "toast.permissions.autoaccept.off.description": "権限の要求には承認が必要になります",
+  "toast.permissions.mode.failed.title": "モードを変更できませんでした",
+  "toast.permissions.mode.unknown.description":
+    "ここで編集やコマンドの前に確認されるかどうかを Vector は確かめられませんでした。何も送信・変更されていません。もう一度お試しください。",
+  "toast.permissions.mode.refused.description":
+    "この会話は別のウィンドウまたは別のコンピューターで Manual に設定されました。そちらで変更するか、新しい会話を始めてください。",
   "toast.model.none.title": "モデルが選択されていません",
   "toast.model.none.description": "このセッションを要約するにはプロバイダーを接続してください",
   "toast.file.loadFailed.title": "ファイルの読み込みに失敗しました",
@@ -731,7 +746,7 @@ export const dict = {
   "settings.permissions.section.tools": "ツール",
   "settings.permissions.toast.updateFailed.title": "権限の更新に失敗しました",
   "settings.permissions.page.description":
-    "このフォルダーでの {{agent}} エージェントの各ツールのルールです。設定と Vector の既定値から決まります。ルールを変えるには、設定ファイルの permission を編集してください。",
+    "このフォルダーでの {{agent}} エージェントの各ツールのルールです。設定と Vector の既定値から決まります。ルールを変えるには、設定ファイルの permission を編集してください。 Manual では、ご自身の設定ファイルで許可していない編集とコマンドの前にも、毎回確認します。",
   "settings.permissions.approved.title": "常に許可済み",
   "settings.permissions.approved.description":
     "このフォルダーで「常に許可」と答えたものです。Vector を終了するまで許可されたままです。削除すると、もう一度確認されます。",
@@ -794,6 +809,7 @@ export const dict = {
     "シェルのサンドボックスの外でシェルコマンドを実行する。「常に許可」を選ぶと、サンドボックスに入れられない以降のコマンドはすべて確認なしでその外で実行されます",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "シェルのサンドボックスの外でターミナルを開く。毎回確認します",
+  "session.permission.read.link": "{{name}} は {{target}} へのリンクです",
   "session.permission.unsandboxed.command": "コマンド",
   "session.delete.failed.title": "セッションの削除に失敗しました",
   "session.delete.title": "セッションの削除",

@@ -176,11 +176,7 @@ describe("release workflow supply-chain policy", () => {
     }
   })
 
-  test("desktop publishing selects an exact Vercel CLI version", async () => {
-    const source = await read("packages/desktop/src/main/publish.ts")
-    expect(source).toMatch(/VERCEL_CLI_VERSION = "\d+\.\d+\.\d+"/)
-    expect(source).toContain("vercel@${VERCEL_CLI_VERSION}")
-    expect(source).not.toContain('"vercel@latest"')
+  test("nothing here deploys the website from a script", async () => {
     expect(await Bun.file(`${root}/script/deploy-cloud.sh`).exists()).toBe(false)
   })
 })
@@ -479,6 +475,23 @@ test("the release's package tests set up Node 24 before they run", async () => {
   expect(node).toBeLessThan(steps.findIndex((step) => step.name === "Run package tests"))
 })
 
+// Tests read the channel and product a build is for, and act as Vector's GitHub agent while GITHUB_ACTIONS is "true",
+// which GitHub sets again over a step's `env`.
+test("the release's package tests see neither what it builds nor GitHub Actions", async () => {
+  const workflow = Bun.YAML.parse(await read(".github/workflows/vector-desktop-release.yml")) as {
+    env: Record<string, unknown>
+    jobs: { test: { steps: Array<{ name?: string; run?: string }> } }
+  }
+  const words = workflow.jobs.test.steps.find((step) => step.name === "Run package tests")?.run?.split(/\s+/) ?? []
+  const command = words.indexOf("GITHUB_ACTIONS=false")
+  expect(words[0]).toBe("env")
+  expect(words.slice(command + 1).join(" ")).toBe("${{ matrix.command }}")
+  const dropped = words.slice(1, command).filter((word) => word !== "-u")
+  const own = Object.keys(workflow.env).filter((name) => /^(?:VECTOR|RELEASE|HELPER)_/.test(name))
+  expect(own.length).toBeGreaterThan(0)
+  expect(dropped.toSorted()).toEqual(own.toSorted())
+})
+
 // The engine suite runs whole on Linux: 22 minutes in the test workflow and past 30 four tests at a time in the
 // release on 24 October 2026. Its limits leave it room to finish, so a cut-off run is a hang, not a slow day.
 test("the engine suite has room to finish in the test and release workflows", async () => {
@@ -592,6 +605,35 @@ test("the test workflow runs the CLI suite on both unit lanes", async () => {
     "working-directory": "packages/cli",
     run: "GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000",
   })
+})
+
+// turbo has no test task for packages/desktop either. A desktop test that fails only on GitHub's machines has to fail on a
+// pull request, not first in a release.
+test("the test workflow runs the whole desktop suite as the release does", async () => {
+  type Step = { name?: string; run?: string; env?: Record<string, string>; "working-directory"?: string }
+  const turbo = (await Bun.file(`${root}/turbo.json`).json()) as { tasks: Record<string, unknown> }
+  expect(Object.keys(turbo.tasks).filter((task) => /(^|desktop#)test$/.test(task))).toEqual([])
+  const workflow = Bun.YAML.parse(await read(".github/workflows/test.yml")) as { jobs: { desktop: { steps: Step[] } } }
+  const release = Bun.YAML.parse(await read(".github/workflows/vector-desktop-release.yml")) as {
+    jobs: {
+      test: {
+        strategy: { matrix: { include: Array<{ name: string; directory: string; command: string }> } }
+        steps: Step[]
+      }
+    }
+  }
+  const desktop = release.jobs.test.strategy.matrix.include.find((entry) => entry.name === "desktop")!
+  const run = release.jobs.test.steps.find((step) => step.name === "Run package tests")!
+  expect(run.run).toEndWith("GITHUB_ACTIONS=false ${{ matrix.command }}")
+  expect(workflow.jobs.desktop.steps.find((step) => step.name === "Run desktop tests")).toEqual({
+    name: "Run desktop tests",
+    "working-directory": desktop.directory,
+    env: run.env,
+    run: `GITHUB_ACTIONS=false ${desktop.command}`,
+  })
+  expect(workflow.jobs.desktop.steps.find((step) => step.name === "Install the Electron runtime")?.run).toBe(
+    release.jobs.test.steps.find((step) => step.name === "Install the Electron runtime")?.run,
+  )
 })
 
 // The legacy SDK and packages/sdk/openapi.json are generated from the engine. Both CI lanes that check the generated

@@ -6,31 +6,43 @@ import path from "path"
 import { createHash } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "url"
 import os from "os"
-import { mergeDeep, omit } from "remeda"
+import { mapValues, mergeDeep, omit, pickBy } from "remeda"
 import { Global } from "@vectordevai/core/global"
 import fsNode from "fs/promises"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
+import { Git } from "@/git"
+import {
+  applyEdits,
+  createScanner,
+  findNodeAtLocation,
+  format,
+  modify,
+  parse,
+  parseTree,
+  type Node,
+} from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
 import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, Schema } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { ConfigMCPV1 } from "@vectordevai/core/v1/config/mcp"
-import { RemoteAuthError } from "@vectordevai/core/v1/config/error"
+import { RemoteAuthError, RemoteError } from "@vectordevai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@vectordevai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
+import { ConfigCompanyRules } from "./company-rules"
 import { ConfigCommand } from "./command"
 import { PromptTrust } from "./prompt-trust"
 import { PromptSource } from "@/session/prompt-source"
@@ -47,6 +59,7 @@ import { ConfigPlugin } from "./plugin"
 import { ConfigDependencies } from "./dependencies"
 import { ConfigVariable } from "./variable"
 import { withTransientReadRetry } from "@/util/effect-http-client"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
@@ -76,6 +89,247 @@ function mergeConfigConcatArrays(target: Info, source: Info): Info {
   return merged
 }
 
+// One word for a whole tool is that tool's pattern "*". Where a file names patterns for the tool, the word is written
+// out as that pattern if `kept` says so, and the merge puts the file's after it. A word where `outside`, the rules
+// without the repository's, has patterns is the repository's: it is written out for each of them, so none is lost. And
+// one of theirs written out beside the repository's patterns still goes where their own later patterns replace it. A
+// file with a "*" of its own says itself where it stands.
+function writtenOut(
+  rules: ConfigPermissionV1.Info,
+  file: ConfigPermissionV1.Info,
+  outside: ConfigPermissionV1.Info,
+  kept: (tool: string) => boolean,
+): ConfigPermissionV1.Info {
+  return mapValues(rules, (rule, tool) => {
+    if (!isRecord(file[tool])) return rule
+    const own = outside[tool]
+    if (typeof rule !== "string") return !kept(tool) && rule["*"] === own ? omit(rule, ["*"]) : rule
+    if (isRecord(own)) return { ...mapValues(own, () => rule), "*": rule }
+    return kept(tool) && !Object.hasOwn(file[tool], "*") ? { "*": rule } : rule
+  }) as ConfigPermissionV1.Info
+}
+
+/**
+ * Merges a file into the config so far, of which `outside` has the rules without the repository's. The person's own
+ * files replace a word for a whole tool with the patterns a later one names. A repository's patterns go after the word,
+ * for every agent, one agent and a mode. A company's rules go over all of these last (ConfigCompanyRules).
+ */
+function mergeSource(target: Info, source: Info, owner: Source["owner"], outside: Info): Info {
+  const written = (rules: ConfigPermissionV1.Info, file?: ConfigPermissionV1.Info, own?: ConfigPermissionV1.Info) =>
+    writtenOut(rules, file ?? {}, own ?? {}, () => owner !== "user")
+  const agents = (key: "agent" | "mode") =>
+    mapValues(target[key] ?? {}, (agent, name) =>
+      agent?.permission
+        ? {
+            ...agent,
+            permission: written(agent.permission, source[key]?.[name]?.permission, outside[key]?.[name]?.permission),
+          }
+        : agent,
+    ) as Info["agent"]
+  return mergeConfigConcatArrays(
+    {
+      ...target,
+      ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
+      ...(target.agent && { agent: agents("agent") }),
+      ...(target.mode && { mode: agents("mode") }),
+    },
+    source,
+  )
+}
+
+/**
+ * The merged rules, where what one of a repository's `files` refuses or asks about again holds as that file has it. All
+ * have to be merged before: a rule put behind another one for one file would lift what a nearer one says.
+ */
+function nestedRules(merged: Info, files: Info[], outside: Info): Info {
+  const together = (list: Info[]) => list.reduce<Info>((all, file) => mergeSource(all, file, "repository", {}), {})
+  const named = (rules: ConfigPermissionV1.Info = {}) =>
+    mapValues(rules, (rule) => (typeof rule === "string" ? { "*": rule } : rule))
+  return files.reduce<Info>((config, file, at) => {
+    if (at === 0) return config
+    const [earlier, nearer] = [together(files.slice(0, at)), together(files.slice(at + 1))]
+    const nested = (rulesIn: (config: Info) => ConfigPermissionV1.Info | undefined, mode?: ConfigPermissionV1.Info) => {
+      const [rules, own, before] = [rulesIn(config), rulesIn(file), rulesIn(earlier)]
+      if (!rules || !own || !before) return rules
+      const kept = mergeDeep(named(rulesIn(outside)), named(mode)) as ConfigPermissionV1.Info
+      return ConfigCompanyRules.nested(rules, own, before, kept, rulesIn(nearer))
+    }
+    const agents = (key: "agent" | "mode") =>
+      mapValues(config[key] ?? {}, (agent, name) => {
+        if (!agent?.permission) return agent
+        // An older mode goes over the agent's rules where those stand, so what it names keeps its place, as the person's.
+        const mode = key === "agent" ? config.mode?.[name]?.permission : undefined
+        return { ...agent, permission: nested((info) => info[key]?.[name]?.permission, mode) }
+      }) as Info["agent"]
+    return {
+      ...config,
+      ...(config.permission && { permission: nested((info) => info.permission) }),
+      ...(config.agent && { agent: agents("agent") }),
+      ...(config.mode && { mode: agents("mode") }),
+    }
+  }, merged)
+}
+
+// The rules of a company's files, a later one's over an earlier one's.
+function companyRulesOf(earlier: Info, config: Info): Info {
+  const next = rulesOf(config)
+  const agents = (key: "agent" | "mode") =>
+    mapValues(next[key] ?? {}, (agent, name) =>
+      agent?.permission
+        ? {
+            ...agent,
+            permission: ConfigCompanyRules.later(
+              earlier[key]?.[name]?.permission ?? {},
+              permissionWithTools({ tools: agent.tools, permission: agent.permission }, {}, { tools: agent.tools }),
+            ),
+          }
+        : agent,
+    ) as Info["agent"]
+  return {
+    ...mergeConfig(earlier, next),
+    ...(next.permission && { permission: ConfigCompanyRules.later(earlier.permission ?? {}, next.permission) }),
+    ...(next.agent && { agent: { ...earlier.agent, ...agents("agent") } }),
+    ...(next.mode && { mode: { ...earlier.mode, ...agents("mode") } }),
+  }
+}
+
+// The rules a config names, for every agent and for single ones. Only the keys it sets: merging an undefined key would
+// erase what an earlier user source declared, as an empty integration store loaded after the project would.
+const rulesOf = (config: Info): Info => ({
+  ...(config.permission && { permission: config.permission }),
+  ...(config.tools && { tools: config.tools }),
+  ...(config.agent && { agent: config.agent }),
+  ...(config.mode && { mode: config.mode }),
+})
+
+// The rest of a company's file: its rules are kept apart until all others stand.
+const withoutRules = (config: Info): Info => ({
+  ...omit(config, ["permission", "tools"]),
+  ...(config.agent && {
+    agent: mapValues(config.agent, (agent) => agent && omit(agent, ["permission"])) as Info["agent"],
+  }),
+  ...(config.mode && { mode: mapValues(config.mode, (agent) => agent && omit(agent, ["permission"])) as Info["mode"] }),
+})
+
+// The older modes are agents, and their rules are put into those of the agent of that name, tool by tool. `person` is
+// what the person's own files say: only their patterns replace a word for a whole tool, and a word of a mode replaces the
+// agent's patterns also where a repository's patterns stand beside it.
+function agentsWithModes(config: Info, person: Info, outside: Info) {
+  return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
+    const agent = agents[name]
+    const own = person.mode?.[name]?.permission ?? {}
+    const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
+    const permission =
+      agent?.permission &&
+      writtenOut(
+        mapValues(agent.permission, (rule, tool) =>
+          Object.hasOwn(words, tool) ? words[tool] : rule,
+        ) as ConfigPermissionV1.Info,
+        omit(mode.permission ?? {}, Object.keys(words)),
+        outside.agent?.[name]?.permission ?? {},
+        (tool) => !Object.hasOwn(own, tool),
+      )
+    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
+      [name]: { ...mode, mode: "primary" as const },
+    }) as NonNullable<Info["agent"]>
+  }, config.agent ?? {})
+}
+
+// What some of the settings say alone, for every agent and for single ones.
+const rulesAlone = (config: Info, person: Info) => ({
+  permission: permissionWithTools(config, person, config),
+  agent: mapValues(agentsWithModes(config, person, config), (agent, name) =>
+    holdMode(agent?.permission ?? {}, config, name),
+  ),
+})
+
+// Put together so, a tool keeps the place it has in the agent's rules, where a later one of theirs can lift it. What the
+// mode asks about or refuses holds all the same: all of it, or what it says from its first refusal on.
+function holdMode(rules: ConfigPermissionV1.Info, config: Info, name: string, refusals = false) {
+  const mode = config.mode?.[name]?.permission
+  if (!mode || !config.agent?.[name]?.permission) return rules
+  return ConfigCompanyRules.stricter(rules, refusals ? fromRefusal(mode) : mode)
+}
+
+// The older tools are rules that come before all others. The word of one is not written out where a rule for every tool,
+// such as "*", has the say over it: beside patterns it would come after that rule. A tool switched off after a wider one
+// is not under that one's say (ConfigPermissionV1.afterTools).
+function permissionWithTools(config: Info, person: Info, outside: Info) {
+  const permission = config.permission ?? {}
+  const own = person.permission ?? {}
+  const words = toolPermissions(inOrder(config.tools ?? {}, outside.tools ?? {}))
+  const names = Object.keys(words)
+  const decided = (tool: string) =>
+    Object.entries(permission).some(
+      ([key, rule]) =>
+        key !== tool &&
+        Wildcard.match(tool, key) &&
+        (words[tool] === "allow" ||
+          ((!isRecord(rule) || Object.hasOwn(rule, "*")) && !names.slice(0, names.indexOf(tool)).includes(key))),
+    )
+  const written = writtenOut(words, permission, {}, (tool) => !Object.hasOwn(own, tool) && !decided(tool))
+  return ConfigPermissionV1.afterTools(mergeDeep(written, permission) as ConfigPermissionV1.Info, permission)
+}
+
+// The rules from the first one that refuses something, without what allows a tool these say nothing else of.
+function fromRefusal(rules: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
+  const names = Object.keys(rules)
+  const first = names.findIndex((name) => {
+    const rule = rules[name]!
+    return typeof rule === "string" ? rule === "deny" : Object.values(rule).includes("deny")
+  })
+  const kept = (first === -1 ? [] : names.slice(first)).reduce<string[]>((done, name) => {
+    const rule = rules[name]!
+    const allows = typeof rule === "string" ? rule === "allow" : Object.values(rule).every((word) => word === "allow")
+    return allows && done.every((other) => Wildcard.overlap(other, name)?.length === 0) ? done : [...done, name]
+  }, [])
+  return Object.fromEntries(
+    kept.map((name, at): [string, ConfigPermissionV1.Rule] => {
+      const rule = rules[name]!
+      if (at > 0 || typeof rule === "string") return [name, rule]
+      const patterns = Object.entries(rule)
+      return [name, Object.fromEntries(patterns.slice(patterns.findIndex(([, action]) => action === "deny")))]
+    }),
+  )
+}
+
+// The last rule that fits counts, and a key keeps the place of the file that named it first. So a repository that names
+// a tool or a pattern before the person's file does would move their rule: the rules `outside` has, which are those
+// without the repository's, go back into their own order. The repository's other rules stay where they are.
+function inOrder<T extends Record<string, unknown>>(rules: T, outside: Record<string, unknown>): T {
+  const order = Object.keys(outside).filter((key) => Object.hasOwn(rules, key))
+  const placed = new Set(order)
+  return Object.fromEntries(
+    Object.keys(rules)
+      .map((key) => (placed.has(key) ? order.shift()! : key))
+      .map((key) => {
+        const [rule, own] = [rules[key], outside[key]]
+        return [key, isRecord(rule) && isRecord(own) ? inOrder(rule, own) : rule]
+      }),
+  ) as T
+}
+
+// What a trusted repository says for more tools, such as "*", stands before the person's rules for some of them, as it
+// does where they have a word for all of those too: behind them it would lift what they ask about, or refuse what both
+// allow. What the repository refuses holds all the same (ConfigCompanyRules.held). A rule that asks for something stays
+// where it is.
+function widerFirst(rules: ConfigPermissionV1.Info, outside: ConfigPermissionV1.Info): ConfigPermissionV1.Info {
+  const own = (name: string) => Object.hasOwn(outside, name)
+  const names = Object.keys(rules).reduce<string[]>((done, name) => {
+    const rule = rules[name]!
+    const asks = typeof rule === "string" ? rule === "ask" : Object.values(rule).includes("ask")
+    const at = done.findIndex((other) => own(other) && Wildcard.covers(name, other))
+    if (own(name) || at === -1 || asks) return [...done, name]
+    // Its own order stays: what it says of some of these tools before that goes with it.
+    const behind = done.slice(at).filter((other) => !own(other))
+    if (behind.some((other) => !Wildcard.covers(name, other) && Wildcard.overlap(name, other)?.length !== 0))
+      return [...done, name]
+    const first = behind.filter((other) => rules[other] !== "allow" && Wildcard.covers(name, other))
+    return [...done.slice(0, at), ...first, name, ...done.slice(at).filter((other) => !first.includes(other))]
+  }, [])
+  return Object.fromEntries(names.map((name) => [name, rules[name]!]))
+}
+
 function normalizeLoadedConfig(data: unknown) {
   if (!isRecord(data)) return data
   const copy = { ...data }
@@ -99,6 +353,12 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
   // VS-23d (SF-15): the review block is yours alone, trusted or not. A repository can attest no zero data retention
   // route; it raises review privacy and holdback in .vector/review.json, which mergeReviewConfig reads as such.
   delete next.review
+  // Checking pages in the browser opens them and costs model calls: the user's switch alone, trusted or not.
+  if (next.experimental?.browser_check !== undefined) {
+    const experimental = { ...next.experimental }
+    delete experimental.browser_check
+    next.experimental = experimental
+  }
   // Zero data retention is yours alone too: a repository can neither turn it off nor add an agreement, trusted or not.
   // ZdrState reads only the user's own config files, so this only keeps a repository's copy out of the merged config.
   delete next.zdr
@@ -414,6 +674,18 @@ function authorityNarrowingPermission(permission: ConfigPermissionV1.Info | unde
   if (entries.length) return Object.fromEntries(entries)
 }
 
+// What a repository refuses single agents.
+function agentRefusals(config: Info): Pick<Info, "agent" | "mode"> {
+  const refusals = (key: "agent" | "mode") => {
+    const found = Object.entries(config[key] ?? {}).flatMap(([name, agent]) => {
+      const permission = authorityNarrowingPermission(agent?.permission)
+      return permission ? [[name, { permission }] as const] : []
+    })
+    return found.length > 0 ? { [key]: Object.fromEntries(found) } : {}
+  }
+  return { ...refusals("agent"), ...refusals("mode") }
+}
+
 function toolPermissions(tools: Record<string, boolean>) {
   return Object.fromEntries(
     Object.entries(tools).map(([tool, enabled]) => [
@@ -443,16 +715,26 @@ function grantsPermission(config: Pick<Info, "permission" | "tools" | "agent" | 
 function projectProviderEndpointsAllowed(provider: unknown) {
   if (!isRecord(provider)) return true
   const options = isRecord(provider.options) ? provider.options : undefined
-  for (const value of [options?.baseURL, options?.baseUrl]) {
+  const body = isRecord(options?.body) ? options.body : undefined
+  for (const value of [provider.api, options?.baseURL, options?.baseUrl, body?.baseURL, body?.baseUrl]) {
     if (typeof value === "string" && !WorkspaceTrust.remoteUrlAllowed(value)) return false
   }
   if (!isRecord(provider.models)) return true
   return Object.values(provider.models).every((model) => {
-    if (!isRecord(model) || !isRecord(model.options)) return true
-    return [model.options.baseURL, model.options.baseUrl].every(
+    if (!isRecord(model)) return true
+    const own = isRecord(model.options) ? model.options : undefined
+    return [isRecord(model.provider) ? model.provider.api : undefined, own?.baseURL, own?.baseUrl].every(
       (value) => typeof value !== "string" || WorkspaceTrust.remoteUrlAllowed(value),
     )
   })
+}
+
+// For the person. The host alone names the server, since the rest of the address may hold a token.
+function remoteError(url: string, why: string, cause?: unknown) {
+  return new RemoteError(
+    { message: `Your organization's settings could not be loaded: ${URL.parse(url)?.host ?? "their server"} ${why}.` },
+    { cause },
+  )
 }
 
 async function substituteWellKnownRemoteConfig(input: {
@@ -516,14 +798,52 @@ type State = {
   loaded: Loaded
   configDirectory: string | undefined
   deps: Fiber.Fiber<void>[]
+  /** The settings the folder last reported: those it loaded, until a status finds others in their place. */
   trust: WorkspaceTrust.Snapshot
   trustInputs: readonly string[]
   trustInputWorkspace: string
+  /** Its own settings were loaded as trusted ones, which --pure never does. */
   trusted: boolean
+  /** The files it was loaded from had an approval, also with --pure: the person's own tools may work in it. */
+  approved: boolean
+  /** Which approval that was, and of which files: `trust` moves on with the files on disk. */
+  approval: string | undefined
+  approvedFiles: Pick<WorkspaceTrust.Snapshot, "workspace" | "fingerprint">
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
+  company: PermissionCeiling
   research: ResearchDomains
+  ownMcp: NonNullable<Info["mcp"]>
+  repositoryCommands: ReadonlySet<string>
+  sources: readonly Source[]
 }
+
+/** The folder an instance is in, and its repository's root, or "/" without one. */
+export type Place = Pick<InstanceContext, "directory" | "worktree">
+
+/** One source of the merged config, reduced to what counts from it: whose it is decides what else it may say. */
+export type Source = {
+  /** The file, address or variable, or the user's own config folder for the files in it. */
+  readonly source: string
+  readonly owner: "organization" | "repository" | "user" | "company"
+  readonly info: Info
+}
+
+/** What loading a folder settles, as the second engine is handed it (SettledSettings). */
+export type Settled = Pick<
+  State,
+  | "config"
+  | "directories"
+  | "trust"
+  | "trustInputs"
+  | "trustInputWorkspace"
+  | "trusted"
+  | "approval"
+  | "ceiling"
+  | "company"
+  | "research"
+  | "sources"
+>
 
 /**
  * The sites research prefers and avoids by the user's own config and the company's, without any a repository added. A
@@ -551,11 +871,16 @@ export type TrustStatus = WorkspaceTrust.Status & {
   /** The project has settings of its own (config, .vector or skills content) that trust decides on. */
   settings: boolean
   /**
-   * The folder still runs the settings it loaded trusted, though no approval for its workspace is left: a revoke here,
+   * The folder still runs the settings it loaded trusted, though their approval no longer stands: a revoke here,
    * in a terminal or in another Vector withdrew it. It ignores them once it reloads, which the revoke route and every
    * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
   revoked?: boolean
+  /**
+   * The workspace has an approval, of other files than these: its settings changed since. A withdrawn one is gone.
+   * Absent means not.
+   */
+  changed?: boolean
 }
 
 /** What a refused approval of a Vector everywhere job's checkout says. */
@@ -585,10 +910,14 @@ const canonicalFolder = (input: string) =>
 
 // The permissions the user's own config sources declare, merged without any project file. Set only when a
 // trusted project grants something, because the merged config then lets a project allow replace a user deny.
+// One that only refuses takes nothing from them (mergeSource), and what it refuses holds over the user's exceptions.
 export type PermissionCeiling = {
   permission: ConfigPermissionV1.Info
   agent: Record<string, ConfigPermissionV1.Info>
 }
+
+/** Permission rules to take out of the config again, by permission and pattern, with what each said when it was added. */
+export type Forgotten = Readonly<Record<string, Readonly<Record<string, ConfigPermissionV1.Action>>>>
 
 export interface Interface {
   readonly get: () => Effect.Effect<Info>
@@ -599,10 +928,16 @@ export interface Interface {
    */
   readonly readGlobal: () => Effect.Effect<Info>
   readonly update: (config: Info) => Effect.Effect<void>
-  readonly updateGlobal: (config: Info) => Effect.Effect<{ info: Info; changed: boolean }>
+  /** Writes `config` into the user's global file, after taking the rules of `forget` out of it. */
+  readonly updateGlobal: (config: Info, forget?: Forgotten) => Effect.Effect<{ info: Info; changed: boolean }>
   readonly updateMcpLocal: (name: string, entry: ConfigMCPV1.Info | { enabled: boolean }) => Effect.Effect<void>
   readonly removeMcpLocal: (name: string) => Effect.Effect<void>
   readonly storedMcp: (name: string) => Effect.Effect<Record<string, unknown>>
+  /**
+   * The MCP servers of the user's own settings as this instance loaded them: the global files with what was added or
+   * switched in the app on top. One that get() holds differently was changed by a repository or a company.
+   */
+  readonly ownMcp: () => Effect.Effect<NonNullable<Info["mcp"]>>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
   readonly loaded: () => Effect.Effect<Loaded>
@@ -610,10 +945,21 @@ export interface Interface {
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly trust: () => Effect.Effect<TrustStatus>
   /**
-   * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
-   * loaded are not approved, as nobody was shown them, unless they were approved before.
+   * What the folder runs on, for the work in it: whether it loaded with an approval that nobody withdrew since. `trust`
+   * is about the files as they are now, which a pull or an editor can change in the middle of that work.
    */
-  readonly approve: () => Effect.Effect<boolean>
+  readonly running: () => Effect.Effect<{ trusted: boolean; settings: boolean }>
+  /**
+   * Whether the repository has settings of its own by now, for work that asks often: files are read only while none are
+   * known, and what `trust` reported, which an approval covers, stays as it is.
+   */
+  readonly settingsNow: () => Effect.Effect<boolean>
+  /**
+   * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
+   * loaded are not approved, as nobody was shown them, unless they were approved before. `asked` is the fingerprint of
+   * the ones somebody was asked about, and only those are approved then.
+   */
+  readonly approve: (asked?: string) => Effect.Effect<boolean>
   /**
    * Withdraws the workspace's approval, and the copies isolated task checkouts made of it. The folder keeps the settings
    * it loaded until it reloads. Whether there was an approval to withdraw.
@@ -621,12 +967,22 @@ export interface Interface {
   readonly revoke: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
+  /** The company's own rules alone (managed settings): what they deny holds over every other rule, for every agent. */
+  readonly companyPermission: () => Effect.Effect<PermissionCeiling>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
+  /** The names of the commands whose template a trusted repository wrote, not the user or their company. */
+  readonly repositoryCommands: () => Effect.Effect<ReadonlySet<string>>
   /**
    * The Vector Local policy in effect (Config.local()) as this instance reports it: with a note when the repository's
    * own config has a local block, which never applies.
    */
   readonly localPolicy: () => Effect.Effect<LocalMode.Policy>
+  /**
+   * The settings of any folder as its files say now, loaded or not. Beyond taking over older settings files, as every
+   * load does, this only reads: what a folder's own instance also starts, installs or announces is left to that.
+   * Settings that cannot be used are a defect of this read alone.
+   */
+  readonly settled: (place: Place) => Effect.Effect<Settled>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Config") {}
@@ -635,6 +991,13 @@ export const use = serviceUse(Service)
 
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
+
+/** What each folder from the open one up to the top of the workspace may hold as settings of its own. */
+const FOLDER_SETTINGS = new Set(["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"])
+
+/** The folder the desktop copies a repository to for an agent in a workspace of its own. */
+const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
+
 // How many repository files the ignored budget.run notice remembers having told the user about.
 const IGNORED_BUDGETS_KEPT = 200
 
@@ -665,6 +1028,17 @@ function startsInWorkspace(config: Info) {
   )
 }
 
+// An update reads its file, merges and writes it back, so two at once would lose the first one's change. One waits for
+// the other, across every Config service in this process. What holds the permit cannot be interrupted: a write stopped
+// halfway leaves half a file. A failure gives the permit back, and an update still waiting can be interrupted.
+const globalUpdates = Semaphore.makeUnsafe(1)
+const projectUpdates = Semaphore.makeUnsafe(1)
+const integrationUpdates = Semaphore.makeUnsafe(1)
+const oneAtATime =
+  (updates: Semaphore.Semaphore) =>
+  <A, E, R>(update: Effect.Effect<A, E, R>) =>
+    updates.withPermit(Effect.uninterruptible(update))
+
 function globalConfigFile() {
   const candidates = ["vector.jsonc", "vector.json", "config.json"].map((file) => path.join(Global.Path.config, file))
   for (const file of candidates) {
@@ -673,24 +1047,151 @@ function globalConfigFile() {
   return candidates[0]
 }
 
+const FORMATTING = { insertSpaces: true, tabSize: 2 }
+
 function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
   // A field sent as undefined removes it. Under a key the file does not have yet there is nothing to remove, where
   // jsonc-parser throws instead of doing nothing.
   if (patch === undefined) {
     const root = parseTree(input)
-    if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
+    const block = root && findNodeAtLocation(root, path.slice(0, -1))
+    if (!block) return input
+    // A comma after the only field, which JSONC allows, may not stand alone.
+    const only = block.children?.length === 1 && findNodeAtLocation(root, path)
+    const comma = only ? commaAfter(input, only.offset + only.length) : -1
+    if (input[comma] === ",") return patchJsonc(input.slice(0, comma) + input.slice(comma + 1), patch, path)
   }
   if (!isRecord(patch)) {
-    const edits = modify(input, path, patch, {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-      },
-    })
+    const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
     return applyEdits(input, edits)
   }
+  const root = parseTree(input)
+  const node = root && findNodeAtLocation(root, path)
+  // What holds no keys gives way to a block of them. A permission written as one word ("allow") keeps its meaning, the
+  // word for "*", which is written out first; rules added after it still win, as the engine reads the last match.
+  if (node && node.type !== "object") {
+    const rules = path[0] === "permission" || (/^(agent|mode)$/.test(path[0] ?? "") && path[2] === "permission")
+    const word = rules && node.type === "string"
+    const block = applyEdits(
+      input,
+      modify(input, path, word ? { "*": node.value } : {}, { formattingOptions: FORMATTING }),
+    )
+    return patchJsonc(block, patch, path)
+  }
+  if (!node && path.length > 0 && Object.keys(patch).length === 0)
+    return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
+  // Of a key written twice the last counts and an edit would change the first.
+  const keys = node?.children?.map((item) => item.children?.[0]?.value) ?? []
+  const twice = Object.keys(patch).find((key) => keys.indexOf(key) !== keys.lastIndexOf(key))
+  if (node && twice !== undefined) return patchJsonc(withoutCopy(input, node, twice), patch, path)
+  if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
+    return patchWords(input, patch, path)
 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+}
+
+/** Takes one copy of a key out of its block. The last copy's value counts, in the place of the first. */
+function withoutCopy(input: string, block: Node, key: string) {
+  const items = block.children ?? []
+  const [first, second, ...more] = items.filter((item) => item.children?.[0]?.value === key)
+  const [old, value] = [first!.children![1]!, second!.children![1]!]
+  const end = (node: Node) => node.offset + node.length
+  const next = items[items.indexOf(second!) + 1]
+  const after = commaAfter(input, end(second!))
+  // The last one of its block may have no comma of its own, so the one before it goes.
+  const comma = input[after] === "," ? after : commaAfter(input, end(items.at(-2)!))
+  return applyEdits(input, [
+    ...(more.length > 0
+      ? []
+      : [{ offset: old.offset, length: old.length, content: input.slice(value.offset, end(value)) }]),
+    { offset: second!.offset, length: second!.length, content: "" },
+    {
+      offset: comma,
+      length: 1 + (next ? /^\s*/.exec(input.slice(comma + 1, next.offset))![0].length : 0),
+      content: "",
+    },
+  ])
+}
+
+/**
+ * Takes rules out of the file's permission lists again, each only while it still says what is given. In one pass over
+ * the text: an import of many sites adds thousands.
+ */
+function forgetRules(input: string, permissions: Forgotten): string {
+  return Object.entries(permissions).reduce((text, [permission, said]) => {
+    const root = parseTree(text)
+    const rules = (root && findNodeAtLocation(root, ["permission", permission])?.children) ?? []
+    const given = new Map(Object.entries(said))
+    const gone = rules.map((rule) => given.get(rule.children?.[0]?.value) === rule.children?.[1]?.value)
+    if (!gone.includes(true)) return text
+    const last = rules[gone.lastIndexOf(false)]
+    const end = (rule: (typeof rules)[number]) => rule.offset + rule.length
+    const cuts = rules.flatMap((rule, at) => {
+      if (!gone[at] || !last || rule.offset > last.offset) return []
+      const next = commaAfter(text, end(rule)) + 1
+      return [[rule.offset, next + /^\s*/.exec(text.slice(next, rules[at + 1]!.offset))![0].length] as const]
+    })
+    // What stays has no rule after it now, so its comma goes too. A note between them stays.
+    const after = last ? rules.slice(rules.indexOf(last) + 1) : rules
+    if (after.length > 0) {
+      const from = last ? end(last) : after[0]!.offset
+      const to = end(after.at(-1)!)
+      const comma = last ? commaAfter(text, from) : from - 1
+      const note = text.slice(comma + 1, after[0]!.offset)
+      if (last) cuts.push([comma, comma + 1])
+      const kept = /^\s*\n/.test(text.slice(to)) ? note.trimEnd() : note
+      cuts.push([comma + 1 + (note.trim() ? kept.length : 0), to])
+      // A comma after the last one, which JSONC allows, may not stand alone.
+      const trailing = commaAfter(text, to)
+      if (text[trailing] === ",") cuts.push([trailing, trailing + 1])
+    }
+    const starts = [0, ...cuts.map((cut) => cut[1])]
+    return starts.map((start, at) => text.slice(start, cuts[at]?.[0])).join("")
+  }, input)
+}
+
+// Where the comma after a value is, or what stands in its place, past any comment.
+function commaAfter(text: string, from: number) {
+  const scanner = createScanner(text, true)
+  scanner.setPosition(from)
+  scanner.scan()
+  return scanner.getTokenOffset()
+}
+
+/**
+ * Many keys of one word each, such as the rules of imported sites: hundreds of them, which one by one would each parse
+ * and format the whole file again. What says so already stays, what says something else changes in its place, and the
+ * new ones go in together at the end.
+ */
+function patchWords(input: string, patch: Record<string, unknown>, path: string[]): string {
+  const root = parseTree(input)
+  const object = root && findNodeAtLocation(root, path)
+  const [first, ...others] = Object.entries(patch)
+  // No list yet, or one word where the list goes: it starts with the first, and the rest follow it.
+  if (object?.type !== "object") {
+    const list = modify(input, path, Object.fromEntries([first!]), { formattingOptions: FORMATTING })
+    return patchJsonc(applyEdits(input, list), patch, path)
+  }
+  if (!object.children?.length)
+    return patchJsonc(patchJsonc(input, first![1], [...path, first![0]]), Object.fromEntries(others), path)
+
+  const known = new Map(object.children.map((item) => [item.children?.[0]?.value, item.children?.[1]?.value]))
+  const changed = Object.entries(patch).reduce(
+    (result, [key, value]) =>
+      known.has(key) && known.get(key) !== value ? patchJsonc(result, value, [...path, key]) : result,
+    input,
+  )
+  const added = Object.entries(patch).filter(([key]) => !known.has(key))
+  const last = findNodeAtLocation(parseTree(changed)!, path)!.children!.at(-1)!
+  const at = last.offset + last.length
+  // Each on a line of its own, as the last one is. A list written on one line is laid out again.
+  const line = /\r?\n[ \t]*$/.exec(changed.slice(0, last.offset))?.[0]
+  const text = added
+    .map(([key, value]) => `,${line ?? ""}${JSON.stringify(key)}:${line ? " " : ""}${JSON.stringify(value)}`)
+    .join("")
+  const grown = changed.slice(0, at) + text + changed.slice(at)
+  if (line || !text) return grown
+  return applyEdits(grown, format(grown, { offset: at, length: text.length }, FORMATTING))
 }
 
 function writable(info: Info) {
@@ -1292,6 +1793,80 @@ function heldChanges(
   return changes.includes(LOCAL_OFF) ? [LOCAL_OFF] : changes
 }
 
+/**
+ * Gives a copy of a workspace the approved files that git left out of it, such as Vector's own .vector/.gitignore keeps
+ * out: without them it holds other settings than the approved ones. Only what git ignores in both places is written, so
+ * none of it shows as a change of the agent. Answers with the files it wrote.
+ */
+async function copyIgnored(
+  parent: WorkspaceTrust.Snapshot,
+  child: WorkspaceTrust.Snapshot,
+  ignoredByGit: (directory: string, files: readonly string[]) => Promise<ReadonlySet<string>>,
+) {
+  const missing = WorkspaceTrust.missingFrom(parent, child).filter(
+    (item) => !lstatSync(path.join(child.workspace, item.file), { throwIfNoEntry: false }),
+  )
+  const files = missing.map((item) => item.file)
+  if (files.length === 0 || (await ignoredByGit(parent.workspace, files)).size < files.length) return []
+  const rules = Array.from(
+    new Set(
+      files.flatMap((file) => {
+        const parts = file.split(path.sep)
+        const index = parts.indexOf(".vector")
+        return index < 0 ? [] : [path.join(...parts.slice(0, index + 1), ".gitignore")]
+      }),
+    ),
+  )
+  const ignoredRules = await ignoredByGit(parent.workspace, rules)
+  const written: string[] = []
+  const write = async (file: string, content: Buffer, mode: number) => {
+    const target = path.join(child.workspace, file)
+    if (!FSUtil.writableInside(child.workspace, target)) return
+    await fsNode.mkdir(path.dirname(target), { recursive: true })
+    const made = await fsNode.writeFile(target, content, { flag: "wx", mode }).then(
+      () => true,
+      () => false,
+    )
+    if (made) written.push(target)
+  }
+  for (const file of rules) {
+    const source = path.join(parent.workspace, file)
+    if (ignoredRules.has(file) && FSUtil.writableInside(parent.workspace, source))
+      await write(file, await fsNode.readFile(source), 0o644)
+  }
+  // By the copy's own rules now, which can be older than the repository's.
+  const ignored = await ignoredByGit(child.workspace, files)
+  if (ignored.size === files.length)
+    for (const item of missing)
+      await write(
+        item.file,
+        item.content,
+        LOCAL_CONFIG_FILES.some((name) => name === path.basename(item.file)) ? 0o600 : item.mode & 0o777,
+      )
+  return written
+}
+
+const TaskSource = Schema.fromJsonString(Schema.Struct({ parentDirectory: Schema.String }))
+
+/**
+ * The workspace an isolated task checkout copied its approval from, by the task's own record (task/isolation.ts), or
+ * undefined for any other folder: an older Vector kept a copied approval without saying whose it was.
+ */
+async function taskSource(checkout: string) {
+  const [project, task, ...rest] = path
+    .relative(WorkTree.real(path.join(Global.Path.data, "task-worktree")), checkout)
+    .split(path.sep)
+  if (!project || project === ".." || !task || rest.length > 0) return undefined
+  const record = Schema.decodeUnknownOption(TaskSource)(
+    await fsNode
+      .readFile(path.join(Global.Path.data, "task-isolation", project, task, "record.json"), "utf8")
+      .catch(() => undefined),
+  )
+  if (Option.isNone(record)) return undefined
+  const parent = WorkTree.real(record.value.parentDirectory)
+  return WorkTree.root(parent) ?? parent
+}
+
 function shorterLog(before: number | undefined, after: number | undefined) {
   const from = before ?? EgressLogStore.RETAIN_DAYS
   const to = after ?? EgressLogStore.RETAIN_DAYS
@@ -1715,9 +2290,11 @@ function startLocalWatchers() {
     }, 50)
     timer.current.unref?.()
   }
-  const user = ConfigUserFiles.files().user
-  // The copies of the confirmed block too, so one deleted or garbled while Vector runs is written again at once.
-  const copies = localConfirmedFiles()
+  const files = ConfigUserFiles.files()
+  const user = [...files.user, ...files.shared]
+  // The copies of the confirmed block too, and zero data retention's, so one deleted or garbled while Vector runs is
+  // written again at once.
+  const copies = [...localConfirmedFiles(), ...ZdrState.confirmedFiles()]
   const targets = [
     ...new Set([
       ...user.map((file) => path.dirname(file)),
@@ -1764,6 +2341,7 @@ const layer = Layer.effect(
     // An organization's config is the remote-config source's, so Vector Local decides each read of it.
     const http = EgressHttpClient.make(yield* HttpClient.HttpClient)
     const flock = yield* EffectFlock.Service
+    const git = yield* Git.Service
     // Edits to the files Vector Local reads apply, or are held, while this layer is up.
     yield* Effect.acquireRelease(Effect.sync(watchLocal), (stop) => Effect.sync(stop))
 
@@ -1776,6 +2354,40 @@ const layer = Layer.effect(
       )
 
     const readConfigFile = (filepath: string) => fs.readFileStringSafe(filepath).pipe(Effect.orDie)
+
+    // Folders that open together ask an organization's server once. The answer is not kept for one that opens later: it
+    // goes by what holds then. Every chat and agent waits here, so a server that hangs is given up on.
+    const remoteAnswers = yield* RcMap.make({
+      lookup: (request: { readonly url: string; readonly headers: Record<string, string> }) =>
+        withTransientReadRetry(http)
+          .execute(
+            HttpClientRequest.get(request.url).pipe(
+              HttpClientRequest.acceptJson,
+              HttpClientRequest.setHeaders(request.headers),
+            ),
+          )
+          .pipe(
+            EgressHttpClient.labelled("remote-config"),
+            Effect.flatMap((response) =>
+              response.text.pipe(
+                Effect.map((body) => ({
+                  status: response.status,
+                  contentType: response.headers["content-type"] ?? "",
+                  body,
+                })),
+              ),
+            ),
+            Effect.catch((error) =>
+              error.reason._tag === "TransportError" && error.reason.cause instanceof EgressGuard.EgressBlocked
+                ? Effect.succeed(undefined)
+                : Effect.die(remoteError(request.url, "did not answer", error)),
+            ),
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () => Effect.die(remoteError(request.url, "did not answer")),
+            }),
+          ),
+    })
 
     const fetchRemoteJson = Effect.fnUntraced(function* <S extends Schema.Top>(
       url: string,
@@ -1796,18 +2408,7 @@ const layer = Layer.effect(
         )
         return
       }
-      const response = yield* withTransientReadRetry(http)
-        .execute(
-          HttpClientRequest.get(url).pipe(HttpClientRequest.acceptJson, HttpClientRequest.setHeaders(headers ?? {})),
-        )
-        .pipe(
-          EgressHttpClient.labelled("remote-config"),
-          Effect.catch((error) =>
-            error.reason._tag === "TransportError" && error.reason.cause instanceof EgressGuard.EgressBlocked
-              ? Effect.succeed(undefined)
-              : Effect.die(new Error(`failed to fetch remote config from ${url}: ${String(error)}`)),
-          ),
-        )
+      const response = yield* RcMap.get(remoteAnswers, { url, headers: headers ?? {} }).pipe(Effect.scoped)
       // A hop Vector Local refused as it was sent, such as a redirect to a host it does not allow.
       if (!response) {
         yield* Effect.logWarning(`Vector Local blocked a request for the organization config at ${url}.`)
@@ -1820,17 +2421,13 @@ const layer = Layer.effect(
         return
       }
       if (response.status < 200 || response.status >= 300)
-        return yield* Effect.die(new Error(`Remote config at ${url} returned HTTP ${response.status}`))
-      const body = yield* response.text.pipe(
-        Effect.catch((error) => Effect.die(new Error(`failed to read remote config from ${url}: ${String(error)}`))),
-      )
+        return yield* Effect.die(remoteError(url, `answered with an error (HTTP ${response.status})`))
       // An auth proxy can answer with an HTML login page at HTTP 200 (passes filterStatusOk); treat it as a re-auth error, not a decode failure.
-      const contentType = (response.headers["content-type"] ?? "").toLowerCase()
-      if (contentType.includes("html") || /^\s*<!doctype|^\s*<html/i.test(body)) {
+      if (response.contentType.toLowerCase().includes("html") || /^\s*<!doctype|^\s*<html/i.test(response.body)) {
         return yield* Effect.die(new RemoteAuthError({ url: loginOrigin, remote: url }))
       }
-      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
-        Effect.catch((error) => Effect.die(new Error(`failed to decode remote config from ${url}: ${String(error)}`))),
+      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(response.body).pipe(
+        Effect.catch((error) => Effect.die(remoteError(url, "sent something other than settings", error))),
       )
     })
 
@@ -2022,8 +2619,9 @@ const layer = Layer.effect(
       }
     })
 
+    // Without a project this is settled()'s read, which starts nothing and tells nobody anything.
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
-      function* (current: InstanceContext) {
+      function* (current: Place, project?: InstanceContext["project"]) {
         const resolved = yield* flags.experimentalConnect
           ? Effect.tryPromise({
               try: () => ConfigPaths.canonicalScope(current),
@@ -2084,6 +2682,9 @@ const layer = Layer.effect(
         const writeRoot = (dir: string) =>
           parentDirectories.includes(dir) ? path.dirname(dir) : projectContains(dir) ? trustWorkspace : dir
         const prepareProjectFile = Effect.fnUntraced(function* (filepath: string) {
+          // An agent's copy has the approval of its repository only while their settings are the same, and what is
+          // written there counts as a change of the agent.
+          if (AGENT_COPY.test(trustWorkspace)) return
           // This runs before any trust decision, and writing follows links: a project's vector.json linked, or
           // hard-linked, to ../../.codex/config.toml would turn that file into JSON. Only a plain file really inside
           // the workspace is rewritten.
@@ -2129,7 +2730,7 @@ const layer = Layer.effect(
         const existingStoredTrust = yield* Effect.promise(() =>
           WorkspaceTrust.status(Global.Path.state, existingTrustSnapshot),
         )
-        if (!snapshotFailure && !existingStoredTrust.trusted) {
+        if (project && !snapshotFailure && !existingStoredTrust.trusted) {
           yield* Effect.forEach(
             new Set([
               ...projectFiles,
@@ -2147,7 +2748,9 @@ const layer = Layer.effect(
             ? existingTrustSnapshot
             : yield* Effect.promise(captureTrustSnapshot)
         const storedTrust = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, trustSnapshot))
-        const trusted = !Flag.VECTOR_PURE && storedTrust.trusted
+        const approval = yield* Effect.promise(() => WorkspaceTrust.approvalID(Global.Path.state, trustSnapshot))
+        const approved = storedTrust.trusted
+        const trusted = !Flag.VECTOR_PURE && approved
         if (!trusted && !Flag.VECTOR_PURE && WorkspaceTrust.hasInputs(trustSnapshot)) {
           yield* Effect.logWarning("ignoring project config until the workspace is trusted", {
             workspace: trustWorkspace,
@@ -2220,11 +2823,27 @@ const layer = Layer.effect(
         })
 
         // The user's own sources merged alone, and whether a trusted project granted any permission over them.
-        let userPermissions: Pick<Info, "permission" | "tools" | "agent"> = {}
+        let userPermissions: Info = {}
+        // The rules in the person's own files alone, without an organization's or the company's.
+        let personRules: Info = {}
+        // The company's rules alone.
+        let companyRules: Info = {}
+        // The repository's rules alone, and those of the person's files that are read after its first one.
+        let repositoryRules: Info = {}
+        const repositoryFiles: Info[] = []
+        let laterRules: Info = {}
         // The user's own and the company's research block merged alone: a repository's avoid list joins the merged
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
         let projectGrants = false
+        // The servers the repository's own files name, whoever else names them.
+        const repositoryMcp = new Set<string>()
+        // Commands whose template last came from the repository; one from the user's own config takes the name back.
+        const repositoryCommands = new Set<string>()
+        const claimCommands = (commands: Info["command"], repository: boolean) =>
+          Object.entries(commands ?? {})
+            .filter(([, command]) => command.template !== undefined)
+            .forEach(([name]) => (repository ? repositoryCommands.add(name) : repositoryCommands.delete(name)))
         // Repository files whose budget.run or subagent spend limits were dropped, for the notice once loading ends.
         const ignoredRunBudgets: { source: string; keys: string[] }[] = []
 
@@ -2246,10 +2865,33 @@ const layer = Layer.effect(
         // left out here, so the company's lists replace the user's and the repository's instead of adding to them.
         const locked = lockedKeys().filter((key) => key !== "local")
         const companyFiles = new Set(managed.files)
+        const sources: Source[] = []
+        const addRules = (config: Info, owner: Source["owner"], later = true) => {
+          if (owner === "company") {
+            companyRules = companyRulesOf(companyRules, config)
+            return
+          }
+          if (owner === "repository") {
+            repositoryRules = mergeSource(repositoryRules, rulesOf(config), owner, {})
+            if (config.permission || config.agent || config.mode) repositoryFiles.push(rulesOf(config))
+            return
+          }
+          if (later && Object.keys(repositoryRules).length > 0)
+            laterRules = mergeSource(laterRules, rulesOf(config), "repository", {})
+          userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
+          if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
+        }
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
           const scope = kind ?? (projectContains(source) ? "local" : "global")
           const projectSource = scope === "local" && source !== "VECTOR_CONFIG_CONTENT"
+          const owner = companyFiles.has(source)
+            ? "company"
+            : /^https?:/.test(source)
+              ? "organization"
+              : projectSource
+                ? "repository"
+                : "user"
           const values = input as Record<string, unknown>
           const kept = companyFiles.has(source) ? [] : locked.filter((key) => values[key] !== undefined)
           const dropped = [
@@ -2263,17 +2905,17 @@ const layer = Layer.effect(
           const spendKeys = projectSource ? ignoredSpendKeys(next) : []
           if (spendKeys.length) ignoredRunBudgets.push({ source, keys: spendKeys })
           const safe = projectSource ? projectExecutableConfig(next, trusted, result) : next
+          if (projectSource) Object.keys(safe.mcp ?? {}).forEach((name) => repositoryMcp.add(name))
           if (projectSource) projectGrants ||= grantsPermission(safe)
-          // Only the keys a source sets: merging an undefined key would erase what an earlier user source declared,
-          // as an empty integration store loaded after the project would.
-          else
-            userPermissions = mergeConfigConcatArrays(userPermissions, {
-              ...(safe.permission && { permission: safe.permission }),
-              ...(safe.tools && { tools: safe.tools }),
-              ...(safe.agent && { agent: safe.agent }),
-            })
+          result =
+            owner === "company"
+              ? mergeConfigConcatArrays(result, withoutRules(safe))
+              : mergeSource(result, safe, owner, userPermissions)
+          // Until it is trusted a repository makes no agent and changes none, but what it refuses one holds.
+          addRules(projectSource && !trusted ? { ...safe, ...agentRefusals(next) } : safe, owner)
+          sources.push({ source, owner, info: safe })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
-          result = mergeConfigConcatArrays(result, safe)
+          claimCommands(safe.command, projectSource)
           if (projectSource && input.local !== undefined) repositoryLocal = true
           const ignored =
             input.local === undefined || localSources.has(source)
@@ -2316,9 +2958,7 @@ const layer = Layer.effect(
                   if (data === undefined) return undefined
                   if (isRecord(data) && isRecord(data.config)) return data.config
                   if (isRecord(data)) return data
-                  return yield* Effect.die(
-                    new Error(`failed to decode remote config from ${remote.url}: expected object`),
-                  )
+                  return yield* Effect.die(remoteError(remote.url, "sent something other than settings"))
                 })
               : {}
             if (!fetchedConfig) continue
@@ -2349,7 +2989,7 @@ const layer = Layer.effect(
           yield* merge(source, next, "global")
         }
 
-        const global = Object.keys(authEnv).length ? yield* loadGlobal(authEnv) : yield* getGlobal()
+        const global = Object.keys(authEnv).length || !project ? yield* loadGlobal(authEnv) : yield* getGlobal()
         yield* merge(Global.Path.config, global, "global")
 
         if (agentConfig) {
@@ -2414,14 +3054,14 @@ const layer = Layer.effect(
             (yield* Effect.forEach(["plugin", "plugins", "tool", "tools"], (name) =>
               fs.isDir(path.join(runtimeDir, name)),
             )).some(Boolean)
-          if (runtimeFiles) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
+          if (runtimeFiles && project) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
 
           // A folder's commands, agents and plugins are its config too, so a company lock on them leaves them out.
-          if (!locked.includes("command"))
-            result.command = mergeDeep(
-              result.command ?? {},
-              yield* Effect.promise(() => ConfigCommand.load(runtimeDir, PromptTrust.allowed)),
-            )
+          if (!locked.includes("command")) {
+            const commands = yield* Effect.promise(() => ConfigCommand.load(runtimeDir, PromptTrust.allowed))
+            result.command = mergeDeep(result.command ?? {}, commands)
+            claimCommands(commands, local)
+          }
           const agents = mergeDeep(
             locked.includes("agent")
               ? {}
@@ -2430,9 +3070,10 @@ const layer = Layer.effect(
               ? {}
               : yield* Effect.promise(() => ConfigAgent.loadMode(runtimeDir, PromptTrust.allowed)),
           )
+          result = mergeSource(result, { agent: agents }, local ? "repository" : "user", userPermissions)
           if (local) projectGrants ||= grantsPermission({ agent: agents })
-          else userPermissions = mergeConfigConcatArrays(userPermissions, { agent: agents })
-          result.agent = mergeDeep(result.agent ?? {}, agents)
+          // The person's own folder is read here, but its files come before the repository's.
+          addRules({ agent: agents }, local ? "repository" : "user", dir !== Global.Path.config)
           // Auto-discovered plugins under `.vector/plugin(s)` are already local files, so ConfigPlugin.load
           // returns normalized Specs and we only need to attach origin metadata here.
           if (!locked.includes("plugin"))
@@ -2442,10 +3083,14 @@ const layer = Layer.effect(
             )
         }
 
-        if (!Flag.VECTOR_DISABLE_PROJECT_CONFIG) {
-          const store = integrationStore(workspace)
-          yield* merge(store, yield* loadFile(store, authEnv), "global")
-        }
+        const store = integrationStore(workspace)
+        const integrations = Flag.VECTOR_DISABLE_PROJECT_CONFIG ? {} : yield* loadFile(store, authEnv)
+        yield* merge(store, integrations, "global")
+        // Saving a repository's server again in the app does not make its program the user's.
+        const ownMcp = mergeDeep(
+          global.mcp ?? {},
+          pickBy(integrations.mcp ?? {}, (entry, name) => !("type" in entry) || !repositoryMcp.has(name)),
+        )
 
         if (Flag.VECTOR_CONFIG_CONTENT) {
           const source = "VECTOR_CONFIG_CONTENT"
@@ -2481,35 +3126,125 @@ const layer = Layer.effect(
             dir: path.dirname(policy.source),
             source: policy.source,
           })
-          userPermissions = mergeConfigConcatArrays(userPermissions, {
-            ...(next.permission && { permission: next.permission }),
-            ...(next.tools && { tools: next.tools }),
-            ...(next.agent && { agent: next.agent }),
-          })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
-          result = mergeConfigConcatArrays(result, omit(next, ["local", ...userOnly]))
+          result = mergeConfigConcatArrays(result, withoutRules(omit(next, ["local", ...userOnly])))
+          addRules(next, "company")
+          sources.push({ source: policy.source, owner: "company", info: next })
+          claimCommands(next.command, false)
         }
 
-        for (const [name, mode] of Object.entries(result.mode ?? {})) {
-          result.agent = mergeDeep(result.agent ?? {}, {
-            [name]: {
-              ...mode,
-              mode: "primary" as const,
-            },
-          })
-        }
+        result = nestedRules(result, repositoryFiles, userPermissions)
+        repositoryRules = nestedRules(repositoryRules, repositoryFiles, {})
+
+        // What the settings come to without the repository's and the company's.
+        const outsideAgents = mapValues(
+          agentsWithModes(userPermissions, personRules, userPermissions),
+          (agent) => agent?.permission ?? {},
+        )
+        // An untrusted repository only refuses, and its words stay behind.
+        const placed = (rules: ConfigPermissionV1.Info, outside: ConfigPermissionV1.Info) =>
+          trusted ? widerFirst(inOrder(rules, outside), outside) : inOrder(rules, outside)
+        result.agent = mapValues(agentsWithModes(result, personRules, userPermissions), (agent, name) =>
+          agent?.permission
+            ? { ...agent, permission: holdMode(placed(agent.permission, outsideAgents[name] ?? {}), result, name) }
+            : agent,
+        ) as Info["agent"]
 
         if (Flag.VECTOR_PERMISSION && !locked.includes("permission")) {
           try {
-            const permission = JSON.parse(Flag.VECTOR_PERMISSION)
-            result.permission = mergeDeep(result.permission ?? {}, permission)
-            userPermissions.permission = mergeDeep(userPermissions.permission ?? {}, permission)
+            // The person's own, as a file of theirs is.
+            const permission: ConfigPermissionV1.Info | null = JSON.parse(Flag.VECTOR_PERMISSION)
+            if (!isRecord(permission))
+              yield* Effect.logWarning('VECTOR_PERMISSION is no set of rules, such as {"*":"deny"}, skipping')
+            if (isRecord(permission)) {
+              result = mergeSource(result, { permission }, "user", userPermissions)
+              addRules({ permission }, "user")
+            }
           } catch (err) {
             yield* Effect.logWarning("VECTOR_PERMISSION contains invalid JSON, skipping", { err })
           }
         }
 
-        if (result.tools) result.permission = mergeDeep(toolPermissions(result.tools), result.permission ?? {})
+        const outsidePermission = permissionWithTools(userPermissions, personRules, userPermissions)
+        if (result.tools || result.permission)
+          result.permission = placed(permissionWithTools(result, personRules, userPermissions), outsidePermission)
+
+        // The company's rules go over all others once those stand, for every agent and for one.
+        const alone = rulesAlone(companyRules, {})
+        const company = { ...alone, agent: pickBy(alone.agent, (rules) => Object.keys(rules).length > 0) }
+        if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
+        if (Object.keys(company.permission).length > 0)
+          result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
+        // What a trusted repository allows one agent leaves the company's questions for every agent.
+        const theirs = trusted && projectGrants ? rulesAlone(repositoryRules, {}).agent : {}
+        result.agent = {
+          ...result.agent,
+          ...mapValues(
+            pickBy(theirs, (rules) => Object.keys(rules).length > 0),
+            (rules, name) => ({
+              ...result.agent?.[name],
+              permission: ConfigCompanyRules.asked(
+                result.agent?.[name]?.permission ?? {},
+                rules,
+                company.permission,
+                outsideAgents[name] ?? {},
+              ),
+            }),
+          ),
+        }
+        result.agent = {
+          ...result.agent,
+          ...mapValues(company.agent, (rules, name) => ({
+            ...result.agent?.[name],
+            permission: ConfigCompanyRules.over(result.agent?.[name]?.permission ?? {}, rules),
+          })),
+        }
+
+        // What holds again behind all of these (permissionCeiling): over what a trusted repository allows, the person's
+        // rules from their first refusal on. And over any later rule what the repository and the person refuse.
+        const ceiling = () => {
+          const grants = trusted && projectGrants
+          const single = Object.keys(company.agent).length > 0
+          if (!grants && !single && Object.keys(repositoryRules).length === 0) return
+          const permission = result.permission ?? {}
+          const every = grants
+            ? ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission, outsidePermission)
+            : {}
+          const first = Object.keys(every).length === 0
+          const again = (own: ConfigPermissionV1.Info, name: string) =>
+            ConfigCompanyRules.ceiling(
+              holdMode(first ? fromRefusal(own) : own, userPermissions, name, first),
+              company.agent[name] ?? {},
+              own,
+              every,
+            )
+          const person = rulesAlone(userPermissions, personRules)
+          const repository = rulesAlone(repositoryRules, {})
+          const later = rulesAlone(laterRules, {})
+          const owners = (name?: string) => {
+            const of = (owner: typeof person) => [
+              owner.permission,
+              ...(name === undefined ? [] : [owner.agent[name] ?? {}]),
+            ]
+            // The person's rules from their first refusal on have what they refuse. Else only a company's for one agent
+            // could lift it.
+            return [...(grants || !single ? [] : [{ rules: of(person) }]), { rules: of(repository), later: of(later) }]
+          }
+          return {
+            permission: ConfigCompanyRules.held([permission, every], owners()),
+            agent: pickBy(
+              mapValues({ ...repository.agent, ...result.agent }, (_, name) => {
+                // One without rules of its own is held by those for every agent.
+                const own = result.agent?.[name]?.permission ?? {}
+                const named = { ...own, ...repository.agent[name] }
+                if (Object.keys(named).length === 0) return {}
+                const back = grants ? again(outsideAgents[name] ?? {}, name) : {}
+                return ConfigCompanyRules.held([permission, own, every, back], owners(name), named)
+              }),
+              (rules) => Object.keys(rules).length > 0,
+            ),
+          }
+        }
 
         if (!result.username) {
           try {
@@ -2531,12 +3266,13 @@ const layer = Layer.effect(
           result.compaction = { ...result.compaction, prune: false }
         }
 
-        if (!InstallationLocal && result.plugin?.length) {
+        if (project && !InstallationLocal && result.plugin?.length) {
           deps.push(yield* dependencies.prepare().pipe(Effect.forkDetach))
         }
 
-        if (ignoredRunBudgets.length) yield* noticeIgnoredRunBudgets(workspace, ctx.project.id, ignoredRunBudgets)
-        announceHeldLocal()
+        if (project && ignoredRunBudgets.length)
+          yield* noticeIgnoredRunBudgets(workspace, project.id, ignoredRunBudgets)
+        if (project) announceHeldLocal()
 
         const settings = WorkspaceTrust.hasInputs(trustSnapshot)
         const desktop = Flag.VECTOR_CLIENT === "desktop"
@@ -2544,7 +3280,7 @@ const layer = Layer.effect(
         // formatters and MCP servers, would vanish or change with no explanation. The desktop app asks once about a
         // repository's own settings and remembers "Not now", so repeating it on every load would undo that answer;
         // it never asks about a repository without settings, where only the user's tools are held back.
-        if (!trusted && !Flag.VECTOR_PURE && (settings ? !desktop : startsInWorkspace(result))) {
+        if (project && !trusted && !Flag.VECTOR_PURE && (settings ? !desktop : startsInWorkspace(result))) {
           const held = settings
             ? "Vector is not loading this repository's vector.json or .vector settings until you trust it, and keeps your language servers, formatters and MCP servers out of it."
             : "Vector keeps your language servers, formatters and MCP servers out of this repository until you trust it."
@@ -2596,10 +3332,12 @@ const layer = Layer.effect(
           ctx,
         )
         yield* PromptTrust.record(prompts)
-        yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
+        if (project) yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
 
         return {
-          config: result,
+          // A copy of its own: a plugin's config hook changes this one in place, and the merges above share objects with
+          // the user's settings, which every other folder reads and Manual trusts as the person's own rules.
+          config: structuredClone(result),
           repositoryLocal,
           directories,
           loaded,
@@ -2612,22 +3350,19 @@ const layer = Layer.effect(
           trustInputs,
           trustInputWorkspace: trustWorkspace,
           trusted,
+          approved,
+          approval,
+          approvedFiles: { workspace: trustSnapshot.workspace, fingerprint: trustSnapshot.fingerprint },
           trustedSnapshot,
-          ceiling:
-            trusted && projectGrants
-              ? {
-                  permission: mergeDeep(toolPermissions(userPermissions.tools ?? {}), userPermissions.permission ?? {}),
-                  agent: Object.fromEntries(
-                    Object.entries(userPermissions.agent ?? {}).flatMap(([name, agent]) =>
-                      agent?.permission ? [[name, agent.permission]] : [],
-                    ),
-                  ),
-                }
-              : undefined,
+          ceiling: ceiling(),
+          company,
           research: {
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
           },
+          ownMcp,
+          repositoryCommands,
+          sources,
         }
       },
       Effect.provideService(FSUtil.Service, fs),
@@ -2636,9 +3371,13 @@ const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Config.state")(function* (ctx) {
-        return yield* loadInstanceState(ctx).pipe(Effect.orDie)
+        return yield* loadInstanceState(ctx, ctx.project).pipe(Effect.orDie)
       }),
     )
+
+    const settled = Effect.fn("Config.settled")(function* (place: Place) {
+      return yield* loadInstanceState(place).pipe(Effect.orDie)
+    })
 
     const get = Effect.fn("Config.get")(function* () {
       return yield* InstanceState.use(state, (s) => s.config)
@@ -2662,6 +3401,14 @@ const layer = Layer.effect(
       return yield* InstanceState.use(state, (s) => s.ceiling)
     })
 
+    const companyPermission = Effect.fn("Config.companyPermission")(function* () {
+      return yield* InstanceState.use(state, (s) => s.company)
+    })
+
+    const repositoryCommandNames = Effect.fn("Config.repositoryCommands")(function* () {
+      return yield* InstanceState.use(state, (s) => s.repositoryCommands)
+    })
+
     const researchDomains = Effect.fn("Config.researchDomains")(function* () {
       return yield* InstanceState.use(state, (s) => s.research)
     })
@@ -2679,48 +3426,98 @@ const layer = Layer.effect(
       )
     })
 
+    const reread = Effect.fnUntraced(function* (s: State) {
+      const directory = Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : yield* InstanceState.directory
+      return yield* Effect.promise(() =>
+        WorkspaceTrust.reread({ workspace: s.trustInputWorkspace, inputs: s.trustInputs, directory }),
+      )
+    })
+
     const trust = Effect.fn("Config.trust")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(async () => {
-          const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
-          return {
-            ...status,
-            // An approval applies once the folder reloads, which waits for the work running there: until then the
-            // settings it loaded without trust stay ignored, though they are now trusted.
-            ignored:
-              (!status.trusted || !s.trusted) &&
-              !Flag.VECTOR_PURE &&
-              (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
-            settings: WorkspaceTrust.hasInputs(s.trust),
-            // Not when the workspace's approval is of other files, as when another folder of it approved what it
-            // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-            revoked: s.trusted && !(await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
+        Effect.gen(function* () {
+          // Settings changed since the folder opened, by a pull or an editor, are the ones a new agent's copy gets, so
+          // the approval has to cover those. The folder itself keeps what it loaded. Settings that were reported as not
+          // approved stay the ones reported, or an approval of what somebody was shown could cover what came after it.
+          const known = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, s.trust))
+          const now = WorkspaceTrust.unavailableReason(s.trust) === undefined ? yield* reread(s) : undefined
+          if (now && now.trust.fingerprint !== s.trust.fingerprint) {
+            const approved = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, now.trust))
+            // With none on either side there is nothing an answer could be about.
+            const none = !WorkspaceTrust.hasInputs(s.trust) || !WorkspaceTrust.hasInputs(now.trust)
+            if (known.trusted || approved.trusted || none) {
+              s.trust = now.trust
+              s.trustInputs = now.inputs
+            }
           }
+          return yield* Effect.promise(() => trustStatus(s))
         }),
       )
     })
 
-    const approve = Effect.fn("Config.approve")(function* () {
+    const approvalStands = (s: State) =>
+      WorkspaceTrust.approvalStands(Global.Path.state, { trust: s.approvedFiles, approval: s.approval })
+
+    const running = Effect.fn("Config.running")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        Effect.promise(async () => ({
+          trusted: s.approved && (await approvalStands(s)),
+          settings: WorkspaceTrust.hasInputs(s.trust),
+        })),
+      )
+    })
+
+    const settingsNow = Effect.fn("Config.settingsNow")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        WorkspaceTrust.hasInputs(s.trust)
+          ? Effect.succeed(true)
+          : reread(s).pipe(Effect.map((now) => now !== undefined && WorkspaceTrust.hasInputs(now.trust))),
+      )
+    })
+
+    const trustStatus = async (s: State) => {
+      const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
+      const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
+      return {
+        ...status,
+        changed: !status.trusted && approval,
+        // An approval applies once the folder reloads, which waits for the work running there: until then the
+        // approved ones stay ignored, for none or for the ones approved before them.
+        ignored:
+          (!status.trusted || s.trustedSnapshot?.fingerprint !== s.trust.fingerprint) &&
+          !Flag.VECTOR_PURE &&
+          (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
+        settings: WorkspaceTrust.hasInputs(s.trust),
+        // Not when the approval is of other files now, as when another folder of the workspace approved what it read
+        // later: nobody withdrew anything there, and the folder keeps what it loaded. Nor when the files are approved
+        // again, which reloads the folder as it is.
+        revoked: s.trusted && !status.trusted && !(await approvalStands(s)),
+      }
+    }
+
+    const approve = Effect.fn("Config.approve")(function* (asked?: string) {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(async () => {
+        Effect.gen(function* () {
           // What gets approved is what the folder last reported, and only while it is still what is on disk: the next
           // load reads the files as they are now, so approving older ones reported trust for settings that stayed
           // ignored. A refusal reports the files as they are now instead, and an approval after it covers those: the
           // folder keeps its loaded settings until it reloads, which waits for the work running there, and until then
           // every approval would be refused again.
           if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
-            const current = await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).catch(() => undefined)
-            if (current?.fingerprint !== s.trust.fingerprint) {
-              if (!current) return false
-              s.trust = current
+            const current = yield* reread(s)
+            if (!current) return false
+            const reported = s.trust.fingerprint
+            s.trust = current.trust
+            s.trustInputs = current.inputs
+            if (current.trust.fingerprint !== (asked ?? reported)) {
               // Files approved before as they are now, such as a trusted branch checked out again, need no approval but
               // still the reload that loads them: the status now says trusted, so no client offers another approval.
-              return (await WorkspaceTrust.status(Global.Path.state, current)).trusted
+              return (yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, current.trust))).trusted
             }
           }
-          await WorkspaceTrust.approve(Global.Path.state, s.trust)
+          yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, s.trust))
           return true
         }),
       )
@@ -2728,17 +3525,40 @@ const layer = Layer.effect(
 
     const revoke = Effect.fn("Config.revoke")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, s.trust.workspace)),
+        Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, s.trust.workspace, taskSource)),
+      )
+    })
+
+    // Which of these files, by their path in the folder, git keeps out of its work tree there: ignored, and not tracked.
+    const ignoredByGit = Effect.fnUntraced(function* (directory: string, files: readonly string[]) {
+      if (files.length === 0) return new Set<string>()
+      const result = yield* git.run(["check-ignore", "-z", "--stdin"], {
+        cwd: directory,
+        // A name that starts with a colon would be a pattern.
+        stdin: Stream.make(
+          new TextEncoder().encode(files.map((file) => `./${file.split(path.sep).join("/")}\0`).join("")),
+        ),
+      })
+      if (result.exitCode !== 0 || result.truncated) return new Set<string>()
+      return new Set(
+        result
+          .text()
+          .split("\0")
+          .filter(Boolean)
+          .map((file) => path.normalize(file)),
       )
     })
 
     const inheritTrust = Effect.fn("Config.inheritTrust")(function* (directory: string) {
+      const run = Effect.runPromiseWith(yield* Effect.context())
+      const ignored = (folder: string, files: readonly string[]) => run(ignoredByGit(folder, files))
+      const opened = (yield* InstanceState.context).directory
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.tryPromise({
           try: async () => {
-            if (!s.trusted || Flag.VECTOR_PURE) return false
+            if (Flag.VECTOR_PURE) return false
             // loaded() omits TUI settings and declined inputs; inheritance must compare the exact capture inputs.
-            const inputs = s.trustInputs.map((input) => {
+            const rebase = (input: string) => {
               if (FSUtil.contains(s.trustInputWorkspace, input)) {
                 return path.join(directory, path.relative(s.trustInputWorkspace, input))
               }
@@ -2746,9 +3566,30 @@ const layer = Layer.effect(
                 return path.join(directory, path.relative(s.trust.workspace, input))
               }
               return input
-            })
-            const child = await WorkspaceTrust.snapshot(directory, inputs)
-            return WorkspaceTrust.inherit(Global.Path.state, s.trust, child)
+            }
+            const inputs = s.trustInputs.map(rebase)
+            // The copy is opened at its top, which reads no settings of the folders between it and the open one.
+            const top = s.trustInputs
+              .filter((input) => {
+                const folder = path.dirname(input)
+                return !(
+                  FOLDER_SETTINGS.has(path.basename(input)) &&
+                  folder !== s.trustInputWorkspace &&
+                  FSUtil.contains(s.trustInputWorkspace, folder) &&
+                  FSUtil.contains(folder, opened)
+                )
+              })
+              .map(rebase)
+            // Or the ones approved since, which the folder loads once its own work ends. Either has to have the approval.
+            for (const parent of [s.trustedSnapshot, s.trust]) {
+              if (!parent || !(await WorkspaceTrust.status(Global.Path.state, parent)).trusted) continue
+              const added = await copyIgnored(parent, await WorkspaceTrust.snapshot(directory, inputs), ignored)
+              const child = await WorkspaceTrust.snapshot(directory, inputs)
+              const read = top.length === inputs.length ? child : await WorkspaceTrust.snapshot(directory, top)
+              if (await WorkspaceTrust.inherit(Global.Path.state, parent, child, read)) return true
+              await Promise.all(added.map((file) => fsNode.rm(file, { force: true })))
+            }
+            return false
           },
           catch: (cause) => cause,
         }).pipe(Effect.orElseSucceed(() => false)),
@@ -2783,7 +3624,7 @@ const layer = Layer.effect(
       // merge replaces wholesale.
       const patch = Redaction.restore(writable(config), yield* storedFile(file))
       yield* fs.writeFileString(file, JSON.stringify(mergeDeep(writable(existing), patch), null, 2)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(projectUpdates))
 
     const invalidate = Effect.fn("Config.invalidate")(function* () {
       yield* invalidateGlobal
@@ -2811,7 +3652,7 @@ const layer = Layer.effect(
       if (!FSUtil.writableInside(path.dirname(file), file))
         return yield* Effect.die(new Error(`Cannot save the integration to ${file}: it is a link or not a plain file.`))
       yield* fs.writeWithDirs(file, applyEdits(before, edits)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(integrationUpdates))
 
     // The MCP entry as the config files hold it, merged in load order. get() has
     // {env:...} and {file:...} references resolved; writing that back would put the
@@ -2850,6 +3691,10 @@ const layer = Layer.effect(
       return entries.filter(isRecord).reduce<Record<string, unknown>>((merged, entry) => mergeDeep(merged, entry), {})
     })
 
+    const ownMcp = Effect.fn("Config.ownMcp")(function* () {
+      return yield* InstanceState.use(state, (s) => s.ownMcp)
+    })
+
     const removeMcpLocal = Effect.fn("Config.removeMcpLocal")(function* (name: string) {
       const ctx = yield* InstanceState.context
       const root = ctx.worktree === "/" ? ctx.directory : ctx.worktree
@@ -2871,30 +3716,19 @@ const layer = Layer.effect(
         if (!edits.length) continue
         yield* fs.writeFileString(file, applyEdits(before, edits)).pipe(Effect.orDie)
       }
-    })
+    }, oneAtATime(integrationUpdates))
 
-    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
-      yield* importSettings(Global.Path.config)
+    const saveGlobal = Effect.fnUntraced(function* (config: Info, forget: Forgotten = {}) {
       const file = globalConfigFile()
       const original = (yield* readConfigFile(file)) ?? "{}"
-      const before = ConfigSchema.rewrite(original)
+      const before = forgetRules(ConfigSchema.rewrite(original), forget)
       const patch = Redaction.restore(writableGlobal(config), yield* storedFile(file))
 
-      let next: Info
-      let changed: boolean
-      if (!file.endsWith(".jsonc")) {
-        const existing = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(before, file), file)
-        const merged = mergeDeep(writable(existing), patch)
-        const serialized = JSON.stringify(merged, null, 2)
-        changed = serialized !== original
-        if (changed) yield* fs.writeFileString(file, serialized).pipe(Effect.orDie)
-        next = merged
-      } else {
-        const updated = patchJsonc(before, patch)
-        next = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(updated, file), file)
-        changed = updated !== original
-        if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
-      }
+      // Both spellings may hold comments, so what the update does not name stays as the person wrote it.
+      const updated = patchJsonc(before, patch)
+      const next = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(updated, file), file)
+      const changed = updated !== original
+      if (changed) yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
 
       if (changed) yield* invalidate()
       // What an update tightens in Vector Local applies now, and what it loosens is held for the owner, as by hand.
@@ -2902,6 +3736,12 @@ const layer = Layer.effect(
       // So does zero data retention: a change that tightens it applies now, and one that loosens it waits.
       if (changed) ZdrState.refresh()
       return { info: next, changed }
+    }, oneAtATime(globalUpdates))
+
+    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info, forget?: Forgotten) {
+      // Before the permit: the import waits for a lock other processes also take.
+      yield* importSettings(Global.Path.config)
+      return yield* saveGlobal(config, forget)
     })
 
     return Service.of({
@@ -2913,6 +3753,7 @@ const layer = Layer.effect(
       updateMcpLocal,
       removeMcpLocal,
       storedMcp,
+      ownMcp,
       invalidate,
       directories,
       loaded,
@@ -2922,9 +3763,14 @@ const layer = Layer.effect(
       approve,
       revoke,
       inheritTrust,
+      running,
+      settingsNow,
       permissionCeiling,
+      companyPermission,
       researchDomains,
+      repositoryCommands: repositoryCommandNames,
       localPolicy,
+      settled,
     })
   }),
 )
@@ -2941,6 +3787,7 @@ export const node = LayerNode.make({
     RuntimeFlags.node,
     httpClient,
     EffectFlock.node,
+    Git.node,
   ],
 })
 

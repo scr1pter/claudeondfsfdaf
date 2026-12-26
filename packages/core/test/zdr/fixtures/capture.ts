@@ -10,11 +10,14 @@
 
 import path from "node:path"
 import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock"
+import { createBedrockMantle } from "@ai-sdk/amazon-bedrock/mantle"
+import { createAzure } from "@ai-sdk/azure"
 import { createCerebras } from "@ai-sdk/cerebras"
 import { createCohere } from "@ai-sdk/cohere"
 import { createDeepInfra } from "@ai-sdk/deepinfra"
 import { createGroq } from "@ai-sdk/groq"
 import { createMistral } from "@ai-sdk/mistral"
+import { createOpenAI } from "@ai-sdk/openai"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Prompt } from "@ai-sdk/provider"
 import { createTogetherAI } from "@ai-sdk/togetherai"
@@ -23,6 +26,8 @@ import type { ZdrBody } from "@vectordevai/core/zdr/body"
 
 export type Fixture = {
   sdk: string
+  // What tells an SDK's second fixture from its first: another model, or the other API it sends.
+  variant?: string
   format: ZdrBody.Format
   model: string
   requests: { call: Call; path: string; body: Record<string, unknown> }[]
@@ -30,6 +35,7 @@ export type Fixture = {
 type Call = "turn" | "required" | "object" | "title"
 type SDK = {
   sdk: string
+  variant?: string
   format: ZdrBody.Format
   model: string
   // The path the SDK's own base URL has, so the request's path is the one it sends there.
@@ -43,6 +49,15 @@ type SDK = {
 
 export const DIRECTORY = import.meta.dir
 const KEY = "fixture-key"
+// What the engine sets for a GPT-5 or later turn on OpenAI's Responses API (transform.ts options and variants).
+const REASONING = {
+  store: false,
+  promptCacheKey: "ses_fixture",
+  reasoningEffort: "medium",
+  reasoningSummary: "auto",
+  include: ["reasoning.encrypted_content"],
+  forceReasoning: true,
+}
 
 export const SDKS: readonly SDK[] = [
   {
@@ -78,6 +93,64 @@ export const SDKS: readonly SDK[] = [
     base: "/v1",
     create: (baseURL) => createDeepInfra({ baseURL, apiKey: KEY })("meta-llama/Llama-3.3-70B-Instruct"),
     options: { deepinfra: { reasoningEffort: "medium" } },
+  },
+  {
+    sdk: "@ai-sdk/openai",
+    format: "openai-responses",
+    model: "gpt-5.2",
+    base: "/v1",
+    // provider.ts's openai loader sends every model through the Responses API; a Fast model asks for priority service.
+    create: (baseURL) => createOpenAI({ baseURL, apiKey: KEY }).responses("gpt-5.2"),
+    options: { openai: { ...REASONING, textVerbosity: "low", serviceTier: "priority" } },
+  },
+  {
+    sdk: "@ai-sdk/openai",
+    variant: "gpt-4.1",
+    format: "openai-responses",
+    model: "gpt-4.1",
+    base: "/v1",
+    create: (baseURL) => createOpenAI({ baseURL, apiKey: KEY }).responses("gpt-4.1"),
+    // A review with private context refuses an input the model has no room for (session/llm/request.ts).
+    options: { openai: { store: false, promptCacheKey: "ses_fixture", truncation: "disabled" } },
+  },
+  {
+    sdk: "@ai-sdk/azure",
+    format: "openai-responses",
+    model: "gpt-5.2",
+    base: "/openai",
+    create: (baseURL) => createAzure({ baseURL, apiKey: KEY }).responses("gpt-5.2"),
+    options: { azure: REASONING },
+  },
+  {
+    sdk: "@ai-sdk/azure",
+    variant: "chat",
+    format: "openai-chat",
+    model: "gpt-5.2",
+    base: "/openai",
+    // `useCompletionUrls` sends chat completions, without the Responses options (session/llm/request.ts).
+    create: (baseURL) => createAzure({ baseURL, apiKey: KEY }).chat("gpt-5.2"),
+    options: {
+      openai: { store: false, promptCacheKey: "ses_fixture", reasoningEffort: "medium", forceReasoning: true },
+    },
+  },
+  {
+    sdk: "@ai-sdk/amazon-bedrock/mantle",
+    format: "openai-responses",
+    model: "openai.gpt-oss-120b",
+    base: "/v1",
+    create: (baseURL) =>
+      createBedrockMantle({ region: "us-east-1", baseURL, apiKey: KEY }).responses("openai.gpt-oss-120b"),
+    options: { openai: REASONING },
+  },
+  {
+    sdk: "@ai-sdk/amazon-bedrock/mantle",
+    variant: "chat",
+    format: "openai-chat",
+    model: "openai.gpt-oss-safeguard-20b",
+    base: "/v1",
+    create: (baseURL) =>
+      createBedrockMantle({ region: "us-east-1", baseURL, apiKey: KEY }).chat("openai.gpt-oss-safeguard-20b"),
+    options: { openai: { store: false, reasoningEffort: "medium" } },
   },
   {
     sdk: "@ai-sdk/amazon-bedrock",
@@ -229,7 +302,9 @@ async function capture(): Promise<Fixture[]> {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
-      seen.push({ path: new URL(request.url).pathname, body: await request.text() })
+      const url = new URL(request.url)
+      // Azure's SDK names the API version in the query.
+      seen.push({ path: url.pathname + url.search, body: await request.text() })
       return Response.json({ error: { message: "fixture", type: "fixture" } }, { status: 400 })
     },
   })
@@ -248,19 +323,26 @@ async function capture(): Promise<Fixture[]> {
       const request = seen[before]
       requests.push({ call, path: request.path, body: JSON.parse(request.body) })
     }
-    fixtures.push({ sdk: sdk.sdk, format: sdk.format, model: sdk.model, requests })
+    fixtures.push({
+      sdk: sdk.sdk,
+      ...(sdk.variant ? { variant: sdk.variant } : {}),
+      format: sdk.format,
+      model: sdk.model,
+      requests,
+    })
   }
   return fixtures
 }
 
-/** The stored fixture file for an SDK. */
-export function file(sdk: string) {
-  return path.join(DIRECTORY, `${sdk.replace(/^@/, "").replace(/\//g, "-")}.json`)
+/** The stored fixture file for an SDK, or for its other model or API. */
+export function file(sdk: string, variant?: string) {
+  return path.join(DIRECTORY, `${sdk.replace(/^@/, "").replace(/\//g, "-")}${variant ? `-${variant}` : ""}.json`)
 }
 
 if (import.meta.main) {
   const fixtures = await capture()
   if (process.argv.includes("--print")) await Bun.write(Bun.stdout, JSON.stringify(fixtures))
   if (!process.argv.includes("--print"))
-    for (const fixture of fixtures) await Bun.write(file(fixture.sdk), JSON.stringify(fixture, null, 2) + "\n")
+    for (const fixture of fixtures)
+      await Bun.write(file(fixture.sdk, fixture.variant), JSON.stringify(fixture, null, 2) + "\n")
 }

@@ -213,6 +213,9 @@ export function PermissionCard(props: {
       <Show when={props.request.detail}>
         <pre class="phone-detail">{props.request.detail}</pre>
       </Show>
+      <Show when={props.request.note}>
+        <p class="phone-meta">{props.request.note}</p>
+      </Show>
       <div class="phone-actions">
         <Show when={!props.request.denyOnly}>
           <button type="button" class="phone-button" disabled={busy()} onClick={allow}>

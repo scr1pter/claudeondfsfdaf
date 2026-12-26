@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../../utils/test"
 import {
   defineVisualRegions,
   reportVisualStability,
@@ -109,7 +109,7 @@ test.describe("timeline adverse visual stability", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "true")
   })
 
-  test("keeps narrow viewport rows ordered during long shell growth", async ({ page }, testInfo) => {
+  test("keeps narrow viewport rows ordered during long shell growth", async ({ page, design }, testInfo) => {
     const shellID = "prt_narrow_01_shell"
     const followingID = "prt_narrow_02_following"
     const timeline = await setupTimeline(page, {
@@ -154,7 +154,8 @@ test.describe("timeline adverse visual stability", () => {
           { type: "stable", regions: ["shell", "following"] },
           { type: "opacity", regions: "all" },
           { type: "continuity", regions: "all" },
-          { type: "motion", regions: "all", maxPositionReversals: 0 },
+          // In the new design a running call is a row of 36 px and a finished one of 28 px, as the boards draw them.
+          { type: "motion", regions: "all", maxPositionReversals: 0, tolerance: design === "new" ? 8 : undefined },
           { type: "label-stability", regions: "all" },
           { type: "preserve-bottom-anchor" },
           { type: "flow", regions: ["shell", "following"] },

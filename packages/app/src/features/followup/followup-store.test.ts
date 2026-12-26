@@ -1,9 +1,11 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
-import { ATTACHMENT_LIMIT, claim, enqueue, type FollowupItem, type Refusal } from "./followup-model"
+import { describe, expect, mock, test } from "bun:test"
+import { ATTACHMENT_LIMIT, claim, enqueue, remove, type FollowupItem, type Refusal } from "./followup-model"
 import type { DrainEnv } from "./followup-queue"
 import {
+  broadcastChannel,
   createFollowupStore,
   drainsSession,
+  FOLLOWUP_STORAGE,
   INDEX_KEY,
   KEEP,
   memoryBackend,
@@ -17,16 +19,19 @@ import {
 
 let createFollowupDrain: typeof import("./followup-queue").createFollowupDrain
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   // The router's client build is not what bun test loads; the drainer never navigates in these tests.
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useNavigate: () => () => undefined,
     useParams: () => ({}),
     useLocation: () => ({}),
     useSearchParams: () => [{}, () => undefined],
   }))
   createFollowupDrain = (await import("./followup-queue")).createFollowupDrain
-})
+}
 
 const SERVER = "http://127.0.0.1:4096"
 const SESSION = "ses_1"
@@ -119,8 +124,12 @@ const env = (overrides: Partial<DrainEnv> = {}): DrainEnv => {
   return {
     ready: () => true,
     sync: async () => {},
+    working: () => true,
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
+    known: () => true,
+    check: async () => true,
     send: async () => true,
+    passed: () => false,
     delivered: async () => false,
     notFound: () => false,
     failed: () => {},
@@ -151,6 +160,22 @@ describe("follow-up store", () => {
     expect((await three.read(SERVER, SESSION))?.items).toHaveLength(1)
   })
 
+  test("the broadcast names an item on its way, which is gone by the time a slow window reads the queue", async () => {
+    const backend = memoryBackend()
+    const one = createFollowupStore({ backend, channel: broadcastChannel("followup-claims") })
+    const two = createFollowupStore({ backend, channel: broadcastChannel("followup-claims") })
+    const told: FollowupChange["claims"][] = []
+    two.subscribe((change) => told.push(change.claims))
+    await add(one, item("a"))
+    await one.update(SERVER, SESSION, (queue) => claim(queue, "a", "msg_sent", 1))
+    await one.update(SERVER, SESSION, (queue) => remove(queue, "a"))
+    expect(await two.read(SERVER, SESSION)).toBeUndefined()
+    while (told.length < 3) await tick()
+    expect(told).toEqual([undefined, [{ id: "a", messageID: "msg_sent" }], undefined])
+    one.close()
+    two.close()
+  })
+
   test("the broadcast reloads the queue in other windows", async () => {
     const backend = memoryBackend()
     const hub = channelHub()
@@ -168,6 +193,41 @@ describe("follow-up store", () => {
     // The writing window hears its own change once, from itself, not back from the channel.
     await tick()
     expect(heard).toEqual([{ server: SERVER, session: SESSION }])
+  })
+
+  test("a window that hears of a message before it can read it reads the queue again once it can", async () => {
+    const written = memoryBackend()
+    const readable = memoryBackend()
+    const name = "followup-late-storage"
+    const one = createFollowupStore({ backend: written, channel: broadcastChannel(name) })
+    const two = createFollowupStore({ backend: readable, channel: broadcastChannel(name) })
+    const reads: (number | undefined)[] = []
+    two.subscribe(
+      (change) => void two.read(change.server, change.session).then((queue) => reads.push(queue?.items.length)),
+    )
+
+    await add(one, item("a"))
+    while (reads.length === 0) await tick()
+    expect(reads).toEqual([undefined])
+
+    // The browser says so when the other window's write has arrived here, for every key of the storage.
+    const arrives = (key: string) => {
+      const value = written.entries.get(key)!
+      readable.entries.set(key, value)
+      window.dispatchEvent(new StorageEvent("storage", { key: `${FOLLOWUP_STORAGE}:${key}`, newValue: value }))
+    }
+    arrives(INDEX_KEY)
+    arrives(queueKey(SERVER, SESSION))
+    window.dispatchEvent(new StorageEvent("storage", { key: "settings.v3" }))
+    window.dispatchEvent(new StorageEvent("storage", { key: null }))
+    await tick()
+    expect(reads).toEqual([undefined, 1])
+
+    one.close()
+    two.close()
+    arrives(queueKey(SERVER, SESSION))
+    await tick()
+    expect(reads).toHaveLength(2)
   })
 
   test("without Web Locks only the page showing a session drains it", async () => {

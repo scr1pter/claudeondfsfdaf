@@ -20,10 +20,13 @@ const ERROR_UNITS = 2000
 /** An executor refusal; the bridge answers it 409 with its code. D14, D16 and D19 throw it. */
 export class ComputerError extends Error {
   readonly code: Computer.ComputerErrorCode
-  constructor(code: Computer.ComputerErrorCode, message: string) {
+  /** How many steps of an act had run before it ended here, where any had. */
+  readonly done?: number
+  constructor(code: Computer.ComputerErrorCode, message: string, done?: number) {
     super(message)
     this.name = "ComputerError"
     this.code = code
+    this.done = done
   }
 }
 
@@ -78,6 +81,8 @@ export function createBridgeHandler(input: {
   host: string
   executor: ComputerExecutor
   capabilities: ComputerCapabilities
+  /** Whether a model that may train on it sees the screen, from the settings alone. */
+  training?: () => boolean
   /** Defaults to the console, for tests and the Node check. */
   warn?: Warn
 }) {
@@ -113,10 +118,12 @@ export function createBridgeHandler(input: {
     if (single(request, "host") !== input.host || !authorized) return refuse(flight, 401, "Unauthorized")
     if (state.stopped) return fail(flight, "unavailable", STOPPED, true)
     const capabilities = request.method === "GET" && request.url === Computer.BRIDGE.capabilitiesPath
-    if (!capabilities && !(request.method === "POST" && request.url === Computer.BRIDGE.commandPath))
+    const training = request.method === "GET" && request.url === Computer.BRIDGE.trainingPath
+    if (!capabilities && !training && !(request.method === "POST" && request.url === Computer.BRIDGE.commandPath))
       return refuse(flight, 404, "Not found")
     if (!parseProtocol(single(request, Computer.BRIDGE.protocolHeader)))
       return refuse(flight, 426, "Unsupported protocol version")
+    if (training) return send(flight, 200, JSON.stringify({ training: input.training?.() === true }))
     if (capabilities) return answerCapabilities(flight)
 
     const body = await readBody(request)
@@ -159,7 +166,8 @@ export function createBridgeHandler(input: {
       if (lease !== undefined) release(run.key, lease)
       return
     }
-    if (!outcome.ok) return refusal ? fail(flight, refusal.code, refusal.message) : fail(flight, "failed", FAILED)
+    if (!outcome.ok)
+      return refusal ? fail(flight, refusal.code, refusal.message, false, refusal.done) : fail(flight, "failed", FAILED)
     if (Option.isNone(encoded)) return fail(flight, "failed", FAILED)
     const text = JSON.stringify(encoded.value)
     if (Buffer.byteLength(text) > Computer.LIMITS.bridgeResponseBytes)
@@ -222,11 +230,12 @@ export function createBridgeHandler(input: {
       .catch((error: unknown) => warn("Computer bridge release failed", errorName(error)))
   }
 
-  function fail(flight: Flight, code: Computer.ComputerErrorCode, message: string, close = false) {
+  function fail(flight: Flight, code: Computer.ComputerErrorCode, message: string, close = false, done?: number) {
     const body = Schema.encodeUnknownOption(Computer.BridgeFailure)({
       ok: false,
       code,
       error: failureText(message, input.token),
+      done,
     })
     const failure = Option.getOrElse(body, () => ({ ok: false, code: "failed", error: FAILED }))
     send(flight, 409, JSON.stringify(failure), close)
@@ -267,6 +276,8 @@ export function createBridgeHandler(input: {
 export async function startComputerBridge(input: {
   executor: ComputerExecutor
   capabilities: ComputerCapabilities
+  /** Whether a model that may train on it sees the screen; without it, none does. */
+  training?: () => boolean
   /** Desktop main passes its log file's warn; defaults to the console. */
   warn?: Warn
 }) {
@@ -284,7 +295,14 @@ export async function startComputerBridge(input: {
     })
   })
   const host = `${Computer.BRIDGE.host}:${port}`
-  const handler = createBridgeHandler({ token, host, executor: input.executor, capabilities: input.capabilities, warn })
+  const handler = createBridgeHandler({
+    token,
+    host,
+    executor: input.executor,
+    capabilities: input.capabilities,
+    training: input.training,
+    warn,
+  })
   server.on("request", (request: IncomingMessage, response: ServerResponse) =>
     handler.handle(request, response).catch((error: unknown) => {
       warn("Computer bridge request failed", errorName(error))

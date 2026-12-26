@@ -1,0 +1,1553 @@
+/*
+ * A Vectorscope review (U28), board Vectorscope-Review: a pull request, or the uncommitted changes, with its review.
+ */
+html[data-shell="signature"]
+  :where([data-vxs-part="vr-page"])
+  :where(h2, h3, h4, h5, p, ul):not(:where([data-vxs-part="vr-fixes"] *)) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-page"] {
+  max-width: 880px;
+  margin: 0 auto;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"]:has(> [data-vxs-part="vr-page"]) {
+  padding: 24px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px) 48px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-loading"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 24px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-code"] {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--vxs-font-mono);
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #d6d3db;
+}
+
+/* ---- What the page is about ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-head"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-head"] > div {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-line"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-pill"] {
+  box-sizing: border-box;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-pill"] > span {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-pill"][data-state="merged"] > span {
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-pill"]:is([data-draft], [data-state="closed"])
+  > span {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-number"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-head"] h2 {
+  font: 600 18px/24px var(--vxs-font-ui);
+  letter-spacing: -0.005em;
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-line"] + h2 {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-facts"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  margin-top: 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-facts"] [data-tabular] {
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-branch"] {
+  box-sizing: border-box;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--vxs-accent-soft);
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-accent-text);
+  overflow: hidden;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vr-github"], [data-vxs-part="vr-again"])[data-component] {
+  flex: none;
+  border-radius: 7px;
+  text-decoration: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-github"] svg {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-again"][data-kind="secondary"] svg {
+  color: var(--vxs-text-2);
+}
+
+/* ---- The review ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-review"] {
+  position: relative;
+  margin-top: 20px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.015);
+  container: vxs-vr-review / inline-size;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-bar"] {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 14px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-bar"] h3 {
+  flex: none;
+  font: 600 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-tile"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--vxs-gradient-brand);
+  color: #0f0d19;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 2px 8px rgba(124, 77, 255, 0.2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-status"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-runs"] {
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-runs"] > span {
+  display: grid;
+  place-items: center;
+  margin-left: -1px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-runs"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-runs"][data-expanded] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-intro"] {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--vxs-hairline);
+  font: 400 12px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-block"] {
+  padding: 0 14px 14px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-note"] {
+  min-height: 28px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 2px 10px 2px 14px;
+  border-top: 1px solid var(--vxs-hairline);
+  background: rgba(255, 255, 255, 0.025);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-note"]:has(button) {
+  min-height: 29px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-bar"]
+  [data-vxs-part="vs-stop"][data-component]:not(:hover, :active) {
+  background: transparent;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-running"] {
+  padding: 14px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-running"] > [role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-running"] [data-vxs-part="vs-track"] {
+  margin-top: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"]
+    [data-vxs-vectorscope-surface]
+    [data-vxs-part="vr-running"]
+    [data-vxs-part="vs-track"]
+    > span {
+    transform: translateX(100%);
+  }
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-running"] [data-vxs-part="vs-note"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-checkout"] {
+  padding: 0 14px 12px;
+  font: 400 11px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-running"] [data-vxs-part="vr-checkout"] {
+  padding: 8px 0 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-sent"] {
+  min-height: 32px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--vxs-hairline);
+  border-bottom: 1px solid var(--vxs-hairline);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-since"] {
+  min-height: 36px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--vxs-hairline);
+  background: rgba(255, 255, 255, 0.025);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-same"] {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-count"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-carried"] {
+  flex: 1 1 280px;
+  min-width: 0;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  text-align: right;
+}
+
+/* ---- Marks ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-mark"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-mark"][data-evidence="checked"] {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-mark"][data-evidence="stale"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-mark"] [data-vxs-part="vs-ring"] {
+  margin: 0 2px;
+  border-color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-tag-dot"] {
+  flex: none;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-tag="still"] > [data-vxs-part="vr-tag-dot"] {
+  border: 1.25px solid var(--vxs-text-2);
+  background: transparent;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-severity="blocking"] > [data-vxs-part="vr-dot"],
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-severity="blocking"] > h4 > [data-vxs-part="vr-dot"] {
+  background: var(--vxs-failed);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-severity="concern"] > [data-vxs-part="vr-dot"],
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-severity="concern"] > h4 > [data-vxs-part="vr-dot"] {
+  background: var(--vxs-needs);
+}
+
+/* ---- What it says ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-summary"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 14px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-summary"] > div:first-child {
+  flex: 999 1 360px;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-summary"] > div:first-child > p {
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-grounds"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-grounds"] > span {
+  box-sizing: border-box;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-grounds"] > span[data-glyph] {
+  padding-left: 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-summary"] [data-vxs-part="vs-needs"] {
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-summary"] h4 {
+  margin-top: 12px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-summary"] ul {
+  margin-top: 4px;
+  font: 400 11px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-risk"] {
+  box-sizing: border-box;
+  flex: 1 1 200px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-risk"] > div:nth-child(1) {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-risk"] > div:nth-child(2) {
+  margin-top: 2px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-risk"] > div:nth-child(3) {
+  display: flex;
+  gap: 3px;
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-risk"] > div:nth-child(3) > span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-risk"][data-risk="high"]
+  > div:nth-child(3)
+  > span {
+  background: var(--vxs-failed);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-risk"][data-risk="medium"]
+  > div:nth-child(3)
+  > span:nth-child(-n + 2) {
+  background: var(--vxs-needs);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-risk"][data-risk="low"]
+  > div:nth-child(3)
+  > span:first-child {
+  background: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-risk"] > div:nth-child(4) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 8px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-risk"]
+  > div:nth-child(4)
+  > [data-severity] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---- Findings ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-filters"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-filters"] h4 {
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-filters"]
+  [data-component="vxs-segmented"]
+  [data-slot="item"] {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-evidence"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-evidence-chip"] {
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-evidence-chip"] > span {
+  box-sizing: border-box;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-evidence-chip"]:hover > span {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-evidence-chip"][aria-pressed="true"]
+  > span {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-evidence-chip"]:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-findings"] {
+  padding: 0 14px 14px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-section"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-section"]
+  + [data-vxs-part="vr-section"] {
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-section"] > h4 {
+  height: 28px;
+  margin-bottom: -8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-finding"] {
+  position: relative;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-finding"][data-dismissed] {
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 8px 8px 14px;
+  border-style: dashed;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-severity"] {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-finding"][data-severity="blocking"]
+  [data-vxs-part="vr-severity"] {
+  background: var(--vxs-failed);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-finding"][data-severity="concern"]
+  [data-vxs-part="vr-severity"] {
+  background: var(--vxs-needs);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-finding"][data-dismissed]
+  > [data-vxs-part="vr-severity"] {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-struck"] {
+  flex: 1 1 240px;
+  min-width: 0;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-struck"] [data-vxs-part="vr-code"] {
+  color: inherit;
+  background: rgba(255, 255, 255, 0.04);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-reason"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-finding-head"] {
+  min-height: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-finding-head"] [data-vxs-part="vs-gap"] {
+  min-width: 8px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-finding-head"]
+  > [data-vxs-part="vs-strip-dot"] {
+  line-height: 16px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-by"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-by-name"] {
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-word"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-tag"] {
+  box-sizing: border-box;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 9px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-word"]
+  + [data-vxs-part="vr-tag"][data-tag] {
+  margin-left: 2px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-category"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-title"] {
+  margin-top: 8px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-place"] {
+  min-height: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-location"] {
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] button[data-vxs-part="vr-location"]:hover,
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-fixed-toggle"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-location"] > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] span[data-vxs-part="vr-location"] {
+  display: block;
+  height: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-chevron"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [aria-expanded="true"] > [data-vxs-part="vr-chevron"] {
+  transform: rotate(90deg);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vr-peek"], [data-vxs-part="vr-suggestion"]) {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  overflow: hidden;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-peek"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-lines"] {
+  padding: 6px 0;
+  overflow-x: auto;
+  font: 400 11px/17px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-lines"] > div {
+  min-width: max-content;
+  display: flex;
+  padding: 0 10px;
+  white-space: pre;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-lines"] > div > span:first-child {
+  flex: none;
+  width: 36px;
+  margin-right: 10px;
+  color: var(--vxs-text-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-lines"] > div[data-anchor] {
+  background: rgba(182, 159, 247, 0.1);
+  box-shadow: inset 2px 0 0 var(--vxs-accent);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-peek-foot"] {
+  height: 24px;
+  box-sizing: content-box;
+  padding: 0 10px;
+  border-top: 1px solid var(--vxs-hairline);
+  font: 400 11px/24px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-body"] {
+  margin-top: 6px;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-suggestion"] {
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-suggestion"] > div:first-child {
+  height: 24px;
+  padding: 0 10px;
+  font: 400 11px/24px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-suggestion"] > div:last-child {
+  padding-bottom: 4px;
+  overflow-x: auto;
+  font: 400 12px/18px var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-suggestion"] > div:last-child > div {
+  min-width: max-content;
+  padding: 0 10px;
+  white-space: pre;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-suggestion"] [data-del] {
+  background: rgba(238, 131, 136, 0.1);
+  color: #f0b0b3;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-suggestion"] [data-add] {
+  background: rgba(98, 196, 141, 0.1);
+  color: #a8e2bf;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is(
+    [data-vxs-part="vr-lines"],
+    [data-vxs-part="vr-suggestion"] > div:last-child,
+    [data-vxs-part="vr-description"]
+  ):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-apply-note"] {
+  margin-top: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vr-actions"], [data-vxs-part="vr-post"])
+  button[data-component] {
+  gap: 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-actions"] [data-component] svg {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-component] {
+  padding: 0 12px 0 10px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-component]
+  svg {
+  color: inherit;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-status="applied"][data-component] {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.1);
+  font-weight: 600;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-status="applied"][data-component]
+  svg {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-ask"][aria-disabled="true"] {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-dismiss"][data-expanded] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-finding"][data-dismissed]
+  [data-vxs-part="vr-undo"][data-component],
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vr-show-all"], [data-vxs-part="vr-everything"])[data-component] {
+  padding: 0 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-none"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-clean"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 14px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-fixed"] {
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-fixed-toggle"] {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-fixed-row"] {
+  min-height: 36px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-fixed-row"] > span:nth-child(2) {
+  min-width: 0;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-fixed-row"] > span:nth-child(3) {
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-skipped"] {
+  padding: 0 14px 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Posting it ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-post"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--vxs-hairline);
+  border-radius: 0 0 10px 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-comment"][data-component] {
+  padding: 0 12px 0 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-approve"][aria-disabled="true"] {
+  border-color: var(--vxs-hairline);
+  color: var(--vxs-text-disabled);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-approve"][aria-disabled="true"]:hover {
+  background: transparent;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-post-note"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-posted"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-see"][data-component] {
+  padding: 0 8px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+/* ---- Under the review ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-more"] {
+  margin-top: 24px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-more"] > h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-more"] > h3 > span {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-description"] {
+  max-height: 320px;
+  overflow-y: auto;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-description"] > p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-description"] > p + p {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] > :is(div, a) {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  box-sizing: border-box;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] > :is(div, a) + :is(div, a) {
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] > div > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] [data-vxs-part="vs-counts"] {
+  display: inline;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] > a {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  text-decoration: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-files"] > a:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-comments"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-comments"] > div {
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-comments"] > div > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-comments"]
+  > div
+  > div
+  > span:nth-child(1) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  font: 600 10px/12px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-comments"]
+  > div
+  > div
+  > span:nth-child(2) {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-comments"]
+  > div
+  > div
+  > span:nth-child(3) {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-comments"] > div > p {
+  margin: 6px 0 0 28px;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] {
+  margin-top: 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > div > span:first-child {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > [role="status"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vr-merge-card"]
+  > [data-state="merged"]
+  > span:first-child {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] h3 {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > p {
+  margin-top: 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > p + div {
+  margin-top: 12px;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vr-merge"], [data-vxs-part="vr-merge-confirm"])[data-component] {
+  padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-confirm"][data-component] {
+  background: var(--vxs-failed);
+  border-color: transparent;
+  font-weight: 600;
+  color: #161519;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-confirm"][data-component]:not(:disabled):hover {
+  background: color-mix(in srgb, var(--vxs-failed) 90%, #fff);
+}
+
+/* ---- Ask the agent ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask"][aria-expanded="true"][data-component] {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] > span:first-child {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] > span:nth-child(3) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] [data-component] {
+  padding: 0 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-box"] {
+  position: relative;
+  flex: none;
+  padding: 10px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px) 16px;
+  background: var(--vxs-main);
+  box-shadow: 0 -1px 0 var(--vxs-hairline), 0 -16px 24px color-mix(in srgb, var(--vxs-main) 85%, transparent);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-box"] > div {
+  max-width: 720px;
+  margin: 0 auto;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] > span:not([data-vxs-part]) {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] > span:first-child {
+  font-weight: 600;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] {
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 6px;
+  background: var(--vxs-chip-fill);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span[data-working] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-message"] {
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 14px;
+  background: var(--vxs-raised);
+  box-shadow: var(--vxs-raised-highlight), var(--vxs-shadow-composer);
+  transition: border-color 120ms;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-message"]:focus-within {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] {
+  width: fit-content;
+  max-width: 200px;
+  height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-bottom: 8px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span > span {
+  font-weight: 400;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:last-child {
+  padding-right: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  max-height: 132px;
+  box-sizing: border-box;
+  field-sizing: content;
+  padding: 3px 4px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font: 400 14.5px/22px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"] {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: var(--vxs-accent-strong);
+  color: #fff;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"]:disabled {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text-disabled);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"]:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+
+/* ---- Menus with two lines to a row ---- */
+/* The menus open outside the page, and carry the surface mark themselves. */
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-part="vr-runs-menu"] {
+  max-height: min(420px, var(--kb-popper-content-available-height, 420px));
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs="menu-item"][data-lines] {
+  height: auto;
+  align-items: flex-start;
+  padding: 6px 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs="menu-item"][data-lines] [data-part="label"] {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs="menu-item"][data-lines]
+  [data-part="label"]
+  > span:last-child {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs="menu-item"][data-lines]
+  :is([data-part="glyph"], [data-part="check"]) {
+  width: 14px;
+  height: 18px;
+}
+html[data-shell="signature"] [data-vxs-part="vr-runs-menu"] [data-vxs="menu-item"][data-lines] {
+  padding: 5px 10px;
+}
+html[data-shell="signature"] [data-vxs-part="vr-runs-menu"] [data-vxs="menu-item"][data-lines] [data-part="label"] {
+  gap: 3px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-run-line"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 18px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-run-line"] [data-vxs-part="vs-verdict"] {
+  height: 18px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-run-line"] > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-run-line"] > span:last-child {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-part="vr-dismiss-menu"] [data-vxs="menu-heading"] {
+  font-weight: 400;
+}
+@container vxs-vr-review (max-width: 560px) {
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-bar"] {
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-status"] {
+    order: 9;
+    flex: 1 0 100%;
+    white-space: normal;
+  }
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-bar"] h3 {
+    flex: 1;
+  }
+}
+
+/* A finding in the conversation (chat-finding.tsx, Chat board): the same card with the chat's own lines and chip. */
+html[data-shell="signature"] [data-slot="vxs-review-findings"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  /* As wide as the conversation, never as wide as what it holds. */
+  width: 100%;
+  min-width: 0;
+  margin-top: 16px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] > article[data-vxs-part="vr-finding"] {
+  width: 100%;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] :is(h5, p) {
+  margin-bottom: 0;
+  padding: 0;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vs-strip-dot"][data-vxs-part] {
+  margin: 0 1px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-finding-head"] > [data-vxs-part="vr-tag"] {
+  gap: 4px;
+  padding-right: 7px;
+  border-color: var(--vxs-hairline);
+  font-weight: 400;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-tag"] svg {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-place"] {
+  gap: 0 8px;
+  margin-top: 2px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] button[data-vxs-part="vr-location"] {
+  display: block;
+  margin-left: 0;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] button[data-vxs-part="vr-location"]:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] article[data-vxs-part="vr-finding"][data-dismissed] {
+  display: block;
+  padding: 12px 14px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-dismissed] [data-vxs-part="vr-word"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-dismissed] [data-vxs-part="vr-severity"] {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] h5[data-vxs-part="vr-struck"] {
+  margin-top: 8px;
+  font-weight: 500;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-reason"] {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-reason"] > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-actions"] [data-vxs-part="vr-apply"][data-component] {
+  padding: 0 12px;
+}
+html[data-shell="signature"]
+  [data-slot="vxs-review-findings"]
+  [data-vxs-part="vr-actions"]
+  :is([data-vxs-part="vr-ask"], [data-vxs-part="vr-workspace"])[data-component]
+  svg {
+  color: inherit;
+}
+html[data-shell="signature"]
+  [data-slot="vxs-review-findings"]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-status="applied"][data-component] {
+  border-color: var(--vxs-hairline-strong);
+  background: transparent;
+  font-weight: 500;
+}
+/* The board says "Fix applied" and no more. What it adds elsewhere is still read out. */
+html[data-shell="signature"] [data-slot="vxs-review-findings"] span[data-vxs-part="vs-note"][data-applied] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

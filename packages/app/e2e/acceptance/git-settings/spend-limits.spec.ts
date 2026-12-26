@@ -1,14 +1,17 @@
 import { mkdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
+import { settingsRows, signature } from "../../utils/app"
 import {
   expect,
   harness,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   restartEngine,
   sendPrompt,
+  settingsPanel,
   test,
   transcript,
 } from "../helpers"
@@ -59,29 +62,38 @@ async function installSpendBridge(page: Page, dir: string) {
 
 async function spendPanel(page: Page) {
   const settings = await openSettings(page, "Spend limits")
-  return settings.getByRole("tabpanel", { name: "Spend limits" })
+  return settingsPanel(settings, "Spend limits")
 }
 
 function field(panel: Locator, column: string, label: string) {
+  const own = panel.getByRole("group", { name: column, exact: true }).getByRole("textbox", { name: label, exact: true })
   return panel
     .locator(".settings-v2-card")
     .filter({ has: panel.page().getByRole("heading", { name: column, exact: true }) })
     .locator("label.settings-v2-field")
     .filter({ hasText: label })
     .locator("input")
+    .or(own)
+}
+
+/** What a cap's field shows: the new design writes it as an amount, "$5.00". */
+async function amount(page: Page, usd: string) {
+  return (await signature(page)) ? `$${Number(usd).toFixed(2)}` : usd
 }
 
 test("the web build has no spend ledger, so Settings leaves Spend limits out", async ({ page }) => {
   await openProject(page)
   const settings = await openSettings(page)
-  await expect(settings.getByRole("tab", { name: "Usage & streak", exact: true })).toBeVisible()
-  await expect(settings.getByRole("tab", { name: "Spend limits", exact: true })).toHaveCount(0)
+  await expect(settingsRows(settings, "Usage & streak")).toBeVisible()
+  await expect(settingsRows(settings, "Spend limits")).toHaveCount(0)
 })
 
 test.describe("with the desktop spend ledger", () => {
   // $1,000 per million tokens: the scripted reply's 12 prompt and 8 completion tokens cost $0.02 a step.
   test.beforeAll(() =>
-    restartEngine({ config: { provider: { scripted: { models: { "test-model": { cost: { input: 1000, output: 1000 } } } } } } }),
+    restartEngine({
+      config: { provider: { scripted: { models: { "test-model": { cost: { input: 1000, output: 1000 } } } } } },
+    }),
   )
   test.afterAll(() => restartEngine())
 
@@ -97,9 +109,13 @@ test.describe("with the desktop spend ledger", () => {
     const panel = await spendPanel(page)
     await expect(panel.getByRole("heading", { name: "Spend limits" })).toBeVisible()
     await expect(panel.getByText("No runs recorded yet.")).toBeVisible()
-    await expect(panel.getByRole("heading", { name: /^Today: .* · This month: / })).toBeVisible()
-    await expect(field(panel, "Left alone", "Per run")).toHaveValue("5")
-    await expect(field(panel, "Left alone", "Per day")).toHaveValue("25")
+    await expect(
+      panel
+        .getByRole("heading", { name: /^Today: .* · This month: / })
+        .or(panel.getByRole("region", { name: "Totals", exact: true }).locator("dl", { hasText: /Today.*This month/ })),
+    ).toBeVisible()
+    await expect(field(panel, "Left alone", "Per run")).toHaveValue(await amount(page, "5"))
+    await expect(field(panel, "Left alone", "Per day")).toHaveValue(await amount(page, "25"))
     await expect(field(panel, "While you watch", "Per run")).toHaveValue("")
 
     // A per-run cap and its warning for chats.
@@ -109,9 +125,10 @@ test.describe("with the desktop spend ledger", () => {
     await field(panel, "While you watch", "Warn at").fill("50%")
     await field(panel, "While you watch", "Warn at").press("Tab")
     await expect.poll(async () => (await bridge.ledger.policy()).interactive.perRun?.warnAt).toBe(0.5)
-    expect(JSON.parse(await readFile(bridge.file, "utf8")).policy.interactive).toEqual({
-      perRun: { usd: 0.01, warnAt: 0.5 },
-    })
+    // The ledger answers from memory a moment before its file is written.
+    await expect
+      .poll(async () => JSON.parse(await readFile(bridge.file, "utf8")).policy.interactive)
+      .toEqual({ perRun: { usd: 0.01, warnAt: 0.5 } })
 
     // A negative amount is refused and changes nothing.
     await field(panel, "While you watch", "Per day").fill("-3")
@@ -125,7 +142,7 @@ test.describe("with the desktop spend ledger", () => {
     await page.reload()
     await bridge.enable()
     const reloaded = await spendPanel(page)
-    await expect(field(reloaded, "While you watch", "Per run")).toHaveValue("0.01")
+    await expect(field(reloaded, "While you watch", "Per run")).toHaveValue(await amount(page, "0.01"))
     await expect(field(reloaded, "While you watch", "Warn at")).toHaveValue("50%")
     await page.keyboard.press("Escape")
 
@@ -133,6 +150,7 @@ test.describe("with the desktop spend ledger", () => {
     const prompts = promptBodies(page)
     await model.tool("bash", { command: "echo first step", description: "First step" }, "Should never be reached.")
     await newSession(page)
+    await pickMode(page, "Full access")
     await sendPrompt(page, "Run a command, then answer")
     await expect(page.locator("[data-budget-stop]")).toBeVisible()
     expect(prompts.map((body) => body.budget)).toEqual([{ usd: 0.01, warnAt: 0.5 }])

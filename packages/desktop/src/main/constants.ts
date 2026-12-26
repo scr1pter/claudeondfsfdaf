@@ -8,6 +8,7 @@ export const CHANNEL: Channel = raw === "dev" || raw === "beta" || raw === "prod
 const updater = updaterPolicy({
   packaged: app.isPackaged,
   channel: CHANNEL,
+  practice: import.meta.env.VECTOR_PRACTICE_BUILD,
   override: process.env.VECTOR_ENABLE_AUTO_UPDATE,
 })
 export const UPDATER_ENABLED = updater.enabled

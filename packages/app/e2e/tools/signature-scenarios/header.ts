@@ -1,0 +1,130 @@
+// The header data the Chat board draws on top of the base sample (U10): the checkout's branch, six changed files, the
+// session's token count (the context ring reads 38%) and one background task while the agent works. base.ts stays as it
+// is and already gives the Codium provider and model; this file wraps it. The board's Live items that are no sessions
+// (a Vectorscope review, a cloud run) come from the dev sample the states seed (`live` in signature-states/Chat.ts).
+
+import type { Route } from "@playwright/test"
+import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
+
+export const BRANCH = "scope-evidence"
+const CHANGED = [
+  "packages/app/src/vectorscope/ai-review.ts",
+  "packages/app/src/vectorscope/pull-requests.tsx",
+  "packages/app/src/vectorscope/evidence.ts",
+  "packages/app/src/vectorscope/evidence.test.ts",
+  "packages/app/src/i18n/en.ts",
+  "packages/core/src/vectorscope/finding.ts",
+]
+
+const json = (route: Route, body: unknown) =>
+  route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+const data = (route: Route) =>
+  route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+
+/** Adds the header data to a scenario built by base.ts (or by a file that wraps it). */
+export function withHeader(scenario: Scenario, options: ScenarioOptions = {}): Scenario {
+  const open = projects[0]!
+  const busy = options.status === "busy"
+  const sessions = scenario.mock.sessions.map((row) =>
+    row.id === WARN_ID
+      ? {
+          ...row,
+          codiumSteps: 1,
+          unpricedSteps: 1,
+          tokensOwnOnly: true,
+          subagentTokensOwnOnly: true,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        }
+      : row,
+  )
+  const messages = scenario.mock.pageMessages
+  const diff = CHANGED.map((file) => ({ file, patch: "", additions: 53, deletions: 5, status: "modified" }))
+  return {
+    ...scenario,
+    mock: {
+      ...scenario.mock,
+      sessions,
+      // 76,000 of the model's 200,000 tokens: the ring reads 38%.
+      pageMessages: (id, limit, before) => {
+        const page = messages(id, limit, before) as { items: { info: Record<string, unknown>; parts: unknown[] }[] }
+        return {
+          ...page,
+          items: page.items.map((item) => ({
+            ...item,
+            info: {
+              ...item.info,
+              ...(item.info.role === "assistant"
+                ? { tokens: { input: 75_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } } }
+                : {}),
+            },
+          })),
+        }
+      },
+      // The engine announces a session's changed files as it edits; the header counts them (Changes 6). The stream
+      // is answered whole and reopened, so the announcement also lands after the app has loaded its lists.
+      eventRetry: 200,
+      events: () => [
+        {
+          directory: open.directory,
+          payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff } },
+        },
+      ],
+      // One snapshot task runs while the agent works (the Tasks badge reads 1).
+      taskList: ({ sessionID }) => ({
+        tasks:
+          busy && sessionID === WARN_ID
+            ? [
+                {
+                  id: "ses_snapshot",
+                  sessionID: "ses_snapshot",
+                  parentSessionID: WARN_ID,
+                  source: "subagent",
+                  agent: "general",
+                  title: "Snapshot the review panel",
+                  status: "running",
+                  startedAt: minutes(1),
+                  elapsedMs: 60_000,
+                  ownedPaths: [],
+                  dependsOn: [],
+                  resultAvailable: false,
+                  attempt: 1,
+                  background: true,
+                  controls: { inspect: true, message: true, stop: true },
+                },
+              ]
+            : [],
+        truncated: false,
+      }),
+    },
+    setup: async (page, baseURL) => {
+      await scenario.setup?.(page, baseURL)
+      await page.route(/\/session(?:\?|$)/, (route) => {
+        if (!data(route)) return route.fallback()
+        const directory = new URL(route.request().url()).searchParams.get("directory")
+        return json(route, directory ? sessions.filter((row) => row.directory === directory) : sessions)
+      })
+      await page.route(/\/vcs(?:\?|$)/, (route) =>
+        data(route) ? json(route, { branch: BRANCH, default_branch: "main" }) : route.fallback(),
+      )
+      await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+        data(route)
+          ? json(route, {
+              branches: ["main", BRANCH, "codium", "hands"].map((name) => ({ name, current: name === BRANCH })),
+            })
+          : route.fallback(),
+      )
+      await page.route(new RegExp(`/session/${WARN_ID}/diff(?:\\?|$)`), (route) =>
+        data(route) ? json(route, diff) : route.fallback(),
+      )
+    },
+  }
+}
+
+export default function scenario(options: ScenarioOptions = {}): Scenario {
+  return withHeader(baseScenario(options), options)
+}

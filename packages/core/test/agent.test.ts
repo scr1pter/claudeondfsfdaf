@@ -3,7 +3,9 @@ import { Effect, Exit, Scope } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { Location } from "@vectordevai/core/location"
+import { PermissionV2 } from "@vectordevai/core/permission"
 import { AgentPlugin } from "@vectordevai/core/plugin/agent"
+import { heldReason } from "@vectordevai/core/review/holdback"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
@@ -127,6 +129,71 @@ describe("AgentV2", () => {
       for (const item of agents) {
         expect(item.permissions.some((rule) => rule.action === "bash" && rule.effect !== "deny")).toBe(false)
       }
+    }),
+  )
+
+  it.effect("every built-in agent that reads files asks before one that holds credentials", () =>
+    Effect.gen(function* () {
+      const agent = yield* AgentV2.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agent) })).pipe(
+        Effect.provideService(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
+        ),
+      )
+      const held = [
+        ".env",
+        "config/prod.env.local",
+        "config/server.pem",
+        "deploy/tls.key",
+        "signing.p12",
+        "certs/app.pfx",
+        "putty.ppk",
+        "android/release.jks",
+        "debug.keystore",
+        "deploy/.netrc",
+        ".pypirc",
+        ".pgpass",
+        "web/.htpasswd",
+        "credentials",
+        "gcloud/credentials",
+        "keys/id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ecdsa_sk",
+        "keys/id_ed25519",
+        "id_ed25519_sk",
+        "/home/you/.ssh/config",
+        "/home/you/.aws/credentials",
+        "/home/you/.docker/config.json",
+        "deploy/.kube/config",
+      ].flatMap((file) => [file, file.toUpperCase()])
+      expect(held.filter((file) => !heldReason(file))).toEqual([])
+      const plain = ["src/key.ts", "docs/env.md", ".env.example", "keys/README.md", "src/credentials.ts", ".gitignore"]
+      // A repository's own settings: a review leaves them out, and an agent reads them without a question.
+      const settings = [".npmrc", "packages/app/.npmrc", ".envrc", "deploy/.envrc", ".git/config", "vendor/x/.git/HEAD"]
+      expect(settings.filter((file) => !heldReason(file))).toEqual([])
+      const open = [...plain, ...settings, "keys/id_ed25519.pub"]
+      const effects = (id: string, files: string[]) =>
+        agent
+          .get(AgentV2.ID.make(id))
+          .pipe(
+            Effect.map((info) =>
+              files.map((file) => `${id} ${file} ${PermissionV2.evaluate("read", file, info!.permissions).effect}`),
+            ),
+          )
+      for (const id of ["build", "plan", "general", "explore", "research"]) {
+        expect(yield* effects(id, held)).toEqual(held.map((file) => `${id} ${file} ask`))
+        expect(yield* effects(id, open)).toEqual(open.map((file) => `${id} ${file} allow`))
+      }
+
+      // The user's own rule answers for these files as it does for `.env`.
+      yield* agent.transform((editor) =>
+        editor.update(AgentV2.defaultID, (info) => {
+          info.permissions.push({ action: "read", resource: "*", effect: "allow" })
+        }),
+      )
+      expect(yield* effects("build", held)).toEqual(held.map((file) => `build ${file} allow`))
     }),
   )
 })

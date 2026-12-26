@@ -46,13 +46,16 @@ export const SURFACE =
  * built-in sidecar), which reads the app's own config folders. Any other engine's switch is that engine's own: a
  * `vector serve` added by its loopback address reads the terminal's folders, a WSL engine reads the distro's, and a
  * remote one is another computer's. In a browser there is no desktop app to tell apart. Where the sentence could be
- * wrong, the card says nothing.
+ * wrong, the card says nothing. Zero data retention's switch says its own `note` in the same place.
  */
-export function surfaceNote(input: {
-  readonly desktop: boolean
-  readonly connection: ServerConnection.Any | undefined
-}) {
-  return input.desktop && input.connection && ServerConnection.builtin(input.connection) ? SURFACE : undefined
+export function surfaceNote(
+  input: {
+    readonly desktop: boolean
+    readonly connection: ServerConnection.Any | undefined
+  },
+  note = SURFACE,
+) {
+  return input.desktop && input.connection && ServerConnection.builtin(input.connection) ? note : undefined
 }
 
 /** The switch: on or off, and whether the company decides. */

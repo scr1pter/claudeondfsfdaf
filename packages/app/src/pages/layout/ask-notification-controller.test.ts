@@ -45,7 +45,12 @@ function fixture() {
     session: session as
       | (typeof session & { internal?: string; parentID?: string; metadata?: Record<string, unknown> })
       | undefined,
-    preferences: { agent: true, permissions: true, permissionSound: true },
+    preferences: { agent: true, permissions: true, permissionSound: true, toasts: true } as {
+      agent: boolean
+      permissions: boolean
+      permissionSound: boolean
+      toasts?: boolean
+    },
     sounds: 0,
     notifications: [] as { title: string; href: string }[],
     toasts: [] as { kind: string; href: string }[],
@@ -302,4 +307,17 @@ test("closing a server while the phone-turn check waits fences every later alert
   expect(fake.state.phones).toEqual([])
   expect(fake.state.notifications).toEqual([])
   expect(fake.state.toasts).toEqual([])
+})
+
+test("a second copy of the app raises no toast of its own", async () => {
+  const fake = fixture()
+  fake.state.viewed = false
+  fake.state.preferences = { agent: true, permissions: true, permissionSound: false, toasts: false }
+  await fake.controller.observe(question("elsewhere"))
+  expect(fake.state.toasts).toEqual([])
+  fake.state.preferences = { ...fake.state.preferences, toasts: true }
+  // Past the pause between two alerts of one session.
+  fake.state.now += 5001
+  await fake.controller.observe(permission("here"))
+  expect(fake.state.toasts).toHaveLength(1)
 })

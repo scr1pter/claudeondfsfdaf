@@ -367,14 +367,14 @@ export function modelSpendStale() {
   })
 }
 
-// A pool that is used up, too small for the model's largest request, or held by requests still running gets one
-// answer. A different answer for each would tell a client which side of a threshold its balance is on, and with the
-// share of a plan it has used, the allowance and so the markup. Codium sells monthly plans only, so the answer offers
-// nothing to buy, and like every answer it names no amount and no credits (P1). ADMIT and every hold give this answer.
+// A pool that is used up, too small for the request, or held by requests still running gets one answer. A different
+// answer for each would tell a client which side of a threshold its balance is on, and with the share of a plan it has
+// used, the allowance and so the markup. Codium sells monthly plans only, so the answer offers nothing to buy, and like
+// every answer it names no amount and no credits (P1). ADMIT and every hold give this answer.
 export function monthlyShortfall() {
   return new ApiError(
     402,
     "MODEL_PLAN_EXHAUSTED",
-    "This month's Vector Codium usage cannot cover this model's largest request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
+    "This month's Vector Codium usage cannot cover this request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
   )
 }

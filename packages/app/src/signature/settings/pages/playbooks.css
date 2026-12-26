@@ -1,0 +1,189 @@
+/* Settings › Agents › Workflows with Vector Playbooks (U39B): sizes are the Settings-More board's. */
+html[data-shell="signature"] [data-vxs-playbooks="above"] {
+  margin: 0 0 8px;
+  padding: 12px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="limits"] {
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 16px;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] span {
+  display: block;
+  margin-bottom: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input {
+  display: block;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  font: 400 13px/18px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+  outline: none;
+  transition: border-color 120ms;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    [data-vxs-playbooks]
+    [data-part="fields"]
+    input:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input::placeholder {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input[aria-invalid="true"] {
+  border-color: rgba(238, 131, 136, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="buttons"] {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-component="vxs-button"][data-kind="ghost"]:not(:hover) {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="playbooks"] > [data-part="head"] {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 12px 0;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="playbooks"] [data-part="words"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="playbooks"] [data-part="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="playbooks"] [data-part="description"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 7px 8px 7px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] li + li {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] li [data-part="glyph"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="name"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="meta"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="installed"] {
+  flex: none;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  margin-right: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="line"] {
+  margin: 0;
+  padding: 0 0 12px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="error"] {
+  margin: 10px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+@container vxs-settings-page (max-width: 439px) {
+  html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input {
+    transition: none;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-component="vxs-button"][data-kind="ghost"][data-size="24"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="limits"] > [data-part="line"] {
+  padding: 12px 0 0;
+  text-align: right;
+}

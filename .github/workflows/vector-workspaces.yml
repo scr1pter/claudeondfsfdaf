@@ -1,4 +1,4 @@
-name: Vector cloud workspaces
+name: Cloud workspaces
 
 on:
   workflow_dispatch:

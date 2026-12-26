@@ -88,6 +88,8 @@ export const Rule = Schema.Literals([
   // A desktop window's own rule stopped a request Vector Local let through, before it left: a research browser's
   // navigation rule, or the billing window handing its return to the app.
   "window-rule",
+  // Zero data retention decided the request, which Vector Local did not: `zdr` on the line says how (EventZdr).
+  "zero-data-retention",
 ]).annotate({ identifier: "EgressRule" })
 export type Rule = typeof Rule.Type
 
@@ -167,6 +169,42 @@ export const Carried = Schema.Struct({
 }).annotate({ identifier: "EgressCarried" })
 export type Carried = typeof Carried.Type
 
+// How zero data retention decided a request, for the network log.
+export const ZdrRule = Schema.Literals([
+  // A model call to a provider, or a server, the owner recorded an agreement for.
+  "agreement",
+  // A model call to a server on this computer, which needs no agreement.
+  "this-computer",
+  // A request it refused before anything was sent; `refusal` names why where the route rules did.
+  "refused",
+  // An agent's web request, while the owner lets agents use the web.
+  "web-allowed",
+  // A request that is not a model call or an agent's web request. Zero data retention stops none of these but sharing
+  // and remote MCP servers.
+  "not-a-model-call",
+  // A model call that did not pass the check conversations and helpers do.
+  "unchecked",
+  // A request no part of Vector labelled. It is listed and let through.
+  "unlabelled",
+]).annotate({ identifier: "EgressZdrRule" })
+export type ZdrRule = typeof ZdrRule.Type
+
+// What zero data retention said about a request, on every line written while it is on.
+export const EventZdr = Schema.Struct({
+  decision: Schema.Literals(["allow", "block"]),
+  rule: ZdrRule,
+  reason: Schema.String,
+  // The route rules' reason (review/privacy.ts ROUTE_REFUSALS), such as `unattested-provider`.
+  refusal: optional(Schema.String),
+  // Who the agreement that covers the request is with.
+  agreement: optional(Schema.String),
+}).annotate({ identifier: "EgressZdr" })
+export type EventZdr = typeof EventZdr.Type
+
+// The two settings that can decide a request.
+export const Setting = Schema.Literals(["local", "zdr"]).annotate({ identifier: "EgressSetting" })
+export type Setting = typeof Setting.Type
+
 // One line of the network log. It records where a request went and why, never its body, path, query or headers.
 export const Event = Schema.Struct({
   id: Schema.String,
@@ -190,10 +228,18 @@ export const Event = Schema.Struct({
   // For a request a browser Vector drives made: the page it opened, or something a page loaded (an image, a script,
   // a frame). The counters count a page as a page read and what pages loaded only as other hosts they reached.
   resource: optional(Schema.Literals(["page", "subresource"])),
+  // The rest is written only while zero data retention is on, so a line without it is Vector Local's alone, as every
+  // line an earlier version wrote is.
+  zdr: optional(EventZdr),
+  // The settings that were on when the request was decided.
+  settings: optional(Schema.Array(Setting)),
+  // For a model call: the provider's name as its owner sees it, and the agent that made it, such as `title`.
+  provider: optional(Schema.String),
+  agent: optional(Schema.String),
 }).annotate({ identifier: "EgressEvent" })
 export type Event = typeof Event.Type
 
-// The network log's counters for one root session, or for the whole process. A helper session (a Vectorscope reviewer,
+// The network log's counters for one session, or for the whole process. A helper session (a Vectorscope reviewer,
 // `brain.learn`) rolls up into the session that launched it, and `helper_requests` says how many of these it made.
 export const Summary = Schema.Struct({
   requests: NonNegativeInt,

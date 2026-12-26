@@ -75,6 +75,7 @@ export function normalizePrefs(value: unknown, platform: "darwin" | "win32" = "d
     keepAwake: typeof input.keepAwake === "boolean" ? input.keepAwake : defaults.keepAwake,
     notify: typeof input.notify === "boolean" ? input.notify : defaults.notify,
     reduceMotion: input.reduceMotion === true,
+    ...(input.training === true ? { training: true } : {}),
     ...(typeof granted.helperVersion === "string" &&
     Computer.clean(granted.helperVersion, 64) === granted.helperVersion &&
     timestamp(granted.at)
@@ -95,7 +96,9 @@ export function locked(field: keyof Computer.ComputerPrefs, policy: Computer.Com
     (field === "enabled" && !policy.enabled) ||
     (field === "mode" && !policy.background) ||
     (field === "keepAwake" && !policy.keepAwake) ||
-    (field === "retention" && policy.maxRetentionDays === 0)
+    (field === "retention" && policy.maxRetentionDays === 0) ||
+    // Where a company manages Hands, the screen stays with models that do not train on it.
+    (field === "training" && policy.managed)
   )
 }
 
@@ -109,12 +112,13 @@ export function resolve(
   next.enabled = next.enabled && timestamp(next.consentedAt) && policy.enabled
   if (!policy.background) next.mode = "foreground"
   if (!policy.keepAwake) next.keepAwake = false
+  if (policy.managed) delete next.training
   next.retention = clampRetention(next.retention, policy.maxRetentionDays)
   return {
     prefs: next,
     policy: { ...policy, apps: new Map(policy.apps), ignored: [...policy.ignored] },
     always: structuredClone([...always]),
-    builtins: ComputerApps.TABLE.filter(
+    builtins: ComputerApps.LISTED.filter(
       (entry) => ComputerApps.NEVER.has(entry.category) || ComputerApps.DEFAULT_BLOCKED.includes(entry),
     ).map((entry) => ({
       key: entry.key,

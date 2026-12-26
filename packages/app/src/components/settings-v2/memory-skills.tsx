@@ -1,7 +1,7 @@
 import type { MemorySettings, MemorySkillDetail, VectorClient } from "@vectordevai/sdk/v2/client"
 import { For, Show, createMemo, createResource, createSignal } from "solid-js"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
-import { holdLabel } from "./memory-model"
+import { SKILL_UNDONE, holdLabel } from "./memory-model"
 import {
   BADGE_TITLES,
   DRAFTERS,
@@ -82,7 +82,7 @@ export function SettingsMemorySkills(props: {
             <h3 class="settings-v2-card-title">Learned skills</h3>
             <p class="settings-v2-card-description">{SKILLS.intro}</p>
             <p class="settings-v2-card-description">
-              {SKILLS.draft} {SKILLS.guests} {SKILLS.shares}
+              {SKILLS.draft} {SKILLS.review} {SKILLS.shares}
             </p>
           </div>
         </div>
@@ -96,24 +96,26 @@ export function SettingsMemorySkills(props: {
               </div>
             </div>
             <div class="settings-v2-row-control settings-v2-row-control--compact">
-              <select
-                class="settings-memory-kind"
-                aria-label="How Vector learns skills"
-                value={props.settings?.skills ?? "review"}
-                onChange={(event) => {
-                  const skills = event.currentTarget.value as MemorySettings["skills"]
-                  void configure(
-                    { skills },
-                    skills === "off"
-                      ? "Vector will not draft skills."
-                      : skills === "auto"
-                        ? "A draft goes live after a second matching success."
-                        : "Drafts wait for your review.",
-                  )
-                }}
-              >
-                <For each={LEARNING}>{(item) => <option value={item.value}>{item.label}</option>}</For>
-              </select>
+              <Show when={props.settings}>
+                <select
+                  class="settings-memory-kind"
+                  aria-label="How Vector learns skills"
+                  value={props.settings?.skills}
+                  onChange={(event) => {
+                    const skills = event.currentTarget.value as MemorySettings["skills"]
+                    void configure(
+                      { skills },
+                      skills === "off"
+                        ? "Vector will not draft skills."
+                        : skills === "auto"
+                          ? "A draft goes live after a second matching success."
+                          : "Drafts wait for your review.",
+                    )
+                  }}
+                >
+                  <For each={LEARNING}>{(item) => <option value={item.value}>{item.label}</option>}</For>
+                </select>
+              </Show>
             </div>
           </div>
           <div class="settings-v2-row-modern">
@@ -122,24 +124,26 @@ export function SettingsMemorySkills(props: {
               <div class="settings-v2-row-description">{SKILLS.privacy}</div>
             </div>
             <div class="settings-v2-row-control settings-v2-row-control--compact">
-              <select
-                class="settings-memory-kind"
-                aria-label="When a model may word a skill's draft"
-                value={props.settings?.skillDrafter ?? "local-only"}
-                onChange={(event) => {
-                  const skillDrafter = event.currentTarget.value as MemorySettings["skillDrafter"]
-                  void configure(
-                    { skillDrafter },
-                    skillDrafter === "off"
-                      ? "Vector drafts skills with its rules only."
-                      : skillDrafter === "always"
-                        ? "A model may word drafts with any model you use."
-                        : "A model words drafts only with Vector Local on.",
-                  )
-                }}
-              >
-                <For each={DRAFTERS}>{(item) => <option value={item.value}>{item.label}</option>}</For>
-              </select>
+              <Show when={props.settings}>
+                <select
+                  class="settings-memory-kind"
+                  aria-label="When a model may word a skill's draft"
+                  value={props.settings?.skillDrafter}
+                  onChange={(event) => {
+                    const skillDrafter = event.currentTarget.value as MemorySettings["skillDrafter"]
+                    void configure(
+                      { skillDrafter },
+                      skillDrafter === "off"
+                        ? "Vector drafts skills with its rules only."
+                        : skillDrafter === "always"
+                          ? "A model may word drafts with any model you use."
+                          : "A model words drafts only with Vector Local on.",
+                    )
+                  }}
+                >
+                  <For each={DRAFTERS}>{(item) => <option value={item.value}>{item.label}</option>}</For>
+                </select>
+              </Show>
             </div>
           </div>
           <Show when={notice()}>
@@ -469,9 +473,7 @@ function SkillRow(props: {
                 size="small"
                 variant="ghost"
                 icon="reset"
-                onClick={() =>
-                  update({ action: "undo" }, "Undone. The version it replaced is back, or Vector will not draft it.")
-                }
+                onClick={() => update({ action: "undo" }, SKILL_UNDONE)}
               >
                 Undo latest version
               </ButtonV2>
@@ -584,7 +586,7 @@ const reloading = new WeakSet<VectorClient>()
 
 // Reloads the directory once no session in it is at work, so the new settings ask for trust without cutting a run
 // short. It outlives the page, since the owner may close Settings while a session runs.
-async function reloadWhenIdle(client: VectorClient) {
+export async function reloadWhenIdle(client: VectorClient) {
   if (reloading.has(client)) return
   reloading.add(client)
   for (;;) {

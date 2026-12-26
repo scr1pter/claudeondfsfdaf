@@ -1,0 +1,692 @@
+/*
+ * The Signature composer's chips row: one row of quiet words under the box, where on the left, how on the right, never
+ * wrapping. No chevrons, boxes or dots at rest: the pointer or the keyboard on a word shows that it opens something. The
+ * chip itself is the ui recipe ([data-component="vxs-chip"][data-kind="blend"]); this file adds the row, what each chip
+ * carries, and the menus the chips open. chip-fit.ts counts the same sizes.
+ */
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] {
+  position: relative;
+  /* Above the box (z-index 10), whose shadow falls on this row and would otherwise dim the chips. */
+  z-index: 11;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 26px;
+  margin-top: 6px;
+  font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-chip"][data-kind="blend"] {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="where"] {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how"],
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how-inner"] {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* With no where group (`compact`) the how group keeps to the right. */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how"] {
+  margin-left: auto;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how-inner"] {
+  transition: opacity 120ms;
+}
+
+/* Terminal mode: the model, mode and effort stay readable but do nothing. */
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-terminal] [data-part="how-inner"] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* Wrappers around a chip (its tooltip's trigger; the effort chip's `prompt-variant-control` hook) size to the chip. */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-tooltip-trigger"],
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="prompt-variant-control"] {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-slot="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-chip-dot, var(--vxs-dot-neutral));
+}
+
+/* The engine has yet to take the mode: the dot is a ring that turns. */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [aria-busy="true"] > [data-slot="dot"] {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--vxs-chip-dot, var(--vxs-dot-neutral));
+  border-top-color: transparent;
+  background: none;
+  animation: vxs-orbit 0.9s linear infinite;
+}
+
+/* Where. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"] {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-chip"][data-kind][data-chip="host"] {
+  padding: 0;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][aria-expanded="true"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] {
+  color: var(--vxs-text);
+}
+
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+/* Nothing chosen yet: "Choose a project" and "Choose a model" ask in the accent colour. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-chip][data-missing],
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-chip][data-missing] {
+  color: var(--vxs-accent-text);
+}
+
+/* A long project name ends in an ellipsis and never pushes the rest of the row out. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] [data-slot="label"] {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="branch"] [data-slot="label"] {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="branch"] [data-slot="label"] {
+  font-family: var(--vxs-font-mono);
+  font-size: 12px;
+}
+
+/* How. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="glyph"] {
+  opacity: 0.7;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"]:hover [data-slot="glyph"],
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][aria-expanded="true"] [data-slot="glyph"] {
+  opacity: 1;
+}
+/* The model is what the row says first; how hard it thinks and how fast it works stand back. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="label"] {
+  max-width: 200px;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+/* A compact row (no where group, no ring) keeps the model name shorter. */
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-compact] [data-chip="model"] [data-slot="label"] {
+  max-width: 96px;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="label"][data-truncated] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+}
+
+/* What the mode allows shows in its own colour; Manual, which asks, stays quiet. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="mode"][data-mode="plan"] {
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="mode"][data-mode="full"] {
+  color: var(--vxs-dot-full);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="effort"] {
+  max-width: 160px;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="effort"][data-max] {
+  color: var(--vxs-glow-text);
+  text-shadow: var(--vxs-glow-shadow);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"] {
+  flex: 0 1 auto;
+  max-width: 116px;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data-mode="research"] {
+  max-width: 184px;
+  color: var(--vxs-research-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data-mode="quick"] {
+  color: var(--vxs-quick-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data-mode="fast"] {
+  color: var(--vxs-glow-text);
+  text-shadow: var(--vxs-glow-shadow);
+}
+/* In a tight row the mode is its dot alone. */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-component="vxs-chip"][data-kind][data-dot] {
+  padding: 0 9px;
+}
+
+/* A tight row: narrower than the board's narrowest. The names end in an ellipsis and no chip lies over another. */
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] {
+  gap: 4px;
+}
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] [data-part="where"] {
+  flex: 0 1 auto;
+  min-width: 56px; /* the host, the gap and what is left of the name */
+}
+/* A long repository name gives way before the chips on the right run out of room (chip-fit.ts counts them). */
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] [data-part="how"] {
+  min-width: var(--vxs-chips-least);
+}
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight][data-step]
+  :is([data-component="vxs-tooltip-trigger"], [data-component="prompt-variant-control"], [data-component="vxs-chip"]) {
+  min-width: 24px;
+}
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-chip"][data-kind]:is([data-chip="project"], [data-chip="effort"]) {
+  padding: 0 3px;
+}
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  :is([data-component="vxs-tooltip-trigger"], [data-component="prompt-variant-control"]):has([data-chip="effort"]),
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-chip"][data-chip="effort"],
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-tooltip-trigger"]:has([data-chip="project"]),
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-chip"][data-chip="project"] {
+  flex: 0 1 auto;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-slot="preview"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: 14px;
+  padding: 0 5px;
+  border: 1px solid rgba(107, 166, 221, 0.45);
+  border-radius: 7px;
+  color: var(--vxs-research-text);
+  font: 500 10px/14px var(--vxs-font-ui);
+  text-shadow: none;
+}
+
+/*
+ * The one ring at the end of the row: the share of the context that is used, then the price where there is one. As quiet as
+ * the choices beside it, until the spending limit is near. chip-fit.ts counts the same sizes. Before it, in the plan's own
+ * warning colours, what is left of a Codium plan that runs low.
+ */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="usage"] {
+  display: flex;
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-part="ring"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin: 0;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-vxs-part="ring"]:is(:hover, [aria-expanded="true"]) {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] [data-vxs-part="ring"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-part="ring-track"] {
+  stroke: var(--vxs-track);
+}
+html[data-shell="signature"] [data-vxs-part="ring-value"] {
+  stroke: var(--vxs-accent);
+}
+html[data-shell="signature"] [data-vxs-part="usage-price"] {
+  margin-left: 3px;
+}
+/* Near the spending limit: the price is amber, and the arc too, which stays when a narrow row has no room for the price. */
+html[data-shell="signature"] [data-vxs-part="ring"][data-state="warn"] [data-vxs-part="usage-price"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-part="ring"][data-state="warn"] [data-vxs-part="ring-value"] {
+  stroke: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"] [data-slot="label"] {
+  color: var(--vxs-needs);
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"][data-level="out"] [data-slot="label"] {
+  color: var(--vxs-failed);
+}
+
+/*
+ * Menus and popovers. The legacy v2 component sheets set `* { text-rendering: geometricPrecision }` on every element,
+ * which draws 13 px text a pixel higher than the board does. The chips' surfaces go back to the default, as the
+ * header's and the sidebar's do. The universal rule has no specificity, so this wins without !important.
+ */
+html[data-shell="signature"] [data-vxs-chips],
+html[data-shell="signature"] [data-vxs-chips] * {
+  text-rendering: auto;
+}
+
+/* A host row: a 14 px glyph, the name, then "Ready" in the row's own size. It shows no check mark. */
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="host"] [data-vxs="menu-item"] [data-part="glyph"] {
+  width: 14px;
+  height: 14px;
+}
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="host"] [data-vxs="menu-item"] [data-part="meta"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: normal;
+  letter-spacing: normal;
+}
+
+/* A mode or speed row carries a description under its label, so it is taller than a plain menu row. */
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] {
+  align-items: flex-start;
+  height: auto;
+  min-height: 0;
+  padding: 6px 8px;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] [data-part="glyph"] {
+  width: 8px;
+  height: 18px;
+}
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] [data-slot="dot"] {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vxs-chip-dot, var(--vxs-dot-neutral));
+}
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] [data-part="label"] {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+/* The check sits on the label's line: a 14 x 18 slot. */
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] [data-part="check"] {
+  height: 18px;
+}
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] [data-slot="name"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vxs-text);
+  font: 500 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="described"] [data-slot="about"] {
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs="menu-heading"][data-row="described"] {
+  padding: 6px 8px 4px;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-row="mono"] [data-part="label"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+/* The project menu's header: the name over its path. */
+html[data-shell="signature"] [data-vxs-chips="project-head"] {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+}
+html[data-shell="signature"] [data-vxs-chips="project-head"] [data-slot="name"] {
+  color: var(--vxs-text);
+  font: 500 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-chips="project-head"] [data-slot="path"] {
+  overflow: hidden;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The project picker (new session). */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"] {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, var(--kb-popper-content-available-height, 420px));
+  padding: 6px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="search"] {
+  display: block;
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="search"]::placeholder {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="list"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="group"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 4px;
+  color: var(--vxs-text-3);
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="group"] svg {
+  flex: none;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"],
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"] {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  cursor: default;
+}
+/* "Open a folder…" and "Clone from GitHub…": plain 28 px rows under the rule. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"] {
+  flex: none;
+  height: 28px;
+  color: var(--vxs-text-row);
+}
+/* The row the arrow keys or the search chose, which Enter takes: filled as in the header's branch list. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-component="vxs-picker-row"][data-active] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+/* Keyboard focus is the inset ring every Signature row has (`data-focus-ring="inset"` on the buttons). */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"]:hover,
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"][aria-pressed="true"],
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"]:hover {
+  background: var(--vxs-row-hover);
+}
+/* One repository alone is a plain row like the two below it (Onboarding board). */
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="row"] {
+  height: 28px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="row"]:not(:hover, [data-active]) {
+  background: transparent;
+  color: var(--vxs-text-row);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"] [data-slot="name"] {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"] [data-slot="path"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"] [data-slot="check"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="rule"] {
+  flex: none;
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="rule"][data-tight] {
+  margin: 4px 6px;
+}
+
+/* "Start from" inside the picker, while the row has no room for the branch chip: many branches scroll. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="starts"] {
+  flex: 0 1 auto;
+  min-height: 60px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="places"] {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="group"][data-start] {
+  padding: 4px 10px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"] {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-row);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"][data-mono] {
+  color: var(--vxs-text);
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+/* Reset and Delete under the worktree's row that was right-clicked. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"][data-manage] {
+  padding-left: 22px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"][data-manage="danger"] {
+  color: var(--vxs-diff-del);
+}
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="branch"] [data-row="manage"] {
+  padding-left: 22px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"]:disabled {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"] [data-slot="name"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"] [data-slot="check"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-accent-text);
+}
+
+/* A long branch list scrolls inside the menu; the folder rows under it stay in view. */
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="branch"] [data-slot="branches"] {
+  max-height: 248px;
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-chips="host"] [data-slot="note"],
+html[data-shell="signature"] [data-vxs-chips="branch"] [data-slot="note"],
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="note"] {
+  margin: 0;
+  padding: 4px 10px 6px;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+
+/* No projects yet (Onboarding board): the host's name, the line under it, and the two ways to add one. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"][data-empty] {
+  padding: 4px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="group"] {
+  padding: 6px 10px 4px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="rule"] {
+  margin: 4px 6px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="action"] [data-slot="glyph"] {
+  width: 16px;
+  height: 16px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="none"] {
+  padding: 2px 10px 6px;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+/* The effort popover: a five-segment track with the level's meaning under it. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="effort"] {
+  padding: 10px 12px 12px;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="title"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="title"] [data-slot="name"] {
+  color: var(--vxs-text);
+  font-weight: 500;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"][data-max] [data-slot="value"] {
+  color: var(--vxs-glow-text);
+  text-shadow: var(--vxs-glow-shadow);
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="track"] {
+  display: flex;
+  gap: 4px;
+  height: 24px;
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"] {
+  flex: 1;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045);
+  cursor: default;
+  transition: background-color var(--vxs-dur-segment) var(--vxs-ease);
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"]:first-child {
+  border-radius: 7px 3px 3px 7px;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"]:last-child {
+  border-radius: 3px 7px 7px 3px;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"][data-lit] {
+  background: var(--vxs-accent);
+  box-shadow: none;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"][data-max] [data-slot="segment"][data-lit] {
+  box-shadow: 0 0 10px rgba(146, 116, 236, 0.45);
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"]:focus-visible {
+  outline: 2px solid var(--vxs-accent-text);
+  outline-offset: 2px;
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="ends"] {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: var(--vxs-text-3);
+  font: 400 10px/12px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="about"] {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--vxs-text-2);
+  font: 400 11px/16px var(--vxs-font-ui);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Less motion gives everything a transition of 1 ms (vector-premium.css). What names no property would animate its
+     width too, and the row is drawn once with its chips over one another. */
+  html[data-shell="signature"] [data-component="vxs-chip-row"],
+  html[data-shell="signature"] [data-component="vxs-chip-row"] * {
+    transition-property: opacity, color, background-color, border-color, box-shadow;
+  }
+  html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how-inner"],
+  html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="glyph"],
+  html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"] {
+    transition: none;
+  }
+  html[data-shell="signature"] [data-component="vxs-chip-row"] [aria-busy="true"] > [data-slot="dot"] {
+    animation: none;
+  }
+}

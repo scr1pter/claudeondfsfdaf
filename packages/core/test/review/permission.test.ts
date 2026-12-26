@@ -3,12 +3,16 @@ import { fnv1a64 } from "@vectordevai/core/review/fingerprint"
 import {
   CHECK_COMMANDS,
   COVERAGE_COMMANDS,
+  ASKED_FILES,
+  ASKED_WORDS,
   CREDENTIAL_FILES,
   ENV_FILES,
+  HELD_FILES,
   holdbackSpelling,
   holdsBack,
   isCoverageCommand,
   reviewPermissionRules,
+  reviewUnreadable,
   SECRET_FILES,
 } from "@vectordevai/core/review/permission"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
@@ -54,6 +58,21 @@ const checks = reviewPermissionRules({ checks: true, truncateGlob })
 const all = (rules: Rule[]) => [...agent, ...rules]
 
 describe("reviewPermissionRules", () => {
+  test("a file is unreadable to a reviewer exactly where the rules of every review deny it", () => {
+    for (const file of [
+      ".env",
+      "config/prod.env",
+      ".env.local",
+      "certs/server.pem",
+      "id.key",
+      ".ssh/config",
+      "a/.aws/credentials",
+    ])
+      expect([file, reviewUnreadable(file), evaluate("read", file, agent, plain)]).toEqual([file, true, "deny"])
+    for (const file of [".env.example", "src/index.ts", "src/env.ts", ".netrc"])
+      expect([file, reviewUnreadable(file), evaluate("read", file, agent, plain)]).toEqual([file, false, "allow"])
+  })
+
   test("keeps requester read denials after every reviewer allow", () => {
     const restricted = reviewPermissionRules({ readDenies: ["private/*", "*.env.example"] })
     expect(evaluate("read", "private/key.ts", agent, restricted)).toBe("deny")
@@ -329,7 +348,7 @@ describe("holdback's read rules (VS-34, SF-14)", () => {
 
   test("exports the payload-only list frozen, each basename in a root and a nested form", () => {
     expect(Object.isFrozen(CREDENTIAL_FILES)).toBe(true)
-    const names = [".envrc", ".netrc", ".pypirc", ".pgpass", ".htpasswd", "credentials"]
+    const names = [".netrc", ".pypirc", ".pgpass", ".htpasswd", "credentials"]
     const keys = ["id_rsa", "id_dsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk"]
     expect([...CREDENTIAL_FILES]).toEqual([
       ...[...names, ...keys].flatMap((name) => [name, `*/${name}`]),
@@ -337,9 +356,35 @@ describe("holdback's read rules (VS-34, SF-14)", () => {
       "*.pfx",
       "*.jks",
       "*.keystore",
+      ".docker/config.json",
+      "*/.docker/config.json",
+      ".kube/*",
+      "*/.kube/*",
+      ".envrc",
+      "*/.envrc",
     ])
     // None was already denied: SECRET_FILES is unchanged, and the lists share no pattern.
     expect(CREDENTIAL_FILES.some((pattern) => (SECRET_FILES as readonly string[]).includes(pattern))).toBe(false)
+  })
+
+  test("reviews hold back what an agent asks about, and beside it only a repository's own settings", () => {
+    const patterns = (list: readonly { patterns: readonly string[] }[]) => list.flatMap((held) => held.patterns)
+    const asked = patterns(ASKED_FILES)
+    expect(ASKED_WORDS.filter((word) => !asked.includes(word))).toEqual([])
+    const held = patterns(HELD_FILES)
+    expect(asked.filter((pattern) => !held.includes(pattern))).toEqual([])
+    expect(held.filter((pattern) => !asked.includes(pattern))).toEqual([
+      ".git/*",
+      "*/.git/*",
+      "*.npmrc",
+      ".envrc",
+      "*/.envrc",
+    ])
+    expect(HELD_FILES).toEqual([
+      { reason: "secret-file", patterns: SECRET_FILES },
+      { reason: "env-file", patterns: ENV_FILES },
+      { reason: "credential-file", patterns: CREDENTIAL_FILES },
+    ])
   })
 
   test("denies the credential files at the root and nested under secrets, and only then", () => {
@@ -360,6 +405,9 @@ describe("holdback's read rules (VS-34, SF-14)", () => {
       "certs/app.pfx",
       "android/release.jks",
       "release.keystore",
+      ".docker/config.json",
+      "home/user/.docker/config.json",
+      "deploy/.kube/config",
     ]) {
       expect([file, evaluate("read", file, agent, secrets)]).toEqual([file, "deny"])
       expect([file, evaluate("read", file, agent, plain)]).toEqual([file, "allow"])

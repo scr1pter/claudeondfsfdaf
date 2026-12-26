@@ -1,0 +1,60 @@
+/* Signature empty states (SIG 4.9, SCREENS 2.4, palette and picker lines). */
+html[data-shell="signature"] [data-vxs="empty"][data-variant="center"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  margin: 0 auto;
+  text-align: center;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="empty"] [data-part="glyph"] {
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+  color: var(--vxs-icon-quiet);
+}
+
+html[data-shell="signature"] [data-vxs="empty"][data-variant="center"] [data-part="title"] {
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="empty"] [data-part="description"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs="empty"] [data-part="action"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs="empty"][data-variant="line"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  text-align: center;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs="empty"][data-variant="dashed"] {
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px dashed var(--vxs-hairline-strong);
+  border-radius: 8px;
+  text-align: left;
+}
+
+html[data-shell="signature"] [data-vxs="empty"][data-variant="dashed"] [data-part="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="empty"][data-variant="dashed"] [data-part="description"] {
+  margin-top: 2px;
+  color: var(--vxs-text-2);
+}

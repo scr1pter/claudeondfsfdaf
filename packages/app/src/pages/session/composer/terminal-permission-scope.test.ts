@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
+import { commandReason, terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
 
 describe("terminal permission scope", () => {
   test("names the terminal and shows the text exactly as it would be typed, with Enter", () => {
@@ -128,5 +128,13 @@ describe("terminal permission scope", () => {
     ).toEqual({ command: "zsh", reason: "Terminals run outside the shell sandbox." })
     expect(unsandboxedPermissionScope({ permission: "bash", metadata: { command: "ls" } })).toBeUndefined()
     expect(unsandboxedPermissionScope({ permission: "unsandboxed_shell", metadata: { command: 1 } })).toBeUndefined()
+  })
+
+  test("a command after computer use says why it asks", () => {
+    expect(commandReason({ permission: "bash", metadata: { command: "git push", reason: " Check it. " } })).toBe(
+      "Check it.",
+    )
+    expect(commandReason({ permission: "bash", metadata: { command: "git push" } })).toBeUndefined()
+    expect(commandReason({ permission: "edit", metadata: { reason: "Check it." } })).toBeUndefined()
   })
 })

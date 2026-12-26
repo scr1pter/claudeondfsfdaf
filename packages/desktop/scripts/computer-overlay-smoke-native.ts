@@ -17,6 +17,7 @@ import {
   COMPUTER_SMOKE_NATIVE_REASONS,
   COMPUTER_SMOKE_NATIVE_PREREQUISITES,
   computerSmokeDriverFailure,
+  computerSmokeDriverRetry,
   computerSmokeMoveProbe,
   parseComputerSmokeDriverResultFrame,
   parseComputerSmokeNativeDiagnostic,
@@ -326,7 +327,7 @@ async function nativeProof(input: NativeProofInput, diagnostic: NativeDiagnostic
       protocol: 1,
       kind: "result",
       phase: "exit",
-      stop: { ...receiptOutcome(result), ...computerSmokeDriverFailure(result) },
+      stop: { ...receiptOutcome(result), ...computerSmokeDriverFailure(result), ...computerSmokeDriverRetry(result) },
       ...(record(result.capture) ? { capture: receiptOutcome(result.capture) } : {}),
       exitCode: status,
     })

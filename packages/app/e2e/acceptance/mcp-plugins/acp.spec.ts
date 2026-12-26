@@ -113,16 +113,9 @@ test("an editor starts `vector acp`, gives it an MCP server, and a prompt runs t
   expect(session.directory).toBe(project)
 })
 
-// Bug: `vector acp` registers an editor's MCP servers with the engine's ordinary MCP add (acp/service.ts
-// registerMcpServers calls sdk.mcp.add), which saves them in the project's integration store. ACP's mcpServers are the
-// servers for that session, yet they outlive it: once the editor quits, the app lists the editor's server for the
-// project and starts it.
-// Repro: from an editor, `vector acp` then session/new with mcpServers [{name: "editor", command: ...}] in a project;
-// quit the editor; open that project in the app and open the MCP dialog: "editor" is listed and its command runs again.
 test("an editor's MCP server is the editor session's: once the editor quits, the app does not list or start it", async ({
   page,
 }) => {
-  test.fail(true, "bug: an editor's ACP MCP server is saved in the project's store and outlives the editor session")
   const project = await newProject("acp-editor-scope")
   const server = stdioServer()
   const log = server.log("scoped")
@@ -145,17 +138,9 @@ test("an editor's MCP server is the editor session's: once the editor quits, the
   expect(starts(log).length).toBe(started)
 })
 
-// Bug: `vector acp` takes the folder's command list once per process (acp/directory.ts caches the snapshot and
-// nothing calls refresh), before session/new registers the editor's MCP servers (acp/service.ts newSession), so their
-// prompts are never offered to the editor; and a prompt whose "/name" is not in that cached list does nothing
-// (service.ts prompt returns without a turn when the command is unknown and not "compact").
-// Repro: an editor runs `vector acp`, session/new with mcpServers [{name: "editor", command: <a server with a prompt
-// "summarize">}], then session/prompt "/editor:summarize release-notes": the prompt ends with no model turn, the server
-// is never asked for the prompt, and available_commands_update never lists editor:summarize.
 test("the editor's MCP server's prompt is offered as a command, and running it sends the prompt to the model", async ({
   model,
 }) => {
-  test.fail(true, "bug: an editor's MCP prompts are never offered, and running one as /server:prompt does nothing")
   const project = await newProject("acp-mcp-prompt")
   const server = stdioServer()
   const log = server.log("prompt")
@@ -174,13 +159,7 @@ test("the editor's MCP server's prompt is offered as a command, and running it s
   await expect.poll(() => commandNames(acp, sessionId)).toContain("editor:summarize")
 })
 
-// Bug: `vector acp` treats any prompt whose text starts with "/" as a command (acp/service.ts detectSlashCommand), and
-// when the name is not a known command and not "compact" it returns without sending anything: the editor gets
-// end_turn, no turn runs, and the message is lost.
-// Repro: from an editor, session/prompt with the text "/tmp/notes.txt has the notes, read them": the prompt ends at
-// once with stopReason end_turn, no agent message comes back, and the model is never asked.
 test("a message that starts with a slash but names no command still reaches the model", async ({ model }) => {
-  test.fail(true, "bug: a prompt that starts with a path is taken for an unknown command and silently dropped")
   const project = await newProject("acp-slash-text")
   const { acp } = await editor(project)
   const { sessionId } = await acp.request<{ sessionId: string }>("session/new", { cwd: project, mcpServers: [] })

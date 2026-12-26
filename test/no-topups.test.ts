@@ -229,10 +229,17 @@ test("each named file and line still has a match, so the allowances stay as smal
   for (const entry of PHRASES) expect(entry.reason.length).toBeGreaterThan(0)
 })
 
-// Codium is monthly plans, its usage shown as a share of the month (codium-tiers-v3-changes.md): nothing the app or
-// the core says about it speaks of credits. Two phrases stay: free models need "no payment or credits", and older
-// servers' " Buy credits at …" suffix is still recognised so it can be replaced.
-const CREDIT_SOURCES = ["packages/app/src", "packages/core/src"]
+// Codium is monthly plans, its usage shown as a share of the month (codium-tiers-v3-changes.md): nothing the clients,
+// the model list or the gateway say about it speaks of credits. Two phrases stay: free models need "no payment or
+// credits", and older servers' " Buy credits at …" suffix is still recognised so it can be replaced.
+const CREDIT_SOURCES = [
+  "packages/app/src",
+  "packages/core/src",
+  "packages/engine/src",
+  "packages/tui/src",
+  "api/_lib/codium-catalog.ts",
+  "api/_lib/model-plan-chat.ts",
+]
 const CREDIT_COPY_ALLOWED = [/\bno payment or credits needed\b/gi, /^ Buy credits at \$\{PURCHASE_URL\}$/g]
 const LITERAL = /(["'`])((?:\\.|(?!\1)[^\\])*)\1/g
 
@@ -251,7 +258,7 @@ function creditCopy(rows: readonly Match[]) {
   })
 }
 
-test("app and core copy never speaks of Codium credits", () => {
+test("client, model list and gateway copy never speaks of Codium credits", () => {
   const result = Bun.spawnSync(
     ["git", "grep", "-n", "-I", "-i", "-z", "-e", "credits", "--", ...CREDIT_SOURCES, ":!*.test.ts", ":!*.test.tsx"],
     { cwd: root },

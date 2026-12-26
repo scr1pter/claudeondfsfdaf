@@ -1,4 +1,6 @@
 import { shell } from "electron"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 
 import { getStore, removeStoreFileIfEmpty } from "./store"
 import { vaultSecrets } from "./vault-secrets"
@@ -21,7 +23,13 @@ const LOGIN_KEY = "login"
 const AVATAR_KEY = "avatarUrl"
 
 const SECURE_STORAGE_ERROR = "Vector can't store the GitHub token securely on this system."
+const CANCELLED = "GitHub sign-in was cancelled."
 const NETWORK_ERROR = "Couldn't reach GitHub. Check your internet connection and try again."
+
+// Vector Local's own sentence when it held the request back, so nobody goes looking for a fault in their connection.
+function unreachable(error: unknown) {
+  return new Error(error instanceof EgressGuard.EgressBlocked ? error.message : NETWORK_ERROR)
+}
 
 export type GithubAuthStatus = {
   configured: boolean
@@ -63,6 +71,8 @@ type DeviceFlow = {
 }
 
 let activeFlow: DeviceFlow | null = null
+// Counts the sign-ins begun, so a code that comes late is known as an earlier one's.
+let begun = 0
 
 export function apiHeaders(token: string): Record<string, string> {
   return {
@@ -86,13 +96,14 @@ export async function startDeviceLogin(input?: { workflow?: boolean }): Promise<
   if (!vaultSecrets.available()) throw new Error(SECURE_STORAGE_ERROR)
   // Restarting sign-in drops any stale flow so an old poll loop can't race us.
   cancelDeviceLogin()
+  const own = ++begun
 
-  const res = await fetch("https://github.com/login/device/code", {
+  const res = await Egress.fetch("github", "https://github.com/login/device/code", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({ client_id: GITHUB_CLIENT_ID, scope: deviceLoginScope(input) }),
-  }).catch(() => undefined)
-  if (!res) throw new Error(NETWORK_ERROR)
+  }).catch(unreachable)
+  if (res instanceof Error) throw res
   const data = (await res.json().catch(() => undefined)) as
     | {
         device_code?: string
@@ -109,6 +120,9 @@ export async function startDeviceLogin(input?: { workflow?: boolean }): Promise<
       data?.error_description || data?.error || `GitHub rejected the sign-in request (HTTP ${res.status}).`,
     )
   }
+
+  // A newer sign-in has begun: taking its place would leave its poll with nothing that can stop it.
+  if (own !== begun) throw new Error(CANCELLED)
 
   const expiresIn = data.expires_in ?? 900
   activeFlow = {
@@ -156,12 +170,12 @@ export async function completeDeviceLogin(): Promise<GithubDeviceLoginResult> {
   if (!flow) return { ok: false, error: "No GitHub sign-in is in progress. Start again." }
   try {
     while (true) {
-      if (flow.cancelled) return { ok: false, error: "GitHub sign-in was cancelled." }
+      if (flow.cancelled) return { ok: false, error: CANCELLED }
       if (Date.now() >= flow.expiresAt) return { ok: false, error: "The sign-in code expired. Start again." }
       await pollDelay(flow)
-      if (flow.cancelled) return { ok: false, error: "GitHub sign-in was cancelled." }
+      if (flow.cancelled) return { ok: false, error: CANCELLED }
 
-      const res = await fetch("https://github.com/login/oauth/access_token", {
+      const res = await Egress.fetch("github", "https://github.com/login/oauth/access_token", {
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/json" },
         body: JSON.stringify({
@@ -169,8 +183,8 @@ export async function completeDeviceLogin(): Promise<GithubDeviceLoginResult> {
           device_code: flow.deviceCode,
           grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         }),
-      }).catch(() => undefined)
-      if (!res) return { ok: false, error: NETWORK_ERROR }
+      }).catch(unreachable)
+      if (res instanceof Error) return { ok: false, error: res.message }
       const data = (await res.json().catch(() => undefined)) as
         | { access_token?: string; error?: string; error_description?: string }
         | undefined
@@ -196,7 +210,9 @@ export async function completeDeviceLogin(): Promise<GithubDeviceLoginResult> {
 }
 
 async function finishLogin(token: string): Promise<GithubDeviceLoginResult> {
-  const res = await fetch("https://api.github.com/user", { headers: apiHeaders(token) }).catch(() => undefined)
+  const res = await Egress.fetch("github", "https://api.github.com/user", { headers: apiHeaders(token) }).catch(
+    () => undefined,
+  )
   if (!res?.ok) return { ok: false, error: "Signed in, but couldn't load your GitHub profile. Try again." }
   const user = (await res.json().catch(() => undefined)) as { login?: string; avatar_url?: string } | undefined
   if (!vaultSecrets.available()) return { ok: false, error: SECURE_STORAGE_ERROR }
@@ -249,7 +265,7 @@ export async function getAuthStatus(): Promise<GithubAuthStatus> {
   if (!token) return { configured, authenticated: false }
 
   try {
-    const res = await fetch("https://api.github.com/user", { headers: apiHeaders(token) })
+    const res = await Egress.fetch("github", "https://api.github.com/user", { headers: apiHeaders(token) })
     if (res.status === 401) {
       // The user revoked the token on github.com — treat as signed out.
       logoutGithub()
@@ -312,11 +328,12 @@ const REPO_PAGE_LIMIT = 5
 
 export async function listRepos(): Promise<GithubRepo[]> {
   const token = await requireToken()
-  const res = await fetch(
+  const res = await Egress.fetch(
+    "github",
     "https://api.github.com/user/repos?sort=pushed&per_page=100&affiliation=owner,collaborator,organization_member",
     { headers: apiHeaders(token) },
-  ).catch(() => undefined)
-  if (!res) throw new Error(NETWORK_ERROR)
+  ).catch(unreachable)
+  if (res instanceof Error) throw res
   if (res.status === 401) {
     logoutGithub()
     throw new Error("Your GitHub session expired. Sign in again.")
@@ -335,7 +352,7 @@ export async function listRepos(): Promise<GithubRepo[]> {
 // A failed later page keeps the repositories already loaded rather than failing the whole list.
 async function laterRepoPages(token: string, url: string | undefined, remaining: number): Promise<RawRepo[]> {
   if (!url || remaining <= 0) return []
-  const res = await fetch(url, { headers: apiHeaders(token) }).catch(() => undefined)
+  const res = await Egress.fetch("github", url, { headers: apiHeaders(token) }).catch(() => undefined)
   if (!res?.ok) return []
   const raw = (await res.json().catch(() => undefined)) as RawRepo[] | undefined
   if (!Array.isArray(raw)) return []
@@ -354,7 +371,7 @@ export function nextPageUrl(link: string | null | undefined) {
 
 export async function createRepo(input: GithubCreateRepoInput): Promise<GithubRepo> {
   const token = await requireToken()
-  const res = await fetch("https://api.github.com/user/repos", {
+  const res = await Egress.fetch("github", "https://api.github.com/user/repos", {
     method: "POST",
     headers: { ...apiHeaders(token), "content-type": "application/json" },
     body: JSON.stringify({
@@ -362,8 +379,8 @@ export async function createRepo(input: GithubCreateRepoInput): Promise<GithubRe
       private: input.private,
       ...(input.description?.trim() ? { description: input.description.trim() } : {}),
     }),
-  }).catch(() => undefined)
-  if (!res) throw new Error(NETWORK_ERROR)
+  }).catch(unreachable)
+  if (res instanceof Error) throw res
   if (res.status === 401) {
     logoutGithub()
     throw new Error("Your GitHub session expired. Sign in again.")
@@ -374,7 +391,10 @@ export async function createRepo(input: GithubCreateRepoInput): Promise<GithubRe
   if (!res.ok) {
     // Surface GitHub's own validation detail ("name already exists on this
     // account") when present — it is friendlier than our generic message.
-    const detail = body?.errors?.map((item) => item.message).filter(Boolean).join(" ")
+    const detail = body?.errors
+      ?.map((item) => item.message)
+      .filter(Boolean)
+      .join(" ")
     throw new Error(detail || body?.message || `GitHub returned HTTP ${res.status} while creating the repository.`)
   }
   if (!body?.name) throw new Error("GitHub created the repository but returned an unexpected response.")

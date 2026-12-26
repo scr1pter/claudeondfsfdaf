@@ -7,6 +7,7 @@ import {
   createPreviewScheduler,
   DEFAULT_SERVER_USERNAME,
   looksLikeServerAddress,
+  sameServerOrigin,
   SERVER_FORM_COPY,
   serverFormCopy,
   serverFormStatus,
@@ -17,6 +18,29 @@ import {
 } from "./server-form-model"
 
 const base = { value: "http://localhost:4096", error: "", checking: false, status: undefined }
+
+describe("sameServerOrigin", () => {
+  test("a path, a trailing slash, letter case and a default port stay on the server", () => {
+    expect(sameServerOrigin("https://build-box.example", "https://BUILD-box.example/")).toBe(true)
+    expect(sameServerOrigin("https://build-box.example", "build-box.example:443/vector")).toBe(true)
+  })
+
+  test("another scheme, host or port is another server", () => {
+    for (const other of [
+      "http://build-box.example:4096",
+      "https://build-box.example",
+      "https://build-box.example:4097",
+      "https://build-box.example.test:4096",
+      "https://build-box.example:4096@other.example",
+    ])
+      expect(sameServerOrigin("https://build-box.example:4096", other)).toBe(false)
+  })
+
+  test("an address that cannot be read is on no server", () => {
+    expect(sameServerOrigin("", "")).toBe(false)
+    expect(sameServerOrigin("https://build-box.example", "https://")).toBe(false)
+  })
+})
 
 describe("looksLikeServerAddress", () => {
   test("waits for something that names a host and port or domain", () => {

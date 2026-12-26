@@ -344,6 +344,7 @@ describe("PublicApi OpenAPI v2 errors", () => {
       ["post", "/session/{sessionID}/shell", ["SessionBusyError"]],
       ["post", "/session/{sessionID}/revert", ["SessionBusyError", "ConflictError"]],
       ["post", "/session/{sessionID}/unrevert", ["SessionBusyError", "ConflictError"]],
+      ["get", "/session/{sessionID}/revert/changed", ["SessionBusyError", "ConflictError"]],
       ["delete", "/session/{sessionID}/message/{messageID}", ["SessionBusyError"]],
       ["delete", "/session/{sessionID}/message/{messageID}/part/{partID}", ["SessionBusyError"]],
     ] as const) {
@@ -400,6 +401,7 @@ describe("PublicApi OpenAPI v2 errors", () => {
       ["get", "/pty/{ptyID}"],
       ["put", "/pty/{ptyID}"],
       ["delete", "/pty/{ptyID}"],
+      ["get", "/pty/{ptyID}/failure"],
       ["post", "/pty/{ptyID}/connect-token"],
     ] as const) {
       expect(componentName(responseRef(spec.paths[route[1]]?.[route[0]]?.responses?.["404"]) ?? "")).toBe(

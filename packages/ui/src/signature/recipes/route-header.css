@@ -1,0 +1,132 @@
+/* Signature route header (SCREENS 1.2). 44 tall, fill main, padding 0 12 0 20 and the room of the window's own buttons, drag region. */
+html[data-shell="signature"] [data-vxs="route-header"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 calc(12px + var(--vxs-window-right, 0px)) 0 20px;
+  background: var(--vxs-main);
+  border-bottom: 1px solid transparent;
+  color: var(--vxs-text);
+  -webkit-app-region: drag;
+  transition: border-color 120ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs="route-header"][data-scrolled] {
+  border-bottom-color: var(--vxs-hairline);
+}
+
+/*
+ * Hidden sidebar: the room of the frame's three 28 px buttons (frame/hidden-chrome.tsx). It is cut out of the drag
+ * region, so the buttons over it take their clicks.
+ */
+html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"] {
+  padding-left: max(12px, var(--vxs-window-left, 0px));
+}
+
+/* Beside the rail the Mac's own buttons reach over its edge (frame/sidebar-store.ts headerPaddingLeft, as above). */
+html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="rail"] {
+  padding-left: max(20px, calc(var(--vxs-window-left, 0px) - 52px));
+}
+
+html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"]::before {
+  content: "";
+  flex: none;
+  width: 84px;
+  height: 28px;
+  margin-right: 8px;
+  -webkit-app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs="route-header"] [data-part="glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs="route-header"] [data-part="title"] {
+  flex: none;
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+
+/* The subtitle shrinks first: all of it, before anything beside it gives way. */
+html[data-shell="signature"] [data-vxs="route-header"] [data-part="subtitle"] {
+  flex: 0 100000 auto;
+  min-width: 0;
+  margin-left: 8px;
+  font: var(--vxs-type-tool);
+  color: var(--vxs-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* In a very narrow window the title gives way too, and Close stays in reach. */
+@media (max-width: 480px) {
+  html[data-shell="signature"] [data-vxs="route-header"] [data-part="title"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+html[data-shell="signature"] [data-vxs="route-header"] [data-part="right"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding-left: 12px;
+  -webkit-app-region: no-drag;
+}
+
+/* The Live pill keeps its own distance in a session's header; here the gap does. */
+html[data-shell="signature"] [data-vxs="route-header"] [data-vxs-part="live-pill"] {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs="route-close"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+  cursor: default;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs="route-close"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs="route-close"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs="route-close"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs="route-header"],
+  html[data-shell="signature"] [data-vxs="route-close"] {
+    transition: none;
+  }
+}

@@ -1,4 +1,6 @@
 import {
+  askTakesAnswer,
+  composer,
   expect,
   messagesOf,
   newSession,
@@ -25,8 +27,8 @@ import {
 // Feature 44: the browser agent. The engine's browser tool drives the desktop app's own agent browser (its browser
 // bridge and browser-agent.ts, bundled and run in a real Electron under a virtual display), which loads the fake web on
 // 127.0.0.1. Each test checks what the transcript shows, the calls the engine stored, what the scripted model was sent,
-// and the requests the fake web received from the agent browser. Clicks and keys need the page on screen, in the
-// Preview (see the Preview-closed test below), so the test that clicks opens the Preview first, as preview.spec.ts does.
+// and the requests the fake web received from the agent browser. The agent works the same with the Preview open and
+// closed: the first test opens it, as preview.spec.ts does, and the Preview-closed tests below do not.
 
 test.use({ allowedErrors: PREVIEW_PROBE_ERRORS })
 
@@ -119,16 +121,6 @@ test("with the shop open in Preview, the agent reads it, follows a link, goes ba
 })
 
 test("with Preview closed, the agent's click reaches the page", async ({ page, model }) => {
-  test.fail(
-    true,
-    "bug: on Linux the agent browser's clicks and keys do nothing while no Preview shows the page, yet report success. " +
-      "Repro: with Preview closed, the model calls browser open_url on a local page, then click #about (a link): the " +
-      "tool says 'Clicked #about' but the page never leaves the shop and no request for /about is made; press Enter in " +
-      "a search field likewise reports 'Pressed Enter' and submits nothing, and type falls back to setting the value. " +
-      "The view sits in the hidden park window (browser-agent.ts parkWindow, show: false), which is never composited, " +
-      "so sendInputEvent's mouse and key events never reach the page. The same Electron with the view in a shown " +
-      "window (Preview open) navigates, as the test above shows.",
-  )
   await model.queue(
     { tools: [{ name: "browser", input: { action: "open_url", url: web().local("shop") } }] },
     { tools: [{ name: "browser", input: { action: "click", selector: "#about" } }] },
@@ -142,8 +134,9 @@ test("with Preview closed, the agent's click reaches the page", async ({ page, m
   const sessionID = await openSessionID(page)
   const calls = await toolCalls(sessionID, "browser")
   expect(calls[1].state?.status).toBe("completed")
-  expect(calls[1].state?.output).toContain("Clicked #about")
-  // The click told the agent it worked; the page must have gone to About.
+  // The click told the agent it moved the page, and the page went to About.
+  expect(calls[1].state?.output).toMatch(/Page settled after \d+ ms, on a new page/)
+  expect(calls[1].state?.output).toContain("About the shop")
   expect(web().hits().map((hit) => `${hit.site}${hit.path}`)).toContain("shop/about")
   expect(calls[2].state?.output).toContain("Family run since 1999.")
 })
@@ -177,14 +170,6 @@ test("the agent opens a second tab, lists, switches and closes tabs", async ({ p
 })
 
 test("a screenshot reaches the model as an image while Preview is closed", async ({ page, model }) => {
-  test.fail(
-    true,
-    "bug: on Linux the agent browser's screenshot fails while no Preview shows the page. Repro: with Preview closed, " +
-      "the model calls browser screenshot after open_url; the desktop's takeScreenshot (browser-agent.ts) runs " +
-      "capturePage on the view parked in the hidden park window (show: false) and Electron answers UnknownVizError " +
-      "('Current display surface not available for capture'), so the tool returns no image. Expected an image/png " +
-      "attachment, as preview.spec.ts gets once Preview shows the same page.",
-  )
   await model.queue(
     { tools: [{ name: "browser", input: { action: "open_url", url: web().local("shop") } }] },
     { tools: [{ name: "browser", input: { action: "screenshot" } }] },
@@ -224,14 +209,16 @@ test("handoff asks the user to finish in the browser; Continue and Cancel each r
   await sendPrompt(page, "Sign me in to the shop")
   const sessionID = await openSessionID(page)
 
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="question"]')
+  const dock = page.locator('[data-component="dock-prompt"][data-kind="question"], [data-vxs-composer="question"]')
   await expect(dock).toBeVisible()
   await expect(dock).toContainText("Sign in to your shop account")
   await expect(dock).toContainText("Sign in or get past the paywall yourself in Preview, then press Continue.")
+  await askTakesAnswer(page)
   await dock.getByRole("radio", { name: /^Continue/ }).click()
   await dock.getByRole("button", { name: "Submit", exact: true }).click()
 
   await expect(dock).toContainText("Check out")
+  await askTakesAnswer(page)
   await dock.getByRole("radio", { name: /^Cancel/ }).click()
   await dock.getByRole("button", { name: "Submit", exact: true }).click()
   await waitForReply(page, "Handoffs done.")
@@ -289,6 +276,41 @@ test("with Preview closed, the indicator names the agent's page; Stop closes its
   )
   await sendPrompt(page, "Open the local shop again")
   await waitForReply(page, "The shop is open again.")
+  await expect(indicator).toContainText("Shop")
+
+  // "x" puts only the indicator away: the browser stays open, and its next page does not bring the indicator again.
+  const before = await commands()
+  await indicator.getByRole("button", { name: "Dismiss", exact: true }).press("Enter")
+  await expect(indicator).toBeHidden()
+  await expect(composer(page)).toBeFocused()
+  await model.queue(
+    { tools: [{ name: "browser", input: { action: "open_url", url: `${shop}?page=2` } }] },
+    { text: "The next page is open." },
+  )
+  await sendPrompt(page, "Open its next page")
+  await waitForReply(page, "The next page is open.")
+  await expect(indicator).toBeHidden()
+  expect((await commands()).slice(before.length)).not.toContain("closeBrowser")
+
+  // Once that browser has closed, here while Settings shows, a new one says so again, and Show opens Preview on it.
+  await page.keyboard.press("ControlOrMeta+Comma")
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeVisible()
+  await page.evaluate(
+    (contextId) =>
+      (window as unknown as { api: { runBrowserAgent(input: unknown): Promise<unknown> } }).api.runBrowserAgent({
+        contextId,
+        command: "closeBrowser",
+      }),
+    sessionID,
+  )
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeHidden()
+  await model.queue(
+    { tools: [{ name: "browser", input: { action: "open_url", url: shop } }] },
+    { text: "The shop is open once more." },
+  )
+  await sendPrompt(page, "Open the local shop once more")
+  await waitForReply(page, "The shop is open once more.")
   await expect(indicator).toContainText("Shop")
   await indicator.getByRole("button", { name: "Show", exact: true }).click()
   await expect(page.getByRole("textbox", { name: "Browser address" })).toHaveValue(shop)

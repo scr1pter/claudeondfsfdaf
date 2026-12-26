@@ -4,11 +4,13 @@ import { NonNegativeInt } from "@vectordevai/core/schema"
 import * as path from "path"
 import * as Tool from "./tool"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { NetworkPath } from "@vectordevai/core/network-path"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { LSP } from "@/lsp/lsp"
+import { PlanShell } from "@/session/plan-shell"
 import DESCRIPTION from "./read.txt"
 import { InstanceState } from "@/effect/instance-state"
-import { assertExternalDirectoryEffect, filterReadListing, readPatterns } from "./external-directory"
+import { assertElsewhere, assertExternalDirectoryEffect, filterReadListing, readPatterns } from "./external-directory"
 import { Instruction } from "../session/instruction"
 import { SessionMemory } from "../session/memory"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -111,7 +113,9 @@ export const ReadTool = Tool.define<
         Effect.catch(() => Effect.succeed([] as string[])),
       )
 
-      const admitted = yield* filterReadListing(ctx, (yield* InstanceState.context).worktree, items, (file) => file)
+      const admitted = yield* filterReadListing(ctx, (yield* InstanceState.context).worktree, items, (file) => file, {
+        folder: dir,
+      })
       if (admitted.length > 0) {
         return yield* Effect.fail(
           new Error(`File not found: ${filepath}\n\nDid you mean one of these?\n${admitted.join("\n")}`),
@@ -123,13 +127,18 @@ export const ReadTool = Tool.define<
 
     const list = Effect.fn("ReadTool.list")(function* (filepath: string) {
       const items = yield* fs.readDirectoryEntries(filepath)
+      const ins = yield* InstanceState.context
+      const away = NetworkPath.each([ins.directory, ins.worktree, filepath])
       return yield* Effect.forEach(
         items,
         Effect.fnUntraced(function* (item) {
           if (item.type === "directory") return item.name + "/"
           if (item.type !== "symlink") return item.name
+          // What a link leads to on another computer nobody allowed yet, so nothing looks whether it is a folder.
+          const link = path.join(filepath, item.name)
+          if (away(link) !== undefined) return item.name
 
-          const target = yield* fs.stat(path.join(filepath, item.name)).pipe(Effect.catch(() => Effect.void))
+          const target = yield* fs.stat(link).pipe(Effect.catch(() => Effect.void))
           if (target?.type === "Directory") return item.name + "/"
           return item.name
         }),
@@ -284,6 +293,8 @@ export const ReadTool = Tool.define<
       // The name the caller used. Windows resolves links (junctions too) below, and a read denial can name a link: it
       // must keep refusing that name after the link moves, as it does where the name is never resolved.
       const spelled = process.platform === "win32" ? path.resolve(FSUtil.windowsPath(filepath)) : filepath
+      const bypass = Boolean(ctx.extra?.["bypassCwdCheck"])
+      const asked = yield* assertElsewhere(ctx, filepath, { bypass })
       if (process.platform === "win32") {
         filepath = FSUtil.normalizePath(filepath)
       }
@@ -303,7 +314,9 @@ export const ReadTool = Tool.define<
       if (stat?.type === "Directory") yield* ctx.assertReadable?.({ files: [filepath], recursive: true }) ?? Effect.void
 
       yield* assertExternalDirectoryEffect(ctx, filepath, {
-        bypass: Boolean(ctx.extra?.["bypassCwdCheck"]),
+        bypass,
+        asked,
+        named: spelled,
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 
@@ -330,10 +343,13 @@ export const ReadTool = Tool.define<
       if (stat.type === "Directory") {
         const items = yield* list(filepath).pipe(
           Effect.flatMap((entries) =>
-            filterReadListing(ctx, instance.worktree, entries, (entry) => [
-              path.resolve(spelled, entry),
-              path.resolve(filepath, entry),
-            ]),
+            filterReadListing(
+              ctx,
+              instance.worktree,
+              entries,
+              (entry) => [path.resolve(spelled, entry), path.resolve(filepath, entry)],
+              { folder: filepath },
+            ),
           ),
         )
         const limit = params.limit ?? DEFAULT_READ_LIMIT
@@ -521,7 +537,8 @@ export const ReadTool = Tool.define<
       }
       output += "\n</content>"
 
-      yield* warm(filepath)
+      // A language server runs the project's own programs, and some build into it. Planning starts none.
+      if (!ctx.extra?.[PlanShell.EXTRA]) yield* warm(filepath)
 
       if (loaded.length > 0) {
         output += `\n\n<system-reminder>\n${loaded.map((item) => (holdback ? holdbackText(item.content) : item.content)).join("\n\n")}\n</system-reminder>`

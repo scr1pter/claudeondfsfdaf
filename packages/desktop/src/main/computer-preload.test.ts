@@ -7,6 +7,7 @@ import type { ElectronAPI } from "../preload/types"
 const invokes: unknown[][] = []
 const listeners = new Map<string, Set<(event: unknown, value: unknown) => void>>()
 const state: { api?: ElectronAPI } = {}
+const taken = { next: (): string | undefined => undefined }
 mock.module("electron", () => ({
   contextBridge: {
     exposeInMainWorld(name: string, api: ElectronAPI) {
@@ -15,7 +16,10 @@ mock.module("electron", () => ({
     },
   },
   ipcRenderer: {
-    invoke: async (...args: unknown[]) => void invokes.push(args),
+    invoke: async (...args: unknown[]) => {
+      invokes.push(args)
+      if (args[0] === "computer-setup-take") return taken.next()
+    },
     send: () => {},
     on(name: string, callback: (event: unknown, value: unknown) => void) {
       listeners.set(name, (listeners.get(name) ?? new Set()).add(callback))
@@ -33,6 +37,7 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
   const computer = state.api!.computer
   expect(computer.supported).toBe(process.platform !== "linux")
   expect(Object.keys(computer).sort()).toEqual([...Computer.PLATFORM_KEYS].sort())
+  computer.onSetupRequest!(() => {})()
   await computer.status()
   await computer.state()
   await computer.command("stop-session", { sessionID: "ses_a" })
@@ -50,7 +55,9 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
   await computer.block({ key: "app:macos:com.apple.iwork.numbers", name: "Numbers", icon: "x" } as never)
   await computer.unblock("app:macos:com.apple.iwork.numbers")
   await computer.deleteScreenshots()
+  await computer.appearance!("signature")
   expect(invokes).toEqual([
+    ["computer-setup-take"],
     ["computer-status"],
     ["computer-state"],
     ["computer-command", "stop-session", { sessionID: "ses_a" }],
@@ -67,6 +74,7 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
     ["computer-block", { key: "app:macos:com.apple.iwork.numbers", name: "Numbers" }],
     ["computer-unblock", "app:macos:com.apple.iwork.numbers"],
     ["computer-delete-screenshots"],
+    ["computer-appearance", "signature"],
   ])
   const used = new Set(invokes.map(([channel]) => channel))
   expect([...used].sort()).toEqual(
@@ -103,4 +111,21 @@ test("a screenshot deletion arrives on its own channel, outside window.api.compu
   expect(seen).toEqual([{ all: true }])
   expect(listeners.get(ComputerScreenshotHistory.CHANNEL)?.size).toBe(0)
   expect(Object.keys(state.api!.computer)).not.toContain("onComputerScreenshotsRemoved")
+})
+
+test("a setup request is only a signal: the window takes what waits, also when it opened later", async () => {
+  const waiting: (string | undefined)[] = ["stop-shortcut", undefined, "check-input"]
+  taken.next = () => waiting.shift()
+  const seen: unknown[] = []
+  const stop = state.api!.computer.onSetupRequest!((value) => seen.push(value))
+  await Bun.sleep(0)
+  expect(seen).toEqual(["stop-shortcut"])
+  const signal = () => [...(listeners.get("computer-setup-request") ?? [])].forEach((listener) => listener({}, "x"))
+  signal()
+  await Bun.sleep(0)
+  signal()
+  await Bun.sleep(0)
+  expect(seen).toEqual(["stop-shortcut", "check-input"])
+  stop()
+  expect(listeners.get("computer-setup-request")?.size ?? 0).toBe(0)
 })

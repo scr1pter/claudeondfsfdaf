@@ -1,6 +1,7 @@
-import type { ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
+import type { EgressEvent, ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { FREE_MODELS_DATA_POLICY } from "@vectordevai/core/free-model-choice"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { LOG_HELD, count, retention } from "@/features/local/local-model"
 
 // Settings › Zero data retention, the agreement dialog, the model picker's "Not zero data retention" group and the
 // composer's chip and banner, as data. The engine decides every model (GET /zdr); nothing here decides a route, so a
@@ -20,6 +21,12 @@ export const NOT_COVERED =
   "Commands the agent runs in the terminal aren't covered. Use permissions or Vector Local to limit them."
 export const HELD =
   "A change to zero data retention in your config file is waiting for you to confirm. Until then, the stricter setting stays on."
+/**
+ * Which Vector the switch is for, shown only where Vector Local's own note is (surfaceNote): the desktop app and Vector
+ * in a terminal outside it read different config folders and keep separate confirmed copies.
+ */
+export const SURFACE =
+  'This switch is for the desktop app. Vector in a terminal outside the app keeps its own setting: vector zdr on turns it on there. A "zdr" block in ~/.vector/vector.json turns it on in both.'
 export const LOCKED = "Your organization manages these settings."
 export const TURN_OFF = {
   title: "Turn off zero data retention?",
@@ -33,6 +40,7 @@ export const STICKY = {
   label: "Zero data retention",
   title: "This conversation started under zero data retention and stays under it.",
 }
+export const LOG_CARD = "Network log"
 export const TAG: Record<ZdrModel["status"], string> = {
   ready: "Ready",
   "needs-agreement": "Needs your agreement",
@@ -45,6 +53,25 @@ export function preview(status: Pick<ZdrStatus, "models">) {
   const ready = status.models.filter((model) => model.status === "ready").length
   if (ready === 0) return "No models are ready yet. Add an agreement below, or run a model on this computer."
   return `Keeps ${ready} of ${status.models.length} models. The rest are hidden from the model picker while this is on.`
+}
+
+/** What Settings says about the network log, which Vector Local keeps too. */
+export function logCardText(days: number) {
+  return `What Vector sent and what was refused: where each request went and why, never what it said. ${retention(days)} The log records while zero data retention is on. It doesn't list connections that commands, MCP servers and other programs on this computer make themselves, or a message the composer stops before it is sent.`
+}
+
+/**
+ * The chip's counts: what the network log has of a session, with its subagents and helpers, or of every session.
+ * Undefined events can't be read. A session can have sent more: before zero data retention was on, or before the log was
+ * cleared or an old day of it removed. So the counts are the log's, not the session's.
+ */
+export function logCounts(events: readonly Pick<EgressEvent, "decision">[] | undefined, session: boolean) {
+  if (!events) return "Vector could not read the network log."
+  const whose = session ? "Network log for this session, its subagents and helpers" : "Network log"
+  if (events.length === 0) return `${whose}: no requests.`
+  const sent = events.filter((event) => event.decision === "allow").length
+  const held = events.length < LOG_HELD ? "" : ` of the latest ${LOG_HELD.toLocaleString("en-US")}`
+  return `${whose}: ${count(sent, "request")} sent, ${events.length - sent} not sent${held}.`
 }
 
 /** The card offering to copy the review settings' agreements, or nothing when there are none to copy. */
@@ -86,7 +113,7 @@ export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, nam
           ? "needs-agreement"
           : "not-available"
       const refused = models.find((model) => model.status === tag && model.refusal)
-      const short = refused?.short ?? (refused?.refusal ? ZdrCopy.short(refused.refusal) : TAG[tag])
+      const short = refused?.short ?? (known(refused?.refusal) ? ZdrCopy.short(refused.refusal) : TAG[tag])
       const why = refused?.why ?? ""
       return {
         id,
@@ -160,8 +187,13 @@ export function withheld(status: Pick<ZdrStatus, "enabled" | "models"> | undefin
 export function message(model: Pick<ZdrModel, "refusal" | "why" | "fix">) {
   if (model.why && model.fix)
     return `Not sent: zero data retention is on, and ${model.why} Nothing left this computer. ${model.fix}`
-  if (model.refusal) return ZdrCopy.message(model.refusal)
+  if (known(model.refusal)) return ZdrCopy.message(model.refusal)
   return "Not sent: zero data retention is on, and Vector can't confirm this model keeps nothing. Nothing left this computer. Pick a model marked Ready."
+}
+
+/** Whether this app has words for a refusal. A newer engine's code it doesn't know still counts as refused. */
+function known(refusal: ZdrModel["refusal"]): refusal is keyof typeof ZdrCopy.COPY {
+  return refusal !== undefined && Object.hasOwn(ZdrCopy.COPY, refusal)
 }
 
 /** Up to `limit` Ready models the banner offers as "Use {model}", in the engine's order, never the selected one. */
@@ -190,9 +222,12 @@ export type PickerRow = {
   host?: string
 }
 
-/** The picker's collapsed "Not zero data retention (n)" group while zero data retention is on: every model not Ready. */
-export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undefined): PickerRow[] {
-  if (!status?.enabled) return []
+/**
+ * The picker's collapsed "Not zero data retention (n)" group while zero data retention is on, or for a conversation that
+ * started under it (`sticky`): every model not Ready.
+ */
+export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undefined, sticky = false): PickerRow[] {
+  if (!status || !active(status, sticky)) return []
   return status.models.flatMap((model) =>
     model.status === "ready"
       ? []
@@ -202,7 +237,7 @@ export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undef
             providerID: model.providerID,
             modelID: model.modelID,
             name: model.name,
-            short: model.short ?? (model.refusal ? ZdrCopy.short(model.refusal) : TAG[model.status]),
+            short: model.short ?? (known(model.refusal) ? ZdrCopy.short(model.refusal) : TAG[model.status]),
             ...(model.refusal === "free-model" ? { caption: FREE_MODELS_DATA_POLICY } : {}),
             agreement: model.status === "needs-agreement",
             ...(model.refusal === "unattested-network-server" && model.agreement ? { host: model.agreement } : {}),

@@ -1,0 +1,104 @@
+# Vector's shell integration for bash. It marks where each command the user runs starts and ends, so Vector's terminal
+# can say which one failed. Vector starts the shell as `bash --posix -l` with ENV set to this file, which bash then reads
+# in place of the login files: the first lines leave POSIX mode, and the login files are read below as bash reads them.
+# Nothing the user owns is changed. The marks go to the terminal alone, and Vector takes them out of what it shows.
+
+builtin set +o posix
+builtin shopt -u inherit_errexit 2>/dev/null
+
+if [[ -n ${VECTOR_SHELL_ENV+x} ]]; then
+  builtin export ENV=$VECTOR_SHELL_ENV
+else
+  builtin unset ENV
+fi
+__vector_nonce=${VECTOR_SHELL_NONCE-}
+builtin unset VECTOR_SHELL_ENV VECTOR_SHELL_NONCE
+
+# The two variables whose defaults differ in POSIX mode. A value the user exported is kept.
+if [[ $(builtin declare -p HISTFILE 2>/dev/null) != "declare -x"* ]]; then HISTFILE=~/.bash_history; fi
+if [[ $(builtin declare -p MAILCHECK 2>/dev/null) != "declare -"*x* ]]; then MAILCHECK=60; fi
+
+# The functions are defined before the user's files are read, so an alias of theirs cannot change them.
+
+# Runs before each prompt, ahead of the user's PROMPT_COMMAND, which finds the last command's status as it was. Where
+# PROMPT_COMMAND has to stay one string (below), PIPESTATUS then holds that status alone.
+__vector_precmd() {
+  builtin local code="${1-$?}"
+  {
+    builtin local -
+    builtin set +eux
+    if [[ $# == 0 && ${PROMPT_COMMAND-} != __vector_precmd* ]]; then
+      # Something was put before it since ("PROMPT_COMMAND=\"…; $PROMPT_COMMAND\"" in a file that was read again), and the
+      # status is that one's. It says nothing this time, and stands first from the next prompt on.
+      PROMPT_COMMAND="__vector_precmd; ${PROMPT_COMMAND-}"
+    else
+      builtin printf '\e]633;%s;D;%s\a' "$__vector_nonce" "$code" >|/dev/tty
+    fi
+    __vector_arm
+    __vector_last=$(HISTTIMEFORMAT= builtin history 1)
+  } 2>/dev/null
+  builtin return "$code"
+}
+
+# Keeps the start mark at the end of the user's PS0, and out of it while prompts are printed without being expanded.
+__vector_arm() {
+  if builtin shopt -q promptvars; then
+    if [[ ${PS0-} != *"$__vector_ps0"* ]]; then PS0=${PS0-}$__vector_ps0; fi
+  elif [[ ${PS0-} == *"$__vector_ps0"* ]]; then
+    PS0=${PS0/"$__vector_ps0"/}
+  fi
+}
+
+# Runs in a subshell as bash expands PS0, right before the command does. The mark's last field is 1 when the history has
+# a new entry since the prompt, which is the command, and 0 when it has none (a repeat, a leading space, HISTIGNORE). The
+# last entry may then be another command, so Vector compares it with what the terminal shows.
+__vector_preexec() {
+  {
+    builtin set +eux
+    builtin local line folder added=1
+    line=$(HISTTIMEFORMAT= builtin history 1)
+    if [[ $line == "$__vector_last" ]]; then added=0; fi
+    if [[ $line =~ ^[[:space:]]*[0-9]+\*?[[:space:]]+ ]]; then line=${line:${#BASH_REMATCH[0]}}; fi
+    __vector_field line "${line:0:4096}"
+    __vector_field folder "$PWD"
+    builtin printf '\e]633;%s;C;%s;%s;%s\a' "$__vector_nonce" "$line" "$folder" "$added"
+  } 2>/dev/null
+}
+
+# Writes text so it stays inside its field of a mark.
+__vector_field() {
+  # `builtin local` splits an unquoted value into words, so the value follows on a line of its own.
+  builtin local text
+  text=$2
+  text=${text//\\/\\\\}
+  text=${text//;/\\x3b}
+  text=${text//$'\n'/\\x0a}
+  text=${text//$'\e'/\\x1b}
+  text=${text//$'\a'/\\x07}
+  builtin printf -v "$1" '%s' "$text"
+}
+
+if [[ -r /etc/profile && ! -d /etc/profile ]]; then builtin source /etc/profile; fi
+if [[ -r ~/.bash_profile && ! -d ~/.bash_profile ]]; then
+  builtin source ~/.bash_profile
+elif [[ -r ~/.bash_login && ! -d ~/.bash_login ]]; then
+  builtin source ~/.bash_login
+elif [[ -r ~/.profile && ! -d ~/.profile ]]; then
+  builtin source ~/.profile
+fi
+
+# PS0 came with bash 4.4. An older bash stays the plain login shell it is by now.
+if [[ -n $__vector_nonce ]] && ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)); then
+  # Guarded, so a child shell that is handed this PS0 prints nothing for it.
+  __vector_ps0='${__vector_nonce:+$(__vector_preexec)}'
+  if [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) =~ ^declare\ -[a-zA-Z]*x ]]; then
+    # An exported PROMPT_COMMAND reaches child shells as long as it is a string, and they have none of these functions.
+    __vector_hook=__vector_precmd
+    PROMPT_COMMAND='__vector_code=$?; ${__vector_hook:+"$__vector_hook" "$__vector_code"}; (exit "$__vector_code"); '${PROMPT_COMMAND-}
+  elif ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then
+    PROMPT_COMMAND=(__vector_precmd ${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"})
+  else
+    PROMPT_COMMAND="__vector_precmd${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+  fi
+  __vector_arm
+fi

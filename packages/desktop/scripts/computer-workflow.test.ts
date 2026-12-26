@@ -141,6 +141,7 @@ const booleanSelectors = [
 const ordinaryJobs = [
   "computer-helper",
   "unit",
+  "desktop",
   "desktop-engine-node",
   "engine-linux",
   "windows-holder-build",
@@ -904,6 +905,11 @@ test("shipping and test archives preserve executable modes while failure diagnos
   expect(required.size).toBe(0)
   expect(candidates).toBeGreaterThan(0)
   expect(reports).toBeGreaterThan(0)
+  // Whoever cannot reach the artifact host reads the measured lock in the log, once the lock check has refused it.
+  const measured = steps(job("mac-build"))
+  const shown = measured.findIndex((step) => step.run === "cat native/out/darwin/identity.lock.computed.json")
+  expect(shown).toBeGreaterThan(measured.findIndex((step) => String(step.run).includes("--check-lock")))
+  expect(measured[shown]!.if).toBe(measured.find((step) => step.name === "Preserve measured lock candidate")!.if)
   const mac = commands(job("mac-build"))
   expect(mac).toMatch(/tar\s+-cpf[^\n]+VectorComputer\.app\s+computer-helper\.json/)
   expect(mac).toMatch(/tar\s+-cpf[^\n]+darwin\s+tests/)

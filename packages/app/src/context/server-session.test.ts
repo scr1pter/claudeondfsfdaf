@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { Message, VectorClient, Part, Session } from "@vectordevai/sdk/v2/client"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
+import { Identifier } from "@/utils/id"
+import { stopSignal } from "@/utils/stop-signal"
 import { createServerSession } from "./server-session"
 
 const session = (id: string, parentID?: string): Session => ({
@@ -146,6 +149,34 @@ describe("server session", () => {
     expect(store.get("root")?.subagentCost).toBe(0.25)
   })
 
+  test("events for a session being deleted do not read it again", async () => {
+    const ctx = setup({ root: session("root"), child: session("child", "root") })
+    const announce = (sessionID: string) => {
+      ctx.store.apply({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+      ctx.store.apply({ type: "session.idle", properties: { sessionID } })
+      ctx.store.apply({ type: "session.next.step.ended", properties: { sessionID } })
+    }
+
+    // Deleted from here: marked before the engine is asked, so its last events are already ignored.
+    ctx.store.markDeleted("root")
+    announce("root")
+    // Deleted elsewhere: the engine says so.
+    ctx.store.apply({ type: "session.deleted", properties: { info: session("child", "root") } })
+    announce("child")
+    await Promise.resolve()
+    expect(ctx.get).toEqual([])
+    expect(ctx.store.deleted("root")).toBe(true)
+    expect(ctx.store.deleted("child")).toBe(true)
+
+    // A refused delete, and a session made again under its ID, are read like any other.
+    ctx.store.markDeleted("root", false)
+    announce("root")
+    ctx.store.apply({ type: "session.created", properties: { info: session("child", "root") } })
+    await Promise.resolve()
+    expect(ctx.get).toEqual([{ sessionID: "root" }])
+    expect(ctx.store.deleted("child")).toBe(false)
+  })
+
   test("resolves lineage by session ID without directory", async () => {
     const ctx = setup({ child: session("child", "root"), root: session("root") })
 
@@ -154,6 +185,136 @@ describe("server session", () => {
     expect(result.root.id).toBe("root")
     expect(ctx.get).toEqual([{ sessionID: "child" }, { sessionID: "root" }])
     expect(ctx.store.lineage.peek("child")).toEqual(result)
+  })
+
+  test("a chat's page asks again after a moment without its server, and not for a folder that is not there", async () => {
+    const answers: (() => Promise<unknown>)[] = []
+    const asked: string[] = []
+    const store = createServerSession({
+      session: {
+        get: async (input: { sessionID: string }) => {
+          asked.push(input.sessionID)
+          return answers.shift()?.() ?? { data: session(input.sessionID) }
+        },
+      },
+    } as unknown as VectorClient)
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    try {
+      answers.push(() => Promise.reject(new Error("The server is away", { cause: { status: 503 } })))
+      expect((await store.lineage.resolve("away")).session.id).toBe("away")
+      expect(asked).toEqual(["away", "away"])
+
+      const gone = { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } }
+      answers.push(() => Promise.reject(gone))
+      expect(await store.lineage.resolve("gone").catch((error: unknown) => error)).toBe(gone)
+      expect(asked).toEqual(["away", "away", "gone"])
+
+      // Today's design asks once and says it at once.
+      localStorage.setItem(SIGNATURE_MIRROR_KEY, "0")
+      const away = new Error("The server is away", { cause: { status: 503 } })
+      answers.push(() => Promise.reject(away))
+      expect(await store.lineage.resolve("today").catch((error: unknown) => error)).toBe(away)
+      expect(asked).toEqual(["away", "away", "gone", "today"])
+    } finally {
+      localStorage.removeItem(SIGNATURE_MIRROR_KEY)
+    }
+  })
+
+  // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.
+  test("reads an open conversation again as the V2 engine records its steps", async () => {
+    const prompt = { info: userMessage("msg_1"), parts: [textPart("msg_1")] }
+    const answer = { info: userMessage("msg_2"), parts: [textPart("msg_2", { text: "Done" })] }
+    const pending = deferredResponse()
+    const client = messageClient(response([prompt]), pending.promise, response([prompt, answer]))
+    const store = createServerSession(client)
+    const step = { type: "session.next.step.ended", properties: { sessionID: "child" } }
+    store.apply(step)
+    await store.sync("child")
+    expect(client.requests).toHaveLength(1)
+
+    store.apply({ type: "session.next.prompted", properties: { sessionID: "child" } })
+    store.apply({ type: "session.next.tool.called", properties: { sessionID: "child" } })
+    await client.requested(2)
+    // Steps recorded while that read is under way are in the next one, however many they are.
+    store.apply(step)
+    store.apply(step)
+    pending.resolve(response([prompt]))
+    await client.requested(3)
+    await store.sync("child")
+    expect(client.requests).toHaveLength(3)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2"])
+  })
+
+  test("a long conversation is not read in ever larger pages, step after step", async () => {
+    const history = Array.from({ length: 100 }, (_, index) => ({ info: userMessage(`msg_${100 + index}`), parts: [] }))
+    const limits: number[] = []
+    const store = createServerSession({
+      session: {
+        get: async () => ({ data: session("child") }),
+        messages: async (input: { limit: number }) => {
+          limits.push(input.limit)
+          return response(history.slice(-input.limit), "cursor")
+        },
+      },
+    } as unknown as VectorClient)
+    await store.sync("child")
+    for (const read of [2, 3, 4]) {
+      store.apply({ type: "session.next.tool.called", properties: { sessionID: "child" } })
+      while (limits.length < read) await Promise.resolve()
+      await store.sync("child")
+    }
+    expect(limits).toEqual([2, 22, 22, 22])
+  })
+
+  test.each([
+    ["a step the V2 engine records", 22, { type: "session.next.step.ended", properties: { sessionID: "child" } }],
+    ["a reconnect", 2, undefined],
+  ])("what came while an older page loads is read after it: %s", async (_, limit, step) => {
+    const [first, second, third] = ["msg_1", "msg_2", "msg_3"].map((id) => ({ info: userMessage(id), parts: [] }))
+    const older = deferredResponse()
+    const client = messageClient(response([second], "cursor"), older.promise, response([first, second, third]))
+    const store = createServerSession(client)
+    await store.sync("child")
+    const loading = store.history.loadMore("child")
+    await client.requested(2)
+
+    const synced = step ? store.apply(step) : store.sync("child", { force: true })
+    older.resolve(response([first]))
+    await loading
+    await client.requested(3)
+    await synced
+    await store.sync("child")
+    // The newest page, with room for all that is loaded by now.
+    expect(client.requests).toHaveLength(3)
+    expect(client.requests[2]).toMatchObject({ before: undefined, limit })
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2", "msg_3"])
+  })
+
+  test("a read of a session ends once all who wait for it gave it up, and the next one starts anew", async () => {
+    const reads: { signal?: AbortSignal; answer: (value: { data: Session }) => void }[] = []
+    const store = createServerSession({
+      session: {
+        get: (_: unknown, options?: { signal?: AbortSignal }) =>
+          new Promise((resolve, reject) => {
+            reads.push({ signal: options?.signal, answer: resolve })
+            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason))
+          }),
+      },
+    } as unknown as VectorClient)
+    const [first, second] = [new AbortController(), new AbortController()]
+    const alone = store.resolve("root", { signal: first.signal }).catch(() => "ended")
+    first.abort()
+    expect(await alone).toBe("ended")
+    expect(await store.resolve("root", { signal: first.signal }).catch(() => "ended")).toBe("ended")
+    expect(reads).toHaveLength(1)
+
+    // Another one waits for this read too, so it goes on.
+    void store.resolve("root", { signal: second.signal }).catch(() => undefined)
+    const other = store.resolve("root")
+    second.abort()
+    expect(reads.map((read) => read.signal?.aborted)).toEqual([true, false])
+    reads[1].answer({ data: session("root") })
+    expect((await other).id).toBe("root")
   })
 
   test("ancillary spend re-reads only that session's metadata", async () => {
@@ -195,6 +356,28 @@ describe("server session", () => {
     expect(answers).toHaveLength(1)
     expect(store.get("root")?.title).toBe("Refactor the request module")
     expect(store.get("root")?.time.updated).toBe(2)
+  })
+
+  test("an undo in another window ends what waits to go to the conversation, and nothing else does", () => {
+    const store = createServerSession({ session: {} } as unknown as VectorClient)
+    const say = (messageID?: string) =>
+      store.apply({
+        type: "session.updated",
+        properties: { info: { ...session("root"), ...(messageID ? { revert: { messageID } } : {}) } },
+      })
+    say()
+    const first = stopSignal("root")
+    say()
+    expect(first.aborted).toBe(false)
+    say("message-2")
+    expect(first.aborted).toBe(true)
+    // What is sent from here on was written knowing it, until more is taken back.
+    const next = stopSignal("root")
+    say("message-2")
+    say()
+    expect(next.aborted).toBe(false)
+    say("message-2")
+    expect(next.aborted).toBe(true)
   })
 
   test("loads session content through the server client", async () => {
@@ -308,6 +491,100 @@ describe("server session", () => {
     await second
 
     expect(store.data.message.child).toEqual([])
+  })
+
+  test("one message an event brings is not the conversation, until its messages are read", async () => {
+    const pending = deferredResponse()
+    const message = userMessage("message")
+    const store = createServerSession(messageClient(pending.promise))
+    expect(store.whole("child")).toBe(false)
+    store.apply({ type: "message.updated", properties: { info: userMessage("newest") } })
+    expect(store.data.message.child).toHaveLength(1)
+    expect(store.whole("child")).toBe(false)
+
+    const reading = store.sync("child")
+    expect(store.whole("child")).toBe(false)
+    pending.resolve(response([{ info: message, parts: [] }]))
+    await reading
+    expect(store.whole("child")).toBe(true)
+  })
+
+  test("an empty conversation that was read is whole, and so is a new one with only its first message", async () => {
+    const store = createServerSession(messageClient(response()))
+    await store.sync("child")
+    expect(store.data.message.child).toEqual([])
+    expect(store.whole("child")).toBe(true)
+
+    const message = userMessage("first", { sessionID: "new" })
+    store.optimistic.add({ sessionID: "new", message, parts: [textPart(message.id, { sessionID: "new" })] })
+    expect(store.whole("new")).toBe(true)
+    store.apply({ type: "message.updated", properties: { info: userMessage("other", { sessionID: "new" }) } })
+    expect(store.whole("new")).toBe(false)
+  })
+
+  test("a session made here is whole before its first message, until one comes that was not written here", async () => {
+    const store = createServerSession(messageClient(response()))
+    expect(store.whole("child")).toBe(false)
+    store.begin(session("child"))
+    expect(store.whole("child")).toBe(true)
+    store.apply({ type: "message.updated", properties: { info: userMessage("other") } })
+    expect(store.whole("child")).toBe(false)
+  })
+
+  test("a new message's ID waits for a conversation that is still being read, and sorts after all of it", async () => {
+    const pending = deferredResponse()
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const client = messageClient(pending.promise)
+    const store = createServerSession(client)
+    void store.sync("child")
+    const ready = store.readLastID("child")
+    pending.resolve(response([{ info: userMessage(last), parts: [] }]))
+    await ready
+    const first = store.nextID("child")
+    const second = store.nextID("child")
+    expect([second, first, last].toSorted()).toEqual([last, first, second])
+    expect(client.requests).toHaveLength(1)
+  })
+
+  test("the last ID is found behind messages from after the time in an ID started over", async () => {
+    const last = "msg_f7cd28800001aaaaaaaaaaaaaa"
+    const time = { created: Date.now() }
+    const lost = [
+      userMessage(Identifier.ascending("message"), { time }),
+      userMessage(Identifier.ascending("message"), { time }),
+    ]
+    const client = messageClient(
+      response(
+        lost.map((info) => ({ info, parts: [] })),
+        "older",
+      ),
+      response([{ info: userMessage(last), parts: [] }]),
+    )
+    const store = createServerSession(client)
+    await store.readLastID("child")
+    expect(store.nextID("child") > last).toBe(true)
+    // It is asked for once.
+    await store.readLastID("child")
+    expect(client.requests).toHaveLength(2)
+  })
+
+  test("older messages are asked for only as far back as the day the time in an ID started over", async () => {
+    const lost = userMessage(Identifier.ascending("message"), { time: { created: Date.now() } })
+    const client = messageClient(
+      response([{ info: lost, parts: [] }], "older"),
+      // From so long ago that the clock's own IDs sort after it.
+      response([{ info: userMessage("msg_000000000001aaaaaaaaaaaaaa"), parts: [] }], "oldest"),
+    )
+    const store = createServerSession(client)
+    await store.readLastID("child")
+    expect(client.requests).toHaveLength(2)
+    expect(store.nextID("child") > lost.id).toBe(true)
+  })
+
+  test("a conversation that cannot be read gives the clock's ID", async () => {
+    const store = createServerSession(messageClient(), { retry: retryImmediately })
+    await store.readLastID("child")
+    expect(store.nextID("child").slice(0, 12)).toBe(Identifier.ascending("message").slice(0, 12))
   })
 
   test("preserves remove then re-add when a refresh omits the message", async () => {
@@ -615,6 +892,59 @@ describe("server session", () => {
 
     expect(store.data.part[message.id]).toEqual([{ ...part, text: "stale delta" }])
     expect(store.data.part_text_accum_delta[part.id]).toBe("stale delta")
+  })
+
+  // A window that opens while an answer is written: the engine names where in the text each piece stands.
+  const words = (message: { id: string }, delta: string, at: number) => ({
+    type: "message.part.delta",
+    properties: { sessionID: "child", messageID: message.id, partID: "part", field: "text", delta, at },
+  })
+
+  test("goes on from the words a page brought, without doubling or losing any that came while it loaded", async () => {
+    const pending = deferredResponse()
+    const message = userMessage("message")
+    const store = createServerSession(messageClient(pending.promise))
+    const loading = store.sync("child")
+    store.apply(words(message, " far", 13))
+    store.apply(words(message, ", and", 17))
+    // The engine read the page between those two.
+    pending.resolve(response([{ info: message, parts: [textPart(message.id, { text: "The answer so far" })] }]))
+    await loading
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and" }])
+
+    store.apply(words(message, " far, and on", 13))
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and on" }])
+    expect(store.data.part_text_accum_delta.part).toBe("The answer so far, and on")
+  })
+
+  test("reads the words it missed once, instead of writing on behind a gap", async () => {
+    const pending = deferredResponse()
+    const message = userMessage("message")
+    const part = textPart(message.id, { text: "The" })
+    const client = messageClient(response([{ info: message, parts: [part] }]), pending.promise)
+    const store = createServerSession(client)
+    await store.sync("child")
+    store.apply(words(message, " answer", 3))
+
+    store.apply(words(message, " far", 13))
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer" }])
+    await client.requested(2)
+    store.apply(words(message, ", and", 17))
+    pending.resolve(response([{ info: message, parts: [{ ...part, text: "The answer so far" }] }]))
+    await Bun.sleep(5)
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and" }])
+
+    // A page that does not help is not asked for again and again.
+    store.apply(words(message, "later", 90))
+    store.apply(words(message, "still", 95))
+    await Bun.sleep(5)
+    expect(client.requests).toHaveLength(2)
+    expect(store.data.part[message.id]).toMatchObject([{ text: "The answer so far, and" }])
+    store.apply({
+      type: "message.part.updated",
+      properties: { sessionID: "child", part: { ...part, text: "All of it" }, time: 2 },
+    })
+    expect(store.data.part[message.id]).toMatchObject([{ text: "All of it" }])
   })
 
   test("accepts fetched text that intentionally replaces an accumulated prefix", async () => {
@@ -1239,6 +1569,65 @@ describe("server session", () => {
 
     expect(ctx.store.data.message.active?.map((message) => message.id)).toEqual(["message"])
     expect(ctx.store.data.session_status["session-0"]).toBeUndefined()
+  })
+
+  const archive = (store: ReturnType<typeof createServerSession>, archived = 5) =>
+    store.apply({
+      type: "session.updated",
+      properties: { info: { ...session("child", "root"), time: { created: 1, updated: archived, archived } } },
+    })
+
+  test("an open archived session keeps its messages, older pages and status at every update", async () => {
+    const page = response([{ info: userMessage("message"), parts: [textPart("message")] }], "older")
+    const store = createServerSession(messageClient(page), { retry: retryImmediately })
+    store.pin("child")
+    await store.sync("child")
+    archive(store)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["message"])
+    expect(store.data.part.message?.map((part) => part.id)).toEqual(["part"])
+    expect(store.history.more("child")).toBe(true)
+    store.apply({ type: "session.status", properties: { sessionID: "child", status: { type: "busy" } } })
+    // A rename or an agent step, still archived.
+    archive(store)
+    archive(store, 6)
+    expect(store.data.session_working("child")).toBe(true)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["message"])
+    expect(store.history.more("child")).toBe(true)
+    // Closed and idle, it is let go like any other.
+    store.apply({ type: "session.status", properties: { sessionID: "child", status: { type: "idle" } } })
+    store.unpin("child")
+    archive(store, 7)
+    expect(store.data.message.child).toBeUndefined()
+    expect(store.history.more("child")).toBe(false)
+  })
+
+  test("an open permission and question survive archive and unarchive", () => {
+    const { store } = setup({})
+    store.remember(session("child", "root"))
+    const ask = { id: "ask", sessionID: "child" }
+    store.apply({ type: "permission.asked", properties: { ...ask, permission: "bash", patterns: [], metadata: {} } })
+    store.apply({ type: "question.asked", properties: { ...ask, questions: [] } })
+    archive(store)
+    store.apply({ type: "session.updated", properties: { info: session("child", "root"), unarchived: true } })
+    expect(store.data.permission.child?.map((item) => item.id)).toEqual(["ask"])
+    expect(store.data.question.child?.map((item) => item.id)).toEqual(["ask"])
+    // Answered, nothing holds it any longer.
+    store.apply({ type: "permission.replied", properties: { sessionID: "child", requestID: "ask" } })
+    store.apply({ type: "question.replied", properties: { sessionID: "child", requestID: "ask" } })
+    archive(store)
+    expect(store.data.permission.child).toBeUndefined()
+    expect(store.data.question.child).toBeUndefined()
+  })
+
+  test("a closed idle session is let go when it is archived", () => {
+    const { store } = setup({})
+    store.remember(session("child", "root"))
+    store.apply({ type: "message.updated", properties: { info: userMessage("message") } })
+    store.apply({ type: "session.status", properties: { sessionID: "child", status: { type: "idle" } } })
+    archive(store)
+    expect(store.data.message.child).toBeUndefined()
+    expect(store.data.session_status.child).toBeUndefined()
+    expect(store.get("child")?.time.archived).toBe(5)
   })
 })
 

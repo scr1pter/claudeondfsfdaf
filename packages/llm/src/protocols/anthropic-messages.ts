@@ -13,13 +13,14 @@ import {
   type LLMRequest,
   type MediaPart,
   type ProviderMetadata,
+  type ReasoningPart,
   type ToolCallPart,
   type ToolDefinition,
   type ToolContent,
   type ToolResultPart,
 } from "../schema"
 import { JsonObject, optionalArray, optionalNull, ProviderShared } from "./shared"
-import { isContextOverflow } from "../provider-error"
+import { classifyRefusal } from "../provider-error"
 import * as Cache from "./utils/cache"
 import { Lifecycle } from "./utils/lifecycle"
 import { ToolSchemaProjection } from "./utils/tool-schema"
@@ -62,6 +63,11 @@ const AnthropicThinkingBlock = Schema.Struct({
   thinking: Schema.String,
   signature: Schema.optional(Schema.String),
   cache_control: Schema.optional(AnthropicCacheControl),
+})
+
+const AnthropicRedactedThinkingBlock = Schema.Struct({
+  type: Schema.tag("redacted_thinking"),
+  data: Schema.String,
 })
 
 const AnthropicToolUseBlock = Schema.Struct({
@@ -125,6 +131,7 @@ type AnthropicUserBlock = Schema.Schema.Type<typeof AnthropicUserBlock>
 const AnthropicAssistantBlock = Schema.Union([
   AnthropicTextBlock,
   AnthropicThinkingBlock,
+  AnthropicRedactedThinkingBlock,
   AnthropicToolUseBlock,
   AnthropicServerToolUseBlock,
   AnthropicServerToolResultBlock,
@@ -159,10 +166,11 @@ const AnthropicToolChoice = Schema.Union([
   Schema.Struct({ type: Schema.tag("tool"), name: Schema.String }),
 ])
 
-const AnthropicThinking = Schema.Struct({
-  type: Schema.tag("enabled"),
-  budget_tokens: Schema.Number,
-})
+const AnthropicThinking = Schema.Union([
+  Schema.Struct({ type: Schema.tag("enabled"), budget_tokens: Schema.Number }),
+  Schema.Struct({ type: Schema.tag("adaptive"), display: Schema.optional(Schema.String) }),
+])
+type AnthropicThinking = Schema.Schema.Type<typeof AnthropicThinking>
 
 const AnthropicBodyFields = {
   model: Schema.String,
@@ -198,6 +206,8 @@ const AnthropicStreamBlock = Schema.Struct({
   text: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),
   signature: Schema.optional(Schema.String),
+  // The whole of a thought Anthropic does not show.
+  data: Schema.optional(Schema.String),
   input: Schema.optional(Schema.Unknown),
   // *_tool_result blocks arrive whole as content_block_start (no streaming
   // delta) with the structured payload in `content` and the originating
@@ -265,10 +275,19 @@ const cacheControl = (breakpoints: Cache.Breakpoints, cache: CacheHint | undefin
 
 const anthropicMetadata = (metadata: Record<string, unknown>): ProviderMetadata => ({ anthropic: metadata })
 
-const signatureFromMetadata = (metadata: ProviderMetadata | undefined): string | undefined => {
-  const anthropic = metadata?.anthropic
-  if (!ProviderShared.isRecord(anthropic)) return undefined
-  return typeof anthropic.signature === "string" ? anthropic.signature : undefined
+const reasoningSignature = (part: ReasoningPart): string | undefined => {
+  const anthropic = part.providerMetadata?.anthropic
+  return (
+    part.encrypted ??
+    (ProviderShared.isRecord(anthropic) && typeof anthropic.signature === "string" ? anthropic.signature : undefined)
+  )
+}
+
+const redactedData = (part: ReasoningPart) => {
+  const anthropic = part.providerMetadata?.anthropic
+  return ProviderShared.isRecord(anthropic) && typeof anthropic.redactedData === "string"
+    ? anthropic.redactedData
+    : undefined
 }
 
 const lowerTool = (breakpoints: Cache.Breakpoints, tool: ToolDefinition, inputSchema: JsonSchema): AnthropicTool =>
@@ -289,11 +308,14 @@ const lowerToolChoice = (toolChoice: NonNullable<LLMRequest["toolChoice"]>) =>
     tool: (name) => ({ type: "tool" as const, name }),
   })
 
+// Another server's ids can have letters Anthropic refuses, as in "functions.read:0".
+const toolID = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_")
+
 const lowerToolCall = (part: ToolCallPart): AnthropicToolUseBlock => {
   const computer = AnthropicComputer.call(part)
   return {
     type: "tool_use",
-    id: part.id,
+    id: toolID(part.id),
     name: computer?.member ?? part.name,
     input: computer?.input ?? part.input,
     ...(computer ? { toolset_name: "computer" as const } : {}),
@@ -302,7 +324,7 @@ const lowerToolCall = (part: ToolCallPart): AnthropicToolUseBlock => {
 
 const lowerServerToolCall = (part: ToolCallPart): AnthropicServerToolUseBlock => ({
   type: "server_tool_use",
-  id: part.id,
+  id: toolID(part.id),
   name: part.name,
   input: part.input,
 })
@@ -321,7 +343,11 @@ const lowerServerToolResult = Effect.fn("AnthropicMessages.lowerServerToolResult
   const wireType = serverToolResultType(part.name)
   if (!wireType)
     return yield* invalid(`Anthropic Messages does not know how to round-trip server tool result for ${part.name}`)
-  return { type: wireType, tool_use_id: part.id, content: part.result.value } satisfies AnthropicServerToolResultBlock
+  return {
+    type: wireType,
+    tool_use_id: toolID(part.id),
+    content: part.result.value,
+  } satisfies AnthropicServerToolResultBlock
 })
 
 const lowerImage = Effect.fn("AnthropicMessages.lowerImage")(function* (part: MediaPart) {
@@ -424,18 +450,22 @@ const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
   breakpoints: Cache.Breakpoints,
 ) {
   const messages: AnthropicMessage[] = []
+  const sent = ProviderShared.withSignedReasoning(
+    request.messages,
+    (part) => reasoningSignature(part) ?? redactedData(part),
+  )
   // Results synthesized after cancellation may have no metadata or current tool definition.
   const computerCalls = new Set(
-    request.messages.flatMap((message) =>
+    sent.flatMap((message) =>
       message.content.flatMap((part) => (part.type === "tool-call" && AnthropicComputer.call(part) ? [part.id] : [])),
     ),
   )
 
-  for (const [index, message] of request.messages.entries()) {
+  for (const [index, message] of sent.entries()) {
     if (message.role === "system") {
-      if (splitsLocalToolResults(request.messages, index))
+      if (splitsLocalToolResults(sent, index))
         return yield* invalid("Anthropic Messages system updates cannot split a local tool call from its tool result")
-      if (supportsNativeSystemUpdates(request) && canUseNativeSystemUpdate(request.messages, index)) {
+      if (supportsNativeSystemUpdates(request) && canUseNativeSystemUpdate(sent, index)) {
         messages.push(yield* lowerNativeSystemUpdate(message, breakpoints))
         continue
       }
@@ -473,10 +503,15 @@ const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
           continue
         }
         if (part.type === "reasoning") {
+          const data = redactedData(part)
+          if (data !== undefined) {
+            content.push({ type: "redacted_thinking", data })
+            continue
+          }
           content.push({
             type: "thinking",
             thinking: part.text,
-            signature: part.encrypted ?? signatureFromMetadata(part.providerMetadata),
+            signature: reasoningSignature(part),
           })
           continue
         }
@@ -506,7 +541,7 @@ const lowerMessages = Effect.fn("AnthropicMessages.lowerMessages")(function* (
         : yield* lowerToolResultContent(part)
       content.push({
         type: "tool_result",
-        tool_use_id: part.id,
+        tool_use_id: toolID(part.id),
         ...(computer ? { toolset_name: "computer" as const } : {}),
         content: blocks,
         is_error: part.result.type === "error" || (computer && AnthropicComputer.failed(part)) ? true : undefined,
@@ -523,7 +558,13 @@ const anthropicOptions = (request: LLMRequest) => request.providerOptions?.anthr
 
 const lowerThinking = Effect.fn("AnthropicMessages.lowerThinking")(function* (request: LLMRequest) {
   const thinking = anthropicOptions(request)?.thinking
-  if (!ProviderShared.isRecord(thinking) || thinking.type !== "enabled") return undefined
+  if (!ProviderShared.isRecord(thinking)) return undefined
+  if (thinking.type === "adaptive")
+    return {
+      type: "adaptive" as const,
+      display: typeof thinking.display === "string" ? thinking.display : undefined,
+    }
+  if (thinking.type !== "enabled") return undefined
   const budget =
     typeof thinking.budgetTokens === "number"
       ? thinking.budgetTokens
@@ -534,11 +575,22 @@ const lowerThinking = Effect.fn("AnthropicMessages.lowerThinking")(function* (re
   return { type: "enabled" as const, budget_tokens: budget }
 })
 
+// `maxTokens` is room for the answer, and Anthropic counts a thinking budget in max_tokens too. A Claude model refuses
+// more than its own output limit; what another server allows beyond the limit it is configured with is not known.
+const lowerMaxTokens = (request: LLMRequest, thinking: AnthropicThinking | undefined) => {
+  const limit = request.model.defaults?.limits?.output ?? request.model.route.defaults.limits?.output
+  const answer = request.generation?.maxTokens ?? limit ?? 4096
+  if (thinking?.type !== "enabled") return answer
+  const total = answer + thinking.budget_tokens
+  if (limit === undefined || limit <= thinking.budget_tokens || !request.model.id.includes("claude-")) return total
+  return Math.min(total, limit)
+}
+
 const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (request: LLMRequest) {
   const toolChoice = request.toolChoice ? yield* lowerToolChoice(request.toolChoice) : undefined
   const generation = request.generation
   const toolSchemaCompatibility = request.model.compatibility?.toolSchema
-  const outputLimit = request.model.defaults?.limits?.output ?? request.model.route.defaults.limits?.output ?? 4096
+  const thinking = yield* lowerThinking(request)
   // Allocate the 4-breakpoint budget in invalidation order: tools → system →
   // messages. Tools live highest in the cache hierarchy, so when callers
   // over-mark we keep their tool hints and shed the message-tail ones first.
@@ -574,12 +626,12 @@ const fromRequest = Effect.fn("AnthropicMessages.fromRequest")(function* (reques
     tools,
     tool_choice: toolChoice,
     stream: true as const,
-    max_tokens: generation?.maxTokens ?? outputLimit,
+    max_tokens: lowerMaxTokens(request, thinking),
     temperature: generation?.temperature,
     top_p: generation?.topP,
     top_k: generation?.topK,
     stop_sequences: generation?.stop,
-    thinking: yield* lowerThinking(request),
+    thinking,
     context_management: yield* AnthropicContext.lower(request),
   }
 })
@@ -725,12 +777,30 @@ const onContentBlockStart = (state: ParserState, event: AnthropicEvent): StepRes
     ]
   }
 
-  if (block.type === "thinking" && block.thinking) {
+  // A thought can come without readable words. Its signature has to go back all the same: Anthropic refuses a tool call
+  // whose message does not open with the thought before it.
+  if (block.type === "thinking") {
     const events: LLMEvent[] = []
+    const id = `reasoning-${event.index ?? 0}`
     return [
       {
         ...state,
-        lifecycle: Lifecycle.reasoningDelta(state.lifecycle, events, `reasoning-${event.index ?? 0}`, block.thinking),
+        lifecycle: block.thinking
+          ? Lifecycle.reasoningDelta(state.lifecycle, events, id, block.thinking)
+          : Lifecycle.reasoningStart(state.lifecycle, events, id),
+      },
+      events,
+    ]
+  }
+
+  if (block.type === "redacted_thinking" && block.data !== undefined) {
+    const events: LLMEvent[] = []
+    const id = `reasoning-${event.index ?? 0}`
+    const started = Lifecycle.reasoningStart(state.lifecycle, events, id)
+    return [
+      {
+        ...state,
+        lifecycle: Lifecycle.reasoningEnd(started, events, id, anthropicMetadata({ redactedData: block.data })),
       },
       events,
     ]
@@ -767,7 +837,8 @@ const onContentBlockDelta = Effect.fn("AnthropicMessages.onContentBlockDelta")(f
     ] satisfies StepResult
   }
 
-  if (delta?.type === "signature_delta" && delta.signature) {
+  // Some servers close a thought with an empty signature.
+  if (delta?.type === "signature_delta" && typeof delta.signature === "string") {
     const events: LLMEvent[] = []
     return [
       {
@@ -851,7 +922,7 @@ const onError = (state: ParserState, event: AnthropicEvent): StepResult => [
   [
     LLMEvent.providerError({
       message: providerErrorMessage(event),
-      classification: isContextOverflow(event.error?.message ?? "") ? "context-overflow" : undefined,
+      classification: classifyRefusal(event.error?.message ?? ""),
     }),
   ],
 ]
@@ -886,6 +957,8 @@ export const protocol = Protocol.make({
     step,
   },
 })
+
+export const withBetas = AnthropicContext.withBetas
 
 const transport = HttpTransport.sseJson.with<AnthropicMessagesBody>()
 

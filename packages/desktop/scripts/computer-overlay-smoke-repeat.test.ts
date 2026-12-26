@@ -61,7 +61,54 @@ test("counts only the closed, observed first-root signature and validated native
   })
 })
 
-test("reports which first root attempt failed without changing its classification", () => {
+test("a pass that had to be repeated says which attempt answered, and stays a pass", async () => {
+  const repeated = (rootAttempt: string) => ({
+    ...good,
+    stdout: [driver({ ok: true, rootAttempt }, 0), report()].join("\n") + "\n",
+  })
+  for (const rootAttempt of ["replacement", "second-replacement", "third-replacement"])
+    expect(observeComputerStop(repeated(rootAttempt))).toEqual({
+      status: "passed",
+      stage: null,
+      uia: null,
+      rootAttempt,
+    })
+  for (const rootAttempt of ["initial", "fourth-replacement", ""])
+    expect(observeComputerStop(repeated(rootAttempt)).reason).toBe("malformed_evidence")
+  const lines: string[] = []
+  const samples = [good, repeated("replacement")]
+  expect(
+    await measureComputerStop(
+      "2",
+      async () => samples.shift()!,
+      (line) => lines.push(line),
+      { stageAvailable: true, now: () => 0 },
+    ),
+  ).toBe(0)
+  expect(lines[0]).not.toContain("rootAttempt")
+  expect(lines[1]).toContain('"rootAttempt":"replacement"')
+  expect(lines[2]).toContain('"usable":2,"passed":2')
+})
+
+test("reports which first attempt failed, and at which lookup, without changing its classification", () => {
+  // The line that Windows printed on 23 December 2026: the first point query, before it could be tried again.
+  const hit = { ...uia, call: "hit" }
+  expect(observeComputerStop(failed("uia-hit-setup", hit))).toEqual({
+    status: "failed",
+    stage: "uia-hit-setup",
+    cause: "core_failure:no_ui_tree",
+    uia: hit,
+    reason: "native_proof_invalid",
+  })
+  for (const call of ["hit", "security", "name", "belongs", "equal", "parent"]) {
+    const traced = { ...uia, call, rootAttempt: "third-replacement", rootWait: "exited" }
+    expect(observeComputerStop(failed("uia-hit-setup", traced))).toMatchObject({ status: "failed", uia: traced })
+    // Only a first root is counted as that known signature, whatever stage is named beside another lookup.
+    expect(observeComputerStop(failed("uia-runtime-id", traced)).status).toBe("failed")
+    expect(observeComputerStop(failed("uia-hit-setup", { ...traced, lookup: "refresh" })).reason).toBe(
+      "malformed_evidence",
+    )
+  }
   for (const rootAttempt of ["initial", "replacement", "second-replacement", "third-replacement"]) {
     const traced = { ...uia, rootAttempt }
     expect(observeComputerStop(failed("uia-root-wrap", traced))).toMatchObject({
@@ -82,7 +129,8 @@ test("reports which first root attempt failed without changing its classificatio
     { ...traced, rootWait: "stuck" },
     { ...uia, rootWait: "exited" },
     { ...traced, lookup: "refresh" },
-    { ...traced, call: "hit" },
+    { ...traced, call: "overlay_hit" },
+    { ...hit, rootWait: "exited" },
   ]) {
     expect(observeComputerStop(failed("uia-root-wrap", invalid)).reason).toBe("malformed_evidence")
   }

@@ -8,11 +8,13 @@ import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { EventTable } from "@vectordevai/core/event/sql"
+import { Identifier } from "@vectordevai/core/id/id"
 import { Location } from "@vectordevai/core/location"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProjectV2 } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -21,7 +23,8 @@ import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionExecution } from "@vectordevai/core/session/execution"
 import { SessionInput } from "@vectordevai/core/session/input"
 import { SessionEvent } from "@vectordevai/core/session/event"
-import { SessionTable } from "@vectordevai/core/session/sql"
+import { SessionMessage } from "@vectordevai/core/session/message"
+import { SessionMessageTable, SessionTable } from "@vectordevai/core/session/sql"
 import { SessionStore } from "@vectordevai/core/session/store"
 import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import { testEffect } from "./lib/effect"
@@ -80,6 +83,87 @@ describe("SessionV2.create", () => {
       expect(yield* session.list({ search: "Swarm planner" })).toEqual([])
       expect((yield* session.list({ limit: 1 })).map((item) => item.id)).toEqual([task.id])
       expect((yield* session.get(planner.id)).internal).toBe("swarm.planner")
+    }),
+  )
+
+  it.effect(
+    "a child takes over the mark of a session that has sent under zero data retention, also from further up",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* SessionV2.Service
+        const { db } = yield* Database.Service
+        const metadata = (sessionID: SessionV2.ID) =>
+          db
+            .select({ metadata: SessionTable.metadata })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, sessionID))
+            .get()
+            .pipe(Effect.map((row) => row?.metadata))
+        const chat = yield* session.create({ location })
+        const before = yield* session.create({ location, parentID: chat.id })
+        expect(yield* metadata(before.id)).toBeFalsy()
+
+        const mark = { [ReviewSessionAdmission.ZDR_STICKY_METADATA]: { since: 1 } }
+        yield* db
+          .update(SessionTable)
+          .set({ metadata: { ...mark, title: "the chat's own" } })
+          .where(eq(SessionTable.id, chat.id))
+          .run()
+
+        // The mark alone: what else the chat's metadata says is about the chat.
+        const planner = yield* session.create({ location, parentID: chat.id, internal: "swarm.planner" })
+        expect(yield* metadata(planner.id)).toEqual(mark)
+        // Its own parent was made before the chat first sent under it, and has no mark.
+        const further = yield* session.create({ location, parentID: before.id })
+        expect(yield* metadata(further.id)).toEqual(mark)
+        expect(yield* metadata((yield* session.create({ location })).id)).toBeFalsy()
+      }),
+  )
+
+  // The time in an id started over on 14 August 2026, so by their ids December comes before July.
+  it.effect("lists conversations and messages of July and December by when they were written", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionV2.Service
+      const { db } = yield* Database.Service
+      const july = Date.UTC(2026, 6, 20)
+      const december = Date.UTC(2026, 11, 20)
+      const sessions = yield* Effect.forEach([december, july, december + 1, july + 1], (at) =>
+        Effect.gen(function* () {
+          const created = yield* session.create({
+            id: SessionV2.ID.make(Identifier.create("ses", "descending", at)),
+            location,
+          })
+          yield* db.update(SessionTable).set({ time_created: at }).where(eq(SessionTable.id, created.id)).run()
+          return { id: created.id, at }
+        }),
+      )
+      const newest = sessions.toSorted((a, b) => b.at - a.at).map((item) => item.id)
+      expect((yield* session.list()).map((item) => item.id)).toEqual(newest)
+      expect((yield* session.list({ order: "asc" })).map((item) => item.id)).toEqual(newest.toReversed())
+      const second = sessions.find((item) => item.id === newest[1])!
+      const page = { anchor: { id: second.id, time: second.at, direction: "next" as const }, limit: 2 }
+      expect((yield* session.list(page)).map((item) => item.id)).toEqual(newest.slice(2))
+
+      const sessionID = newest[3]!
+      const messages = [july, july + 1, december, december + 1].map((at, seq) => ({
+        id: SessionMessage.ID.make(Identifier.create("msg", "ascending", at)),
+        session_id: sessionID,
+        type: "user" as const,
+        seq,
+        time_created: at,
+        time_updated: at,
+        data: { text: `Message ${seq}`, time: { created: at } },
+      }))
+      const written = messages.map((message) => message.id)
+      expect(written.toSorted()).toEqual([...written.slice(2), ...written.slice(0, 2)])
+      yield* db.insert(SessionMessageTable).values(messages.toReversed()).run()
+      expect((yield* session.messages({ sessionID, order: "asc" })).map((item) => item.id)).toEqual(written)
+      expect(
+        (yield* session.messages({ sessionID, order: "asc", cursor: { id: written[1]!, direction: "next" } })).map(
+          (item) => item.id,
+        ),
+      ).toEqual(written.slice(2))
+      expect((yield* session.context(sessionID)).map((item) => item.id)).toEqual(written)
     }),
   )
 

@@ -2,7 +2,7 @@
 
 Written 27 Oct 2026. This file is the contract for every engineer-agent session that builds Vector Codium. It merges the five group designs (billing pipeline, gateway and models, cloud agents, hosted services, product perks, website/legal/docs) and applies their critiques. Appendix A lists the few corrections that were changed or rejected, with the reason.
 
-**Precedence.** Owner decisions of 27 and 30 Oct (in the task and in `codium-tiers-v3-changes.md` §6–8) win. Then this file. Where this file is silent: `codium-tiers-v3.md`, then `codium-tiers-v2.md`, then `codium-tiers.md`, then `codium-label-plan.md` and `cloud-envs-plan.md`. All are in `docs/vector/build/`.
+**Precedence.** Owner decisions of 27 and 30 Oct and 23 Dec (in the task and in `codium-tiers-v3-changes.md` §6–9) win. Then this file. Where this file is silent: `codium-tiers-v3.md`, then `codium-tiers-v2.md`, then `codium-tiers.md`, then `codium-label-plan.md` and `cloud-envs-plan.md`. All are in `docs/vector/build/`.
 
 **Code anchors.** "main" is `main/` at `42346154`. "self-evolving" is branch `self-evolving` in `self-evolving/` (at `5d39462f` when written; read it only through `git show`/`git diff` on committed refs, because a build is editing its working tree). Line numbers are approximate. Find each anchor again before editing.
 
@@ -43,7 +43,7 @@ Status legend: **L** listed when sales open; **S** listed once shipped (§4.14 g
 | | **Plus $10** | **Pro $50** | **Max $100** | **Ultra $200** |
 |---|---|---|---|---|
 | **Headline perks** | @vector in your GitHub on Codium, no API key (S) · PR reviews checked by a second lab (S) · Codium Brain (S, Track B) · Vector Remote (S) | Second opinion with Pro's judges (L) · Brain Vault (S) · Vector Playbooks (S, Track B) | A cloud computer Vector runs for you (S) · Done by Morning (S) · @vector with more: 2 at once, 40 h, scheduled overnight runs, premium models (S) · Release Guard (S) · Ship Desk (S) | 3 cloud computers, 60 h, 12-hour jobs (S) · On Call (S) · The most Codium agent time: 6 at once, 120 h, 2-hour runs (S) · No daily limit (L) |
-| **Models** (all ZDR) | DeepSeek V4.1 Flash (default), Codium Auto, Claude Haiku 5.5, GPT-6 Luna (256K) | + GPT-6.1 Sol, Kimi K3.1 Pro, Gemini 4 Argon, Kimi Long and Argon Long (256K) | + Claude Sonnet 5.5, Sol Deep, DeepSeek Long, Long contexts to 512K, fast lanes (Kimi, Argon) | + Claude Opus 5.5, Sol Deepest, Long contexts to 768K |
+| **Models** (all ZDR; owner, 23 Dec) | DeepSeek V4.1 Flash (default), Codium Auto, Claude Haiku 5.5, GPT-6 Luna (256K), GPT-6.1 Terra, Grok 4.7, Gemini 4 Argon | + Argon Long (256K) | + GPT-6.1 Sol, Sol Deep, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6 Astra, Claude Fable 5.1, DeepSeek Long, Long contexts to 512K, Argon Fast | + Sol Deepest, Long contexts to 768K |
 | **Coming** (C) | — | — | Vector Velocity | Vector Velocity, Vector Labs |
 | Usage, multiple of Plus | 1x | 5.5x (10% more per dollar) | 12x (20% more) | 25x (25% more) |
 | Longest context | 256K | 256K | 512K | 768K, or 512K if the launch test fails |
@@ -53,8 +53,8 @@ Status legend: **L** listed when sales open; **S** listed once shipped (§4.14 g
 | When Codium is busy | waits | waits | first in line, one retry | same |
 | @vector on Codium: at once / Codium agent hours a month / longest run / scheduled a day | 1 / 5 h / 30 min / — | 1 / 15 h / 45 min / — | 2 / 40 h / 45 min / 5 | 6 / 120 h / 120 min / 20 |
 | One run's ceiling | 10% of the month, never above the daily limit | same | same | 10% |
-| Second-lab PR reviews on Codium (panel judge) | yes (Haiku) | yes (Argon) | yes (Sonnet 5.5) | yes (Opus 5.5) |
-| Second opinion judges | — | Sol, Argon | Sonnet 5.5, Sol Deep | Opus 5.5, Sol Deepest |
+| Second-lab PR reviews on Codium (panel judge) | yes (Haiku) | yes (Haiku) | yes (Sonnet 5.5) | yes (Opus 5.5) |
+| Second opinion judges | — | Argon, Terra | Sonnet 5.5, Sol Deep | Opus 5.5, Sol Deepest |
 | Vector Remote: paired computers (also lists cloud runs) | 1 | 3 | 5 | 5 |
 | Phone alerts | yes (S) | yes | yes | yes |
 | Brain Vault | — | 10 GB | 25 GB | 50 GB |
@@ -68,11 +68,11 @@ Status legend: **L** listed when sales open; **S** listed once shipped (§4.14 g
 | Reports | paid tag, 15 an hour | same | read first, 30 an hour | same |
 | Founding members (window only) | +10% usage, price lock, mark | same | price lock, mark | price lock, mark |
 
-**Not offered:** GPT-6.1 Terra and GPT-6 Astra (and Astra Long). They are not ZDR on OpenRouter, the only route Vector uses (owner, 30 Oct; `codium-tiers-v3-changes.md` §8). Sol and its Deep and Deepest variants stay, listed once their OpenRouter ZDR endpoint is captured and accepted (§1.2).
+**Not offered:** Kimi, and GPT-6 Astra Long (owner, 23 Dec; `codium-tiers-v3-changes.md` §9). Terra, Grok, Sol, Astra, Fable, Opus and Sonnet are listed for their plans but served only once an OpenRouter ZDR endpoint for each is captured and accepted (§1.2). Anthropic requires 30-day retention for Fable, so no such endpoint is expected for it.
 
 **Every plan includes:** ZDR routing; no provider keys; no overage charges; **monthly plans only, no top-ups**; usage only as a whole percentage, with a forecast; "Codium" in place of tokens and prices; "upgrade and keep what's left of this month" (a precondition for opening sales, WP A09). When the month is used up, Codium stops until renewal, and your own keys, Vector Local and free models keep working.
 
-**Stays free for everyone:** the desktop app and CLI; your own keys and free models; memory, learned skills and workflow insights; subagents and workflows you write; Vectorscope with your own key, including the three-lab panel and the "Checked by a second lab" line; automations; `vector serve`, `vector web`, `vector invite`; desktop notifications; `vector memory export`/`import`; the report tracker's status and "fixed in this version" notice; Race; distillation and "Bootstrap this repo" with your own model; outbound webhooks; @vector with your own key as a repo secret; Brain Vault's "back up to my own GitHub" backend.
+**Stays free for everyone:** the desktop app and CLI; your own keys and free models; memory, learned skills and workflow insights; subagents and workflows you write; Vectorscope with your own key, including the three-lab panel and the "Checked by a second lab" line; automations; `vector serve`, `vector web`; desktop notifications; `vector memory export`/`import`; the report tracker's status and "fixed in this version" notice; Race; distillation and "Bootstrap this repo" with your own model; outbound webhooks; @vector with your own key as a repo secret; Brain Vault's "back up to my own GitHub" backend.
 
 **The new Max/Ultra perks** were chosen because only Vector can offer them, they are premium on their own, and none is about the Brain or RAG. Each keeps the owner whole: model use comes from the buyer's capped pool, hosted compute is charged into that pool at or above cost, and fixed hosting is a few cents per subscriber.
 - **A cloud computer Vector runs for you** (working label; the product name follows the computer-use brand, `hands-build-spec.md` once written). Close the laptop and Vector finishes the job on a Vector-hosted microVM, with a live view, take-over, credential fields and CAPTCHAs always handed to you, and the browser profile wiped after each job. Never on GitHub Actions.
@@ -98,12 +98,13 @@ Status legend: **L** listed when sales open; **S** listed once shipped (§4.14 g
 | Vector Velocity, Vector Labs | Always shown, always with the "Coming" tag. |
 | Preview models (Ultra) | Only once a catalog entry has a future `previewUntil`. The gate is built, dormant. |
 | GPT-6.1 Sol, Sol Deep, Sol Deepest | A committed capture of Sol's OpenRouter ZDR endpoint (exact provider tag, native context, output including reasoning, every price tier, `xhigh`/`max` effort) is reviewed and accepted in A60, and `ROUTE_ACCEPTANCES` is filled from it (`codium-tiers-v3-changes.md` §8). |
+| GPT-6.1 Terra, Grok 4.7, GPT-6 Astra, Claude Fable 5.1, Claude Sonnet 5.5, Claude Opus 5.5 | The same capture and acceptance for each model, and the allowance decision in `codium-tiers-v3-changes.md` §9 for the ones Plus or Max cannot fit in a day. |
 
 ### 1.3 Taglines (computed)
 
 Each tier has ordered variants. The page shows the first whose required perks are all listed (§4.14), so a tagline never names an unlisted perk.
 - **Plus:** "No keys. Reviews checked by a second lab, @vector in your GitHub, and your agents on your phone." → "No keys. @vector in your GitHub and reviews checked by a second lab." → "No keys. Models from three labs, with an Auto mode that keeps easy work cheap."
-- **Pro:** "Two labs checking each other's work, and your Brain kept safe." → "Two labs checking each other's work, with Sol, Kimi and Argon."
+- **Pro:** "Two labs checking each other's work, and your Brain kept safe." → "Two labs checking each other's work." (Sol moved to Max and Kimi left on 23 Dec.)
 - **Max:** "Close the laptop. Vector finishes on a computer it runs for you." → "Close the laptop. @vector keeps working in your own repo, on your own Actions minutes." → "Claude Sonnet 5.5, Sol Deep and first place in line when Codium is busy."
 - **Ultra:** "The most of everything: three cloud computers, the most Codium agent time and no daily limit." → "The most Codium agent time and no daily limit, with Claude Opus 5.5 and Sol Deepest."
 
@@ -407,7 +408,7 @@ One helper, `codiumKey(...parts)` in `api/_lib/codium-keys.ts`, prefixes every C
 ### 4.7 Pool, holds and admission
 
 - `expectedLimit = creditsMicro + carryMicro − Σ applied debits`. Displays use `total = credits + carry`, `spent = key.usage + debits`.
-- **ADMIT** (one Lua script, one round trip, `api/_lib/model-plan-admit.ts`): purge expired members; check, in order, the account in-flight set (`MODEL_PLAN_CONCURRENCY`), the global set whose last `MODEL_PLAN_PRIORITY_RESERVE` is kept for rank ≥3 (`MODEL_PLAN_BUSY`), monthly `available − held ≥ required` (`MODEL_PLAN_EXHAUSTED`), daily `day.total + heldToday + required ≤ dailyShare × total` (`MODEL_PLAN_DAILY_LIMIT`), purpose `brain` share (`MODEL_PLAN_BRAIN_SHARE`), and run `run + runHeld + required ≤ ceiling` (`MODEL_PLAN_RUN_LIMIT`). Then it adds every member with one deadline (admission + 660 s), extending each set's TTL to the larger of current and new.
+- **ADMIT** (one Lua script, one round trip, `api/_lib/model-plan-admit.ts`): purge expired members; check, in order, the account in-flight set (`MODEL_PLAN_CONCURRENCY`), the global set whose last `MODEL_PLAN_PRIORITY_RESERVE` is kept for rank ≥3 (`MODEL_PLAN_BUSY`), monthly `available − held ≥ required` (`MODEL_PLAN_EXHAUSTED`), daily `day.total + heldToday + required ≤ dailyShare × total` (`MODEL_PLAN_DAILY_LIMIT`; when `required` alone is more than `dailyShare × total`, see the two rows of §4.10), purpose `brain` share (`MODEL_PLAN_BRAIN_SHARE`), and run `run + runHeld + required ≤ ceiling` (`MODEL_PLAN_RUN_LIMIT`). Then it adds every member with one deadline (admission + 660 s), extending each set's TTL to the larger of current and new.
 - **SETTLE:** replace the hold with the settled charge for 30 s, `HINCRBY day total` (and `brain`), `INCRBY run`. A stream that breaks off adds the hold amount to the day and run buckets (errs toward refusing).
 - **holdPool(account, usd, ttlMs, purpose)** for hosted and any non-model charge: same set; `settle(chargedUsd, ref)` writes the debit, PATCHes the limit under the lease, then marks it applied; the hold stays until applied.
 
@@ -452,7 +453,7 @@ Body `{error:{code, message, ...}}`. "Kind" is the client mapping in `packages/c
 | 401 | `MODEL_PLAN_RUN_EXPIRED` | run: commit and open a draft PR |
 | 402 | `MODEL_PLAN_REQUIRED`, `MODEL_PLAN_PAYMENT_REQUIRED {reason, action?}`, `MODEL_PLAN_EXHAUSTED` | credits: "See plans" without a plan, "Change plan" or "Update card" by reason; never retried |
 | 402 | `MODEL_PLAN_CAPACITY` | capacity |
-| 403 | `MODEL_PLAN_UPGRADE_REQUIRED {plan, planName, previewUntil?}` | upgrade: Change plan; never retried. An account without a plan gets 402 REQUIRED first |
+| 403 | `MODEL_PLAN_UPGRADE_REQUIRED {plan?, planName?, previewUntil?}` | upgrade: Change plan; never retried. An account without a plan gets 402 REQUIRED first. The daily check answers it too, without `plan` and `planName`, when one request needs more than the plan's normal day (its full month as sold, at its normal daily share) |
 | 403 | `CODIUM_PERK_REQUIRED {perk, plan}`, `MODEL_PLAN_BLOCKED` | upgrade / contact |
 | 409 | `MODEL_PLAN_EXISTS` (checkout with a subscription), `MODEL_PLAN_CHANGE_UNAVAILABLE` (old portal `flow:"change"`, or an upgrade refused) | opens the plan picker or vectordev.ai/account |
 | 409 | `HOSTED_SESSION_PAUSED` | wait while the user has control |
@@ -460,7 +461,7 @@ Body `{error:{code, message, ...}}`. "Kind" is the client mapping in `packages/c
 | 426 | `CODIUM_UPDATE_REQUIRED` | unavailable: "Update Vector to keep using Vector Codium." |
 | 429 | `RATE_LIMITED`, `MODEL_PLAN_BUSY` | retry |
 | 429 | `MODEL_PLAN_CONCURRENCY` (retry-after-ms 1500–4000 + jitter) | wait: retried up to 15 min without counting attempts |
-| 429 | `MODEL_PLAN_DAILY_LIMIT` (retry-after to 00:00 UTC) | daily: not retried |
+| 429 | `MODEL_PLAN_DAILY_LIMIT` (retry-after to 00:00 UTC; none when one request is more than the day of a plan's temporary starting limits, because the next midnight does not end those) | daily: not retried |
 | 429 | `MODEL_PLAN_RUN_LIMIT {limit: "ceiling" \| "hours" \| "at-once"}`, `MODEL_PLAN_BRAIN_SHARE` | run / skip quietly: not retried, not a credit code |
 | 503 | `MODEL_PLAN_RENEWING` (retry-after 30) | retried like busy |
 | 503 | `MODEL_PLAN_MODEL_UNAVAILABLE` | "temporarily unavailable; pick another model" |
@@ -492,11 +493,11 @@ Paused shape: `{active:true, access:false, plan:{…state:"paused"}, empty:false
 
 ### 4.12 Catalog and `/models`
 
-`ModelPlanModel` (in `api/_lib/model-plan-config.ts`) adds optional: `upstream` (required when the id contains `:`), `minPlan` (default `vector-10`), `previewUntil`, `providerOnly: string[]` (adds `provider.only` and `allow_fallbacks:false`; `zdr:true`, `data_collection:"deny"` and `max_price` always stay), `tierContext: Record<PlanId, number>` (keys at or above `minPlan`, values never falling as rank rises and never above that plan's `contextMax`), `manualOnly`, `lab: "deepseek" | "anthropic" | "openai" | "moonshot" | "google"`, `weight` (public price ratio, DeepSeek = 1). `reasoningEffort` widens to `high | xhigh | max`. `CODIUM_AUTO_ROLES[plan] = {floor, default, ceiling}`: floor Luna, default DeepSeek, ceiling DeepSeek / Sol / Sol Deep / Sol Deepest. `CODIUM_JUDGES[plan]` maps worker → judge from another lab (Pro: Sol judges DeepSeek, Kimi, Haiku and Argon; Argon judges Sol and Luna; Max: Sonnet 5.5 judges non-Anthropic workers, Sol Deep judges Anthropic; Ultra: Opus 5.5 and Sol Deepest the same way; never a `manualOnly` model). `CODIUM_REVIEW_PAIRS[plan] = {triage, confirm, panelJudge}`: Plus DeepSeek → Luna, panel Haiku; Pro DeepSeek → Sol, panel Argon; Max DeepSeek → Sol Deep, panel Sonnet 5.5; Ultra DeepSeek → Sol Deepest, panel Opus 5.5.
+`ModelPlanModel` (in `api/_lib/model-plan-config.ts`) adds optional: `upstream` (required when the id contains `:`), `minPlan` (default `vector-10`), `previewUntil`, `providerOnly: string[]` (adds `provider.only` and `allow_fallbacks:false`; `zdr:true`, `data_collection:"deny"` and `max_price` always stay), `tierContext: Record<PlanId, number>` (keys at or above `minPlan`, values never falling as rank rises and never above that plan's `contextMax`), `manualOnly`, `lab: "deepseek" | "anthropic" | "openai" | "moonshot" | "google" | "xai"`, `weight` (public price ratio, DeepSeek = 1). `reasoningEffort` widens to `high | xhigh | max`. `CODIUM_AUTO_ROLES[plan] = {floor, default, ceiling}`: floor Luna, default DeepSeek, ceiling DeepSeek / Argon / Sol Deep / Sol Deepest. `CODIUM_JUDGES[plan]` maps worker → judge from another lab (Pro: Argon judges every other lab's models and Terra judges Argon; Max: Sonnet 5.5 judges non-Anthropic workers, Sol Deep judges Anthropic; Ultra: Opus 5.5 and Sol Deepest the same way; never a `manualOnly` model). `CODIUM_REVIEW_PAIRS[plan] = {triage, confirm, panelJudge}`: Plus DeepSeek → Luna, panel Haiku; Pro DeepSeek → Argon, panel Haiku; Max DeepSeek → Sol Deep, panel Sonnet 5.5; Ultra DeepSeek → Sol Deepest, panel Opus 5.5.
 
-Catalog entries (holds in brackets): DeepSeek V4.1 Flash 1017 (default); Haiku 5.5; Luna 256K [0.040]; Sol High 128K/8,192 [0.442]; Kimi; Argon; Kimi Long and Argon Long (tierContext 256K/512K/768K) [0.594 / 1.106 / 1.618]; DeepSeek Long (Max 512K, Ultra 768K) [0.173 / 0.250]; Sonnet 5.5 200K/16,384 [0.730]; Sol Deep xhigh 128K/16,384 [0.532]; Kimi Fast `moonshotai/highspeed` $4/$20 [0.676]; Argon Fast `google-vertex/global/priority` $3.60/$18 [0.608]; Opus 5.5 200K/32,768 [1.821]; Sol Deepest max 256K/32,768 [1.064]. Terra, Astra and Astra Long are not catalog entries (owner, 30 Oct; `codium-tiers-v3-changes.md` §8), and the Sol entries stay staged until their OpenRouter ZDR endpoint is accepted. Long entries and fast lanes are `manualOnly`: never an Auto role, helper, default judge, swarm or routing target. Velocity has no catalog entry until it launches.
+**The list of entries is superseded by `codium-tiers-v3-changes.md` §9 (23 Dec); these are the 30 Oct ones.** Catalog entries (holds in brackets): DeepSeek V4.1 Flash 1017 (default); Haiku 5.5; Luna 256K [0.040]; Sol High 128K/8,192 [0.442]; Kimi; Argon; Kimi Long and Argon Long (tierContext 256K/512K/768K) [0.594 / 1.106 / 1.618]; DeepSeek Long (Max 512K, Ultra 768K) [0.173 / 0.250]; Sonnet 5.5 200K/16,384 [0.730]; Sol Deep xhigh 128K/16,384 [0.532]; Kimi Fast `moonshotai/highspeed` $4/$20 [0.676]; Argon Fast `google-vertex/global/priority` $3.60/$18 [0.608]; Opus 5.5 200K/32,768 [1.821]; Sol Deepest max 256K/32,768 [1.064]. Terra, Astra and Astra Long are not catalog entries (owner, 30 Oct; `codium-tiers-v3-changes.md` §8), and the Sol entries stay staged until their OpenRouter ZDR endpoint is accepted. Long entries and fast lanes are `manualOnly`: never an Auto role, helper, default judge, swarm or routing target. Velocity has no catalog entry until it launches.
 
-`GET /api/model-plans/models` reads only the snapshot and the runtime model switches: no Stripe, no OpenRouter. New clients get `{enabled, plan, limits:{inFlight}, models:[{id, name, contextLength, maxOutputTokens, lab, weight, role?, manualOnly?, locked?:{plan, name, previewUntil?}, preview?:{until}, auto?}], judges?, review}` with the synthetic `vector/codium-auto` entry after DeepSeek. Old clients get only unlocked models in the four-field shape (Plus's set without a plan) and no Auto. Below `MODEL_PLANS_MIN_CLIENT`: `{enabled:false, models:[]}`.
+`GET /api/model-plans/models` reads only the snapshot, the account record (for the size of its day, which decides which models are `manualOnly`) and the runtime model switches: no Stripe, no OpenRouter. New clients get `{enabled, plan, limits:{inFlight}, models:[{id, name, contextLength, maxOutputTokens, lab, weight, role?, manualOnly?, locked?:{plan, name, previewUntil?}, preview?:{until}, auto?}], judges?, review}` with the synthetic `vector/codium-auto` entry after DeepSeek. Old clients get only unlocked models in the four-field shape (Plus's set without a plan) and no Auto. Below `MODEL_PLANS_MIN_CLIENT`: `{enabled:false, models:[]}`.
 
 ### 4.13 Estimate API
 
@@ -1068,7 +1069,7 @@ No D1 or Queues are used: per-account Durable Objects hold ops state, and Vercel
 
 ### 8.3 Decisions
 
-**Already taken by this contract** (each is the plan's recommended pick or follows a critique; the owner may override): Sol in, Terra and Astra out (owner, 30 Oct; `codium-tiers-v3-changes.md` §8); Auto ceilings are Sol variants; 403 for locked models and 429 daily limit at 00:00 UTC; one retry on Max and Ultra; unmarked tokens refused for Codium; founding window 500 or 90 days with lock and +10% on Plus and Pro; Second opinion off by default; Codium Brain share about 10%, asked once; Auto may switch the main model only inside Auto; report tracker, Race, the review panel and Bootstrap free; no monthly calls and no Labs live; Vault via R2 after the legal read, with the free GitHub backend; Remote on Cloudflare with an outside review; hosted computer on Vercel Sandbox only with a written OK; no server merges in v1; meters reset on every new period including an upgrade; cloud-agent hours do not carry on an upgrade (the new plan's full hours apply).
+**Already taken by this contract** (each is the plan's recommended pick or follows a critique; the owner may override): the 23 Dec model lists (owner; `codium-tiers-v3-changes.md` §9); Auto's ceiling is Argon on Pro and a Sol variant on Max and Ultra; 403 for locked models and for a model whose one request is more than the plan's day, and 429 daily limit at 00:00 UTC; one retry on Max and Ultra; unmarked tokens refused for Codium; founding window 500 or 90 days with lock and +10% on Plus and Pro; Second opinion off by default; Codium Brain share about 10%, asked once; Auto may switch the main model only inside Auto; report tracker, Race, the review panel and Bootstrap free; no monthly calls and no Labs live; Vault via R2 after the legal read, with the free GitHub backend; Remote on Cloudflare with an outside review; hosted computer on Vercel Sandbox only with a written OK; no server merges in v1; meters reset on every new period including an upgrade; cloud-agent hours do not carry on an upgrade (the new plan's full hours apply).
 
 **Still open:**
 1. Renewal grace length (default 120 minutes).
@@ -1078,7 +1079,7 @@ No D1 or Queues are used: per-account Durable Objects hold ops state, and Vercel
 5. "Vector Velocity: only on Max and Ultra" binds future pricing: Velocity could not later be sold to Max and Ultra subscribers as an add-on.
 6. Stripe Tax on or off.
 7. The computer-use brand name for the cloud computer.
-8. ~~Whether to list GPT-6 Astra at launch if its `azure` route stays below about 90% uptime.~~ Resolved 30 Oct: Astra is not offered (`codium-tiers-v3-changes.md` §8).
+8. Whether to serve GPT-6 Astra if its `azure` route stays below about 90% uptime. Astra is on the Max and Ultra lists again since 23 Dec (`codium-tiers-v3-changes.md` §9).
 9. Whether Sol may be accepted if the new capture shows its only OpenRouter ZDR endpoint is OpenRouter's `azure` provider tag, as active Luna's is (`codium-tiers-v3-changes.md` §8, open question). Until then Sol stays staged.
 
 ---

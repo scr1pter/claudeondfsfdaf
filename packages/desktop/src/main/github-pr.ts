@@ -5,6 +5,7 @@ import {
   githubGraphql,
   githubJson,
   GithubRequestError,
+  NoGithubRemoteError,
   parseGithubRemote,
   pickBaseRemote,
   readTail,
@@ -565,14 +566,10 @@ async function currentHead(access: GithubAccess, repo: GithubRepoRef, number: nu
 
 async function pullRequestContext(cwd: string) {
   const directory = requirePullRequestDirectory(cwd)
-  const access = await resolveGithubAccess()
+  const access = await resolveGithubAccess(directory)
   if (!access) throw new Error("Sign in to GitHub to work with pull requests.")
   const remote = pickBaseRemote(await gitRemotes(directory))
-  if (!remote) {
-    throw new Error(
-      "This repository has no GitHub remote. Add one with: git remote add origin https://github.com/<owner>/<repo>.git",
-    )
-  }
+  if (!remote) throw new NoGithubRemoteError()
   return { access, repo: remote.repo }
 }
 

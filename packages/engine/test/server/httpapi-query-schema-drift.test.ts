@@ -79,6 +79,7 @@ const booleanSdkQueryParams = [
   { method: "get", path: ExperimentalPaths.session, name: "roots" },
   { method: "get", path: ExperimentalPaths.session, name: "archived" },
   { method: "get", path: SessionPaths.list, name: "roots" },
+  { method: "get", path: SessionPaths.list, name: "archived" },
   { method: "get", path: ExperimentalPaths.taskChanges, name: "diff" },
 ] satisfies Array<{ method: Method; path: string; name: string }>
 

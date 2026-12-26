@@ -732,7 +732,7 @@ export const layerWith = <R>(factories: readonly ConnectAdapter.Factory<R>[]) =>
         const name = requester.agent ?? (yield* agents.defaultAgent())
         const agent = yield* agents.get(name)
         if (!agent) return yield* refusal("not-allowed", `There is no agent named ${name}, so connect did not start.`)
-        return Permission.merge(agent.permission, session?.permission ?? [])
+        return Permission.joined(agent.permission, session?.permission)
       })
 
       const asker = (entry: Entry, sessionID: SessionID | undefined, rules: PermissionV1.Ruleset) =>
@@ -757,7 +757,7 @@ export const layerWith = <R>(factories: readonly ConnectAdapter.Factory<R>[]) =>
           )
             return yield* refusal(
               "permission",
-              "Connect sends your code to a Vector cloud service only after asking you each time, and this build cannot yet keep a rule or a saved approval from answering that question, so connect sent nothing.",
+              "Connect sends your code to Vector's servers only after asking you each time, and this build cannot yet keep a rule or a saved approval from answering that question, so connect sent nothing.",
             )
           const state = yield* InstanceState.get(ledger)
           const requestID = entry.run.request.requestID
@@ -1016,7 +1016,7 @@ export const layerWith = <R>(factories: readonly ConnectAdapter.Factory<R>[]) =>
         }
         // Vector Local governs every member here as in the registry: one that runs in a cloud, or sends code past this
         // computer and the listed model servers, is off whatever it says of itself. It applies at this engine's place,
-        // so in a Vector cloud workspace a member in this engine runs on Vector's servers.
+        // so in a cloud workspace a member in this engine runs on Vector's servers.
         const ready = ConnectMembers.gate(
           ConnectMembers.located(member, flags.cloudWorkspace),
           (yield* config.localPolicy()).enabled,
@@ -2344,7 +2344,7 @@ export async function scan(
     for (const name of names(relative)) {
       if (!relevant(name).some((pattern) => Wildcard.match(name, pattern))) continue
       const block = ConnectPolicy.readBlock(name, rules, review)
-      if (block) return block
+      if (block && !ConnectPolicy.leftUnread(block)) return block
     }
     return undefined
   }

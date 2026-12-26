@@ -25,17 +25,21 @@ import {
   modelRejected,
   externalAgentOffInLocal,
   externalAgentOffInZdr,
+  outsideAgentPath,
   resolveAgentPath,
   runCli,
   runExternalCodingAgent,
+  openTerminalAgents,
   runningTerminalAgents,
   runsThroughCmd,
   signedInFromProbe,
   runtimeArguments,
   shimmedCommand,
   windowsTaskkillArguments,
+  type ZeroDataRetentionReader,
 } from "./external-agents"
 import { agentTurnFinished, createAgentChat, sessionFromAgentLine } from "./external-agent-events"
+import { temporary } from "./git.fixture"
 
 // A real executable in a real directory: the bug being guarded is a CLI that
 // exists but is invisible to a GUI-launched app, so nothing here may be faked.
@@ -92,6 +96,7 @@ describe("zero data retention", () => {
   // executables are installed here, so the refusal is the gate's, not a missing program's.
   const refusals = [
     { read: async () => true, reason: externalAgentOffInZdr.on },
+    { read: async () => "started" as const, reason: externalAgentOffInZdr.started },
     { read: () => Promise.reject(new Error("engine unreachable")), reason: externalAgentOffInZdr.unread },
   ]
 
@@ -107,7 +112,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
 `,
     )
     await chmod(join(directory, "claude"), 0o755)
-    const run = (zeroDataRetention: () => Promise<boolean>, resumeSessionId?: string) =>
+    const run = (zeroDataRetention: ZeroDataRetentionReader, resumeSessionId?: string) =>
       runExternalCodingAgent({
         runtime: "claude-code",
         cwd: directory,
@@ -126,11 +131,39 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     expect((await Bun.file(started).text()).trim()).toBe("yes")
   }, 20_000)
 
+  test("an outside agent does not start when it was turned on while Vector looked for its program", async () => {
+    const directory = join(root, "zdr-late")
+    const looked = join(directory, "looked")
+    const started = join(directory, "started")
+    await mkdir(directory, { recursive: true })
+    // Cursor's plain `agent` is asked its version first, which can take seconds.
+    await writeFile(
+      join(directory, "agent"),
+      `#!/bin/sh
+[ "$1" = "--version" ] && echo yes > "${looked}" && echo "2026.09.02-c22c1a3" && exit 0
+echo yes > "${started}"
+`,
+    )
+    await chmod(join(directory, "agent"), 0o755)
+    await expect(
+      runExternalCodingAgent({
+        runtime: "cursor",
+        cwd: directory,
+        prompt: "fixture only",
+        zeroDataRetention: () => Bun.file(looked).exists(),
+        env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
+        timeoutMs: 15_000,
+      }),
+    ).rejects.toThrow(externalAgentOffInZdr.on("Cursor CLI"))
+    expect(await Bun.file(looked).exists()).toBe(true)
+    expect(await Bun.file(started).exists()).toBe(false)
+  }, 20_000)
+
   test("Host locally prepares nothing for a terminal agent while it is on or cannot be read, nor under Vector Local", async () => {
     const directory = join(root, "zdr-terminal")
     await installFakeCli(directory, "gemini")
     const prepared: string[] = []
-    const launch = (zeroDataRetention: () => Promise<boolean>) =>
+    const launch = (zeroDataRetention: ZeroDataRetentionReader) =>
       launchAgentTerminal(
         { id: "gemini", projectPath: "/repo" },
         {
@@ -165,7 +198,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     for (const agent of [...interactive, ExternalAgent.find("claude-code")!]) {
       const directory = join(root, "zdr-sign-in", agent.id)
       const path = await installFakeCli(directory, agent.binaries[0]!.name)
-      const commands = (zeroDataRetention: () => Promise<boolean>) =>
+      const commands = (zeroDataRetention: ZeroDataRetentionReader) =>
         agentCommands(agent.id, {
           zeroDataRetention,
           env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
@@ -950,6 +983,23 @@ describe("external agent resolution", () => {
     expect(await resolveAgentPath("nvm-agent", environment, "darwin")).toBe(nvm)
     expect(await resolveAgentPath("mise-agent", environment, "darwin")).toBe(mise)
     expect(await resolveAgentPath("pnpm-agent", environment, "darwin")).toBe(pnpm)
+  })
+
+  test.skipIf(process.platform === "win32")("a CLI in a package cache is never one from outside", async () => {
+    await using tmp = await temporary()
+    const home = process.env.VECTOR_TEST_HOME
+    const own = join(tmp.path, "home")
+    const bin = join(own, ".bun", "bin")
+    const cli = await installFakeCli(bin, "vector-cached-cli")
+    const environment = { HOME: own, PATH: `/usr/bin:${bin}` }
+    try {
+      process.env.VECTOR_TEST_HOME = own
+      expect(await resolveAgentPath("vector-cached-cli", environment)).toBe(cli)
+      expect(await outsideAgentPath("vector-cached-cli", undefined, environment)).toBeUndefined()
+    } finally {
+      if (home === undefined) delete process.env.VECTOR_TEST_HOME
+      else process.env.VECTOR_TEST_HOME = home
+    }
   })
 
   test("a missing CLI resolves to undefined instead of throwing", async () => {
@@ -1894,8 +1944,16 @@ describe("commands for the built-in terminal", () => {
       { id: "gemini", projectPath: "/repo" },
       { zeroDataRetention: async () => false, env: gemini.env, prepare, runs, chatRunning: 2 },
     )
-    expect(started.launch.args[1]).toContain(join(runs, "next", "terminal-agent.pid"))
+    const marker = join(runs, "next", "terminal-agent.pid")
+    expect(started.launch.args[1]).toContain(marker)
     expect(await runningTerminalAgents(runs)).toBe(2)
+    // What quitting would stop: neither the one an earlier Vector left behind nor the one whose terminal is not open yet.
+    expect(openTerminalAgents()).toBe(0)
+    await writeFile(marker, String(process.pid))
+    expect(openTerminalAgents()).toBe(1)
+    await rm(marker)
+    expect(openTerminalAgents()).toBe(0)
+    await writeFile(marker, JSON.stringify({ pendingUntil: Date.now() + 60_000 }))
     // The renderer has not opened the first terminal yet, but its reservation still occupies the fourth slot.
     await expect(
       launchAgentTerminal(

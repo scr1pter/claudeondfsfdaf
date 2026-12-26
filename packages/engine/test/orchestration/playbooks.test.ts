@@ -6,8 +6,10 @@ import { Effect, Result } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { LayerNodePlatform } from "@vectordevai/core/effect/app-node-platform"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
+import { PromptTrust } from "@/config/prompt-trust"
 import { PlaybookClient } from "@/orchestration/playbooks"
-import { tmpdirScoped } from "../fixture/fixture"
+import type { PromptSource } from "@/session/prompt-source"
+import { resetPromptTrust, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(LayerNode.compile(LayerNode.group([CrossSpawnSpawner.node, LayerNodePlatform.filesystem])))
@@ -58,5 +60,34 @@ describe("owner Playbooks client", () => {
     if (Result.isFailure(result)) expect(result.failure.message).toContain("Refresh")
     expect(downloaded).toBe(0)
     expect(yield* Effect.promise(() => fs.readdir(directory))).toEqual([])
+  }))
+  it.live("the prompt-trust hold takes exactly the installed content, and holds any other file or change", () => Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const folder = path.join(directory, "workflows")
+    const installed = path.join(folder, `${entry.name}.json`)
+    const planted = path.join(folder, "vector-planted.json")
+    const sources: PromptSource.Sources = [{ kind: "directory", path: directory, ask: [], load: ["workflows/*.json"] }]
+    const held = PromptTrust.held(sources)
+    const release = (content: typeof bytes, version: string) => ({ ...entry, version, sha256: createHash("sha256").update(content).digest("hex") })
+    const newer = Buffer.from(bytes.toString().replace("Check changes", "Check every change"))
+    const client = (content: typeof bytes, version: string) => PlaybookClient.make({ auth, directory, environment: () => undefined,
+      request: async (url) => url.endsWith("/api/account/playbooks") ? Response.json([release(content, version)]) : new Response(content) })
+    // The folder as an earlier start recorded it, so what appears in it afterwards waits for the owner.
+    resetPromptTrust()
+    yield* Effect.addFinalizer(() => Effect.sync(resetPromptTrust))
+    yield* PromptTrust.record(sources)
+
+    yield* client(bytes, "1.0.0").install(entry)
+    yield* Effect.promise(() => fs.writeFile(planted, bytes))
+    expect(PromptTrust.allowed(installed)).toBe(true)
+    expect(yield* held).toEqual([planted])
+
+    yield* Effect.promise(() => fs.writeFile(installed, newer))
+    expect(yield* held).toEqual([installed, planted])
+    yield* client(newer, "1.0.1").install({ ...release(newer, "1.0.1"), replace: true })
+    expect(yield* held).toEqual([planted])
+    // Going back to content the owner replaced is a change like any other.
+    yield* Effect.promise(() => fs.writeFile(installed, bytes))
+    expect(PromptTrust.allowed(installed)).toBe(false)
   }))
 })

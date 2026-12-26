@@ -36,7 +36,7 @@ export function escapeUntrusted(text: string): string {
 }
 
 /**
- * Where the engine writing the words runs. In a Vector cloud workspace (the supervisor's runtime marker) the engine's
+ * Where the engine writing the words runs. In a cloud workspace (the supervisor's runtime marker) the engine's
  * own machine is on Vector's servers, so nothing it ran on is "this computer" or "local". Omitted, the words are the
  * ones for an engine on the user's computer, unchanged.
  */
@@ -45,7 +45,7 @@ export type Where = { readonly cloudWorkspace?: boolean }
 /** Where code went, in plain words. "local" is said only for this computer or a model server the user lists. */
 export function describeSendsTo(sendsTo: Connect.SendsTo, where: Where = {}): string {
   if (sendsTo === "this-computer")
-    return where.cloudWorkspace ? "this Vector cloud workspace (on Vector's servers)" : "this computer (local)"
+    return where.cloudWorkspace ? "this cloud workspace (on Vector's servers)" : "this computer (local)"
   if (sendsTo === "vector-codium") return "Vector Codium"
   if (sendsTo.startsWith("model-server:"))
     return `your model server ${sendsTo.slice("model-server:".length)}${where.cloudWorkspace ? "" : " (local)"}`

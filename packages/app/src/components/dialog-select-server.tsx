@@ -8,7 +8,7 @@ import { List } from "@vectordevai/ui/list"
 import { useMutation } from "@tanstack/solid-query"
 import { showToast } from "@/utils/toast"
 import { useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createResource, onCleanup, Show } from "solid-js"
+import { batch, createEffect, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ServerHealthIndicator, ServerRow } from "@/components/server/server-row"
 import { ServerFormActions, ServerFormFields } from "@/components/server/server-form"
@@ -16,6 +16,7 @@ import {
   createPreviewScheduler,
   DEFAULT_SERVER_USERNAME,
   looksLikeServerAddress,
+  sameServerOrigin,
   SERVER_PREVIEW_DELAY_MS,
 } from "@/components/server/server-form-model"
 import { useGlobal } from "@/context/global"
@@ -34,10 +35,17 @@ function showRequestError(language: ReturnType<typeof useLanguage>, err: unknown
   })
 }
 
+/** How long a save waits for a keychain that has not answered. */
+const UNREAD_PASSWORD_WAIT_MS = 2_000
+
+// Counts the changes of the default server, so each list and form on screen reads it again.
+const [defaultChanges, setDefaultChanges] = createSignal(1)
+
 function useDefaultServer() {
   const language = useLanguage()
   const platform = usePlatform()
   const [defaultKey, defaultUrlActions] = createResource(
+    defaultChanges,
     async () => {
       try {
         const key = await platform.getDefaultServer?.()
@@ -56,8 +64,11 @@ function useDefaultServer() {
     try {
       await platform.setDefaultServer?.(key)
       defaultUrlActions.mutate(key)
+      setDefaultChanges((count) => count + 1)
+      return true
     } catch (err) {
       showRequestError(language, err)
+      return false
     }
   }
 
@@ -119,7 +130,23 @@ export function DialogSelectServer() {
   )
 }
 
-export function useServerManagementController(options: { onSelect?: () => void; navigateOnAdd?: boolean } = {}) {
+export function useServerManagementController(
+  options: {
+    onSelect?: () => void
+    navigateOnAdd?: boolean
+    /** Called once an added or edited server is saved. */
+    onSaved?: (conn: ServerConnection.Http) => void
+    /**
+     * The form never holds a saved password: `formPassword()` starts empty, the saved one is kept until another is
+     * typed or it is taken away, and it goes to the server it was saved for only, neither checked nor saved elsewhere.
+     */
+    guardSavedPassword?: boolean
+    /** What the form says instead of saving over another server of the list. Without it the other one is replaced. */
+    refuseListed?: string
+    /** Deleting the server in use, or changing its address, does not leave the page. */
+    stay?: boolean
+  } = {},
+) {
   const navigate = useNavigate()
   const server = useServer()
   const tabs = useTabs()
@@ -146,13 +173,25 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: "",
       password: "",
+      /** The saved password stands, unseen (`guardSavedPassword`). */
+      keepPassword: false,
+      /** The form opened before the saved password was read, so its empty field does not mean that there is none. */
+      unread: false,
       error: "",
       status: undefined as boolean | undefined,
       checking: false,
     },
   })
 
+  // The form a save was started from: one that was closed meanwhile saves nothing.
+  const form = { id: 0 }
+  onCleanup(() => form.id++)
+  // The last check left out the password, because the address it is for was still being typed.
+  const held = { password: false }
+
   const resetAdd = () => {
+    form.id++
+    held.password = false
     cancelPreview()
     setStore("addServer", {
       url: "",
@@ -166,6 +205,8 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     })
   }
   const resetEdit = () => {
+    form.id++
+    held.password = false
     cancelPreview()
     setStore("editServer", {
       id: undefined,
@@ -173,11 +214,19 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: "",
       password: "",
+      keepPassword: false,
+      unread: false,
       error: "",
       status: undefined,
       checking: false,
     })
   }
+
+  const listed = (url: string, except?: string) =>
+    server.list.some((conn) => {
+      const other = normalizeServerUrl(conn.http.url)
+      return other === url && conn.http.url !== except
+    })
 
   const addMutation = useMutation(() => ({
     mutationFn: async (value: string) => {
@@ -186,7 +235,12 @@ export function useServerManagementController(options: { onSelect?: () => void; 
         resetAdd()
         return
       }
+      if (options.refuseListed && listed(normalized)) {
+        setStore("addServer", { error: options.refuseListed })
+        return
+      }
 
+      const opened = form.id
       const conn: ServerConnection.Http = {
         type: "http",
         http: { url: normalized },
@@ -200,6 +254,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
         return
       }
       const result = await checkServerHealth(conn.http)
+      if (opened !== form.id) return
       if (!result.healthy) {
         setStore("addServer", { error: language.t("dialog.server.add.error") })
         return
@@ -208,6 +263,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       resetAdd()
       if (options.navigateOnAdd === false) {
         server.add(conn)
+        options.onSaved?.(conn)
         options.onSelect?.()
         return
       }
@@ -217,22 +273,37 @@ export function useServerManagementController(options: { onSelect?: () => void; 
 
   const editMutation = useMutation(() => ({
     mutationFn: async (input: { original: ServerConnection.Any; value: string }) => {
-      if (input.original.type !== "http") return
       const normalized = normalizeServerUrl(input.value)
       if (!normalized) {
         resetEdit()
         return
       }
+      if (options.refuseListed && listed(normalized, input.original.http.url)) {
+        setStore("editServer", { error: options.refuseListed })
+        return
+      }
+
+      const opened = form.id
+      // One more try for a saved password that is not read yet; without it, it stays where it is.
+      if (passwordUnread())
+        await Promise.race([
+          server.readPassword(input.original.http.url),
+          new Promise((done) => setTimeout(done, UNREAD_PASSWORD_WAIT_MS)),
+        ])
+      if (opened !== form.id) return
+      const original = editing()
+      if (original?.type !== "http") return
+      const keepPassword = passwordUnread()
 
       const name = store.editServer.name.trim() || undefined
       const username = store.editServer.username || undefined
-      const password = store.editServer.password || undefined
-      const existingName = input.original.displayName
+      const password = editPassword() || undefined
+      const existingName = original.displayName
       if (
-        normalized === input.original.http.url &&
+        normalized === original.http.url &&
         name === existingName &&
-        username === input.original.http.username &&
-        password === input.original.http.password
+        username === original.http.username &&
+        password === original.http.password
       ) {
         resetEdit()
         return
@@ -249,29 +320,43 @@ export function useServerManagementController(options: { onSelect?: () => void; 
         return
       }
       const result = await checkServerHealth(conn.http)
-      if (!result.healthy) {
+      if (opened !== form.id) return
+      // Without its password a server may well refuse, which is no reason not to save the rest.
+      if (!result.healthy && !(options.guardSavedPassword && keepPassword)) {
         setStore("editServer", { error: language.t("dialog.server.add.error") })
         return
       }
-      if (normalized === input.original.http.url) {
-        server.add(conn)
+      // Before the list changes: the form closes by itself once the server it edits is gone from it.
+      options.onSaved?.(conn)
+      if (normalized === original.http.url) {
+        const active = server.key
+        // add() makes the server the current one, which an edit does not ask for.
+        batch(() => {
+          server.add(conn, { keepPassword })
+          server.setActive(active)
+        })
       } else {
-        replaceServer(input.original, conn)
+        await replaceServer(original, conn, keepPassword)
       }
-
-      resetEdit()
+      if (opened === form.id) resetEdit()
     },
   }))
 
-  const replaceServer = (original: ServerConnection.Http, next: ServerConnection.Http) => {
+  const replaceServer = async (original: ServerConnection.Http, next: ServerConnection.Http, keepPassword: boolean) => {
     const originalKey = ServerConnection.key(original)
     const active = server.key
-    tabs.removeServer(originalKey)
+    tabs.removeServer(originalKey, { stay: options.stay })
     const newConn = server.add(next)
     if (!newConn) return
     const nextActive = active === originalKey ? ServerConnection.key(newConn) : active
     if (nextActive) server.setActive(nextActive)
-    server.remove(originalKey)
+    server.remove(originalKey, { keepPassword })
+    // The default is kept by address, so it moves along.
+    const isDefault = await Promise.resolve(platform.getDefaultServer?.()).then(
+      (key) => key === originalKey,
+      () => false,
+    )
+    if (isDefault) await setDefault(ServerConnection.key(newConn))
   }
 
   const items = createMemo(() => {
@@ -321,10 +406,44 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     queueMicrotask(() => server.setActive(ServerConnection.key(conn)))
   }
 
+  // Half an address can be another server's, so a password does not go along while one is typed: it is sent once the
+  // field is left. Without it a server that asks for one refuses, which says nothing about the address.
+  const previewTyped = (
+    value: string,
+    username: string,
+    password: string,
+    update: Parameters<typeof previewStatus>[3],
+  ) => {
+    held.password = !!password
+    previewStatus(value, username, "", (next) =>
+      update(password && next.status === false ? { ...next, status: undefined } : next),
+    )
+  }
+
+  // A tick later the focus says whether the field was left: not when another window took it, perhaps to copy the rest
+  // of the address from, nor when a dialog passed it around while it opened.
+  const handleAddressLeft = (input: HTMLInputElement) =>
+    setTimeout(() => {
+      if (document.activeElement !== input) checkHeld()
+    })
+
+  const checkHeld = () => {
+    if (!held.password || formBusy()) return
+    held.password = false
+    if (mode() === "add")
+      previewStatus(store.addServer.url, store.addServer.username, store.addServer.password, (next) =>
+        setStore("addServer", next),
+      )
+    if (mode() === "edit")
+      previewStatus(store.editServer.value, store.editServer.username, editPassword(), (next) =>
+        setStore("editServer", next),
+      )
+  }
+
   const handleAddChange = (value: string) => {
     if (addMutation.isPending) return
     setStore("addServer", { url: value, error: "" })
-    void previewStatus(value, store.addServer.username, store.addServer.password, (next) => setStore("addServer", next))
+    previewTyped(value, store.addServer.username, store.addServer.password, (next) => setStore("addServer", next))
   }
 
   const handleAddNameChange = (value: string) => {
@@ -347,9 +466,14 @@ export function useServerManagementController(options: { onSelect?: () => void; 
   const handleEditChange = (value: string) => {
     if (editMutation.isPending) return
     setStore("editServer", { value, error: "" })
-    void previewStatus(value, store.editServer.username, store.editServer.password, (next) =>
-      setStore("editServer", next),
-    )
+    const update = (next: { status: boolean | undefined; checking: boolean }) => setStore("editServer", next)
+    const password = editPassword()
+    // The server's own password still goes to that server.
+    if (password === editing()?.http.password && sameServerOrigin(value, store.editServer.id ?? "")) {
+      held.password = false
+      return previewStatus(value, store.editServer.username, password, update)
+    }
+    previewTyped(value, store.editServer.username, password, update)
   }
 
   const handleEditNameChange = (value: string) => {
@@ -360,13 +484,22 @@ export function useServerManagementController(options: { onSelect?: () => void; 
   const handleEditUsernameChange = (value: string) => {
     if (editMutation.isPending) return
     setStore("editServer", { username: value, error: "" })
-    void previewStatus(store.editServer.value, value, store.editServer.password, (next) => setStore("editServer", next))
+    void previewStatus(store.editServer.value, value, editPassword(), (next) => setStore("editServer", next))
   }
 
   const handleEditPasswordChange = (value: string) => {
     if (editMutation.isPending) return
-    setStore("editServer", { password: value, error: "" })
+    setStore("editServer", { password: value, keepPassword: false, error: "" })
     void previewStatus(store.editServer.value, store.editServer.username, value, (next) => setStore("editServer", next))
+  }
+
+  // With `guardSavedPassword`: forget what was typed and let the saved password stand again.
+  const keepSavedPassword = () => {
+    if (editMutation.isPending || !options.guardSavedPassword) return
+    setStore("editServer", { password: "", keepPassword: true, error: "" })
+    void previewStatus(store.editServer.value, store.editServer.username, editPassword(), (next) =>
+      setStore("editServer", next),
+    )
   }
 
   const mode = createMemo<"list" | "add" | "edit">(() => {
@@ -379,6 +512,36 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     if (!store.editServer.id) return
     return items().find((x) => x.type === "http" && x.http.url === store.editServer.id)
   })
+
+  const savedPassword = () => {
+    const url = store.editServer.id
+    if (!url || !store.editServer.keepPassword) return
+    const known = !!editing()?.http.password
+    const unread = server.unreadPassword(url)
+    if (!known && !unread) return
+    if (!sameServerOrigin(store.editServer.value, url)) return "withheld"
+    if (known) return "kept"
+    // One that is not read cannot move to another address.
+    return normalizeServerUrl(store.editServer.value) === normalizeServerUrl(url) ? unread : "withheld"
+  }
+  // The password an edit checks and saves with.
+  const editPassword = () => {
+    if (store.editServer.password) return store.editServer.password
+    const kept = options.guardSavedPassword
+      ? savedPassword() === "kept"
+      : store.editServer.unread && sameServerOrigin(store.editServer.value, store.editServer.id ?? "")
+    return kept ? (editing()?.http.password ?? "") : ""
+  }
+  // The saved password is not read, and nobody took it away or typed another.
+  const passwordUnread = () => {
+    if (options.guardSavedPassword) return savedPassword() === "reading" || savedPassword() === "failed"
+    return (
+      store.editServer.unread &&
+      !store.editServer.password &&
+      !editing()?.http.password &&
+      !!server.unreadPassword(store.editServer.id ?? "")
+    )
+  }
 
   const resetForm = () => {
     resetAdd()
@@ -406,7 +569,9 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       value: conn.http.url,
       name: conn.displayName ?? "",
       username: conn.http.username ?? "",
-      password: conn.http.password ?? "",
+      password: options.guardSavedPassword ? "" : (conn.http.password ?? ""),
+      keepPassword: !!options.guardSavedPassword,
+      unread: !!server.unreadPassword(conn.http.url),
       error: "",
       status: global.servers.health[ServerConnection.key(conn)]?.healthy,
       checking: false,
@@ -452,13 +617,15 @@ export function useServerManagementController(options: { onSelect?: () => void; 
   async function handleRemove(key: ServerConnection.Key) {
     try {
       if (key.startsWith("wsl:")) await platform.wslServers?.removeServer(key)
-      tabs.removeServer(key)
+      tabs.removeServer(key, { stay: options.stay })
       server.remove(key)
       if ((await platform.getDefaultServer?.()) === key) {
         await setDefault(null)
       }
+      return true
     } catch (err) {
       showRequestError(language, err)
+      return false
     }
   }
 
@@ -476,6 +643,12 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     formName: () => (isAddMode() ? store.addServer.name : store.editServer.name),
     formUsername: () => (isAddMode() ? store.addServer.username : store.editServer.username),
     formPassword: () => (isAddMode() ? store.addServer.password : store.editServer.password),
+    /**
+     * With `guardSavedPassword`: the saved password stands ("kept"), stands without having been read ("reading",
+     * "failed"), or is withheld because the address is another server's.
+     */
+    formSavedPassword: savedPassword,
+    keepSavedPassword,
     formError: () => (isAddMode() ? store.addServer.error : store.editServer.error),
     formStatus: () => (isAddMode() ? store.addServer.status : store.editServer.status),
     formChecking: () => (isAddMode() ? store.addServer.checking : store.editServer.checking),
@@ -487,6 +660,8 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     submitForm,
     handleRemove,
     handleFormChange: () => (isAddMode() ? handleAddChange : handleEditChange),
+    /** For the address field's blur: once it is left, the check may use the password. */
+    handleFormAddressLeft: handleAddressLeft,
     handleFormNameChange: () => (isAddMode() ? handleAddNameChange : handleEditNameChange),
     handleFormUsernameChange: () => (isAddMode() ? handleAddUsernameChange : handleEditUsernameChange),
     handleFormPasswordChange: () => (isAddMode() ? handleAddPasswordChange : handleEditPasswordChange),
@@ -516,6 +691,7 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
       >
         {(i) => {
           const key = ServerConnection.key(i)
+          let trigger: HTMLButtonElement | undefined
           return (
             <div class="flex items-center gap-3 min-w-0 flex-1 w-full group/item">
               <div class="flex flex-col h-full items-center w-5">
@@ -543,6 +719,7 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
                 <Show when={i.type === "http"}>
                   <DropdownMenu>
                     <DropdownMenu.Trigger
+                      ref={trigger}
                       as={IconButton}
                       icon="dot-grid"
                       variant="ghost"
@@ -550,7 +727,10 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
                       onClick={(e: MouseEvent) => e.stopPropagation()}
                       onPointerDown={(e: PointerEvent) => e.stopPropagation()}
                     />
-                    <DropdownMenu.Portal>
+                    {/* In a dialog the menu opens inside it, as ServerRowMenu's does: on the body it lies under it. */}
+                    <DropdownMenu.Portal
+                      mount={trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}
+                    >
                       <DropdownMenu.Content class="mt-1">
                         <DropdownMenu.Item
                           onSelect={() => {

@@ -1,5 +1,6 @@
 import path from "node:path"
 import os from "node:os"
+import { isUtf8 } from "node:buffer"
 import { createHash, randomUUID } from "node:crypto"
 import {
   chmod,
@@ -29,8 +30,11 @@ import { KeyedMutex } from "@vectordevai/core/effect/keyed-mutex"
 import { LockFs } from "@vectordevai/core/util/lock-fs"
 import { Global } from "@vectordevai/core/global"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { IsolationCopy } from "@vectordevai/core/isolation/copy"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ReadOnlyGit } from "@vectordevai/core/read-only-git"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { SessionAudience } from "@vectordevai/core/session/audience"
@@ -44,6 +48,7 @@ import { Watcher } from "@vectordevai/core/filesystem/watcher"
 import { Location } from "@vectordevai/core/location"
 import { LocationServiceMap, locationServiceMapLayer } from "@vectordevai/core/location-services"
 import { Pty } from "@vectordevai/core/pty"
+import { PtyHold } from "@vectordevai/core/pty/hold"
 import { PtyProcess } from "@vectordevai/core/pty/process"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { InstanceRef } from "@/effect/instance-ref"
@@ -709,8 +714,19 @@ export const closeTerminalsIn = Effect.fn("TaskIsolation.closeTerminalsIn")(func
     Effect.gen(function* () {
       const ref = Location.Ref.make({ directory: AbsolutePath.make(directory) })
       // Getting a location nothing has used would start its services in that folder.
-      if (!(yield* RcMap.has(locations.rcMap, ref))) return []
-      return yield* Effect.gen(function* () {
+      // Terminals that outlived a reload are closed through the services that run them: nothing is started for that,
+      // and they are closed even where the folder's services would no longer start.
+      const kept = (yield* Effect.forEach(PtyHold.carried(locations, ref), (entry) =>
+        entry.pty.get(entry.id).pipe(
+          Effect.filterOrFail(chosen),
+          Effect.tap(() => entry.pty.remove(entry.id)),
+          Effect.tap(() => Effect.sync(entry.release)),
+          Effect.option,
+        ),
+      )).flatMap((found) => (Option.isSome(found) && found.value.status === "running" ? [found.value] : []))
+      // Getting a location nothing has used would start its services in that folder.
+      if (!(yield* RcMap.has(locations.rcMap, ref))) return kept
+      const listed = yield* Effect.gen(function* () {
         const pty = yield* Pty.Service
         const terminals = (yield* pty.list()).filter(chosen)
         yield* Effect.forEach(
@@ -729,6 +745,7 @@ export const closeTerminalsIn = Effect.fn("TaskIsolation.closeTerminalsIn")(func
           }).pipe(Effect.as([] as Pty.Info[])),
         ),
       )
+      return [...kept, ...listed]
     }),
   )
   const running = closed.flat()
@@ -768,7 +785,11 @@ export const make = Effect.gen(function* () {
   const worktreePaths = Effect.fn("TaskIsolation.worktreePaths")(function* (cwd: string) {
     const queries = [["--git-dir"], ["--git-common-dir"], ["--show-toplevel"], ["--git-path", "index"]]
     const result = yield* run(cwd, ["rev-parse", ...queries.flat()])
-    const lines = result.text().trim().split("\n").map((line) => line.trim())
+    const lines = result
+      .text()
+      .trim()
+      .split("\n")
+      .map((line) => line.trim())
     // Git prints these paths verbatim. A path can contain a newline, so use individual reads when field boundaries
     // cannot be determined.
     const values =
@@ -1104,6 +1125,29 @@ export const make = Effect.gen(function* () {
     skipped: [...new Set([...(record.initialSkipped ?? []), ...files])],
     error: `${files.length} nonignored output${files.length === 1 ? " exceeds" : "s exceed"} the capture limit or cannot be captured. The checkout and its bytes have been retained; resume and reduce or move these outputs before merging or discarding.`,
   })
+  /**
+   * Whether a submodule checked out in `directory`, or one inside it, holds work its own commits do not. With Vector
+   * Local on, git status does not look inside one (core git-guard.ts), so this asks there, without its settings: a file
+   * a filter of its own would rewrite then counts as changed, and the checkout is kept.
+   */
+  const submoduleWork: (directory: string, env?: { [name: string]: string }) => Effect.Effect<boolean, Error> =
+    Effect.fnUntraced(function* (directory, env) {
+      const listed = yield* command(directory, ["ls-files", "--stage", "-z"], { env })
+      for (const item of GitGuard.submodules(listed.toString())) {
+        const nested = path.join(directory, item.file)
+        if (!(yield* io(() => present(path.join(nested, ".git"))))) continue
+        const gitFolder = WorkTree.gitFolder(nested)
+        if (!gitFolder) return true
+        const work = yield* Git.withoutSettings({ top: nested, gitFolder }, (env) =>
+          Effect.gen(function* () {
+            const status = yield* command(nested, ["status", "--porcelain", "-z", "--untracked-files=all"], { env })
+            return status.length > 0 || (yield* submoduleWork(nested, env))
+          }),
+        )
+        if (work) return true
+      }
+      return false
+    })
   const assertCaptured = Effect.fn("TaskIsolation.assertCaptured")(function* (record: Record) {
     yield* verify(record)
     const omitted = yield* unsupported(record)
@@ -1146,7 +1190,8 @@ export const make = Effect.gen(function* () {
       (yield* text(record.directory, ["rev-parse", "HEAD"])) !== record.tip ||
       status.some(
         (line) => !record.links.some((file) => line.slice(3) === file || line.slice(3).startsWith(`${file}/`)),
-      )
+      ) ||
+      (Egress.policy().enabled && (yield* submoduleWork(record.directory)))
     )
       return yield* err("unsaved", "The checkout changed after it was saved; it has been retained.")
   })
@@ -1308,7 +1353,8 @@ export const make = Effect.gen(function* () {
         .map((entry) => entry.slice(2)),
     )
     yield* clearIndexFlags(cwd, index)
-    const listed = nuls(yield* command(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]))
+    const listing = yield* command(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    const listed = nuls(listing)
     const tracked = initial ? new Set(nuls(yield* command(cwd, ["ls-files", "-z", "--cached"]))) : undefined
     const eligible: string[] = [],
       skipped: string[] = []
@@ -1329,11 +1375,28 @@ export const make = Effect.gen(function* () {
       }
       eligible.push(file)
     }
-    if (eligible.length)
+    if (!eligible.length) return skipped
+    const env = { GIT_INDEX_FILE: index }
+    // With Vector Local on, without looking inside a repository in this one (core git-guard.ts).
+    if (!Egress.policy().enabled) {
       yield* command(cwd, ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], {
-        env: { GIT_INDEX_FILE: index },
+        env,
         stdin: Stream.make(Buffer.from(eligible.join("\0") + "\0")),
       })
+      return skipped
+    }
+    // A task's record and its merge name each file as text. Of one whose name is not text git finds nothing to stage and
+    // does not say so, where the `git add` above stops.
+    if (!isUtf8(listing))
+      return yield* err(
+        "path",
+        `A file here has a name that is not UTF-8 text, so a task cannot save it: ${listed
+          .filter((file) => file.includes("\uFFFD"))
+          .join(", ")}. Rename it, then try again.`,
+      )
+    const names = eligible.map((file) => Buffer.from(file).toString("latin1"))
+    const staged = yield* Git.stage({ run: (args, opts) => run(cwd, args, opts) }, names, { cwd, env })
+    if (staged.exitCode !== 0) return yield* err("git", staged.stderr.toString("utf8") || "Staging the task failed.")
     return skipped
   })
 
@@ -1630,6 +1693,7 @@ export const make = Effect.gen(function* () {
       yield* io(() => dropBaselines(valid))
     }
     yield* io(() => WorkspaceTrust.forget(Global.Path.state, valid.directory))
+    GitGuard.forget(valid.directory)
     TaskClaims.unprotect(valid.taskID)
   })
   const stats = Effect.fn("TaskIsolation.stats")(function* (record: Record) {
@@ -1792,6 +1856,9 @@ export const make = Effect.gen(function* () {
                       "-c",
                       "commit.gpgsign=false",
                       "commit",
+                      // Something is staged (`dirty`). With Vector Local on git does not look again: finding nothing, it
+                      // would look inside each repository in this one (core git-guard.ts).
+                      ...(Egress.policy().enabled ? ["--allow-empty"] : []),
                       "-m",
                       `Vector subagent: ${record.title}`,
                     ],
@@ -1850,7 +1917,11 @@ export const make = Effect.gen(function* () {
 
   const patch = Effect.fn("TaskIsolation.patch")(function* (record: Record, selected?: readonly string[]) {
     const limits = yield* Limits
-    if (["merged", "discarded"].includes(record.state) && record.savedPatch)
+    // Without a path Git would show every file.
+    if (selected?.length === 0) return { patch: "", truncated: false }
+    if (["merged", "discarded"].includes(record.state) && record.savedPatch) {
+      // The saved patch is one text, so it is shown whole or not at all.
+      if (selected && record.files.some((file) => !selected.includes(file.path))) return { patch: "", truncated: false }
       return yield* io(async () => {
         await guarded(record.savedPatch!)
         const handle = await open(record.savedPatch!, "r")
@@ -1865,6 +1936,7 @@ export const make = Effect.gen(function* () {
           }
         })().finally(() => handle.close())
       })
+    }
     if (record.mode === "copy") {
       const parts: string[] = []
       for (const file of record.files.filter((file) => !selected || selected.includes(file.path))) {
@@ -1917,7 +1989,18 @@ export const make = Effect.gen(function* () {
     diff?: boolean
     control?: boolean
     review?: boolean
+    /** Which of the changed files, by their place in the parent's folder, the caller may read. Absent: all of them. */
+    readable?: (targets: string[]) => Effect.Effect<readonly string[], unknown>
   }) {
+    const unsettled = (record: Record) => ["preparing", "running", "settling"].includes(record.state)
+    const target = (record: Record, file: string) => path.join(record.parentDirectory, file)
+    // Answering may wait for a person, so the task's lock is not held meanwhile. What the answer did not name, such as
+    // a file the task changes after it, stays out of the patch.
+    const asked = input.diff && input.control && input.readable ? yield* get(input.taskID) : undefined
+    const readable =
+      input.readable && asked?.files.length && !unsettled(asked)
+        ? yield* input.readable(asked.files.map((file) => target(asked, file.path)))
+        : []
     return yield* lock(
       input.taskID,
       Effect.gen(function* () {
@@ -1928,6 +2011,7 @@ export const make = Effect.gen(function* () {
             record,
             files: remaining,
             patch: undefined,
+            withheld: undefined,
             truncated: false,
             mergeable: record.mergeable ?? "unknown",
           }
@@ -1936,9 +2020,19 @@ export const make = Effect.gen(function* () {
         // A task still preparing, running or saving has no snapshot of this attempt to show or assess, and cannot merge.
         // It gets its stored counts without Git or hashing, because a Stop's completion barrier takes this lock to
         // record `settling`, and a Changes view must not keep that Stop waiting.
-        if (["preparing", "running", "settling"].includes(record.state))
-          return { record, files: remaining, patch: undefined, truncated: false, mergeable: "blocked" }
-        const data = input.diff ? yield* patch(record) : undefined
+        if (unsettled(record))
+          return {
+            record,
+            files: remaining,
+            patch: undefined,
+            withheld: undefined,
+            truncated: false,
+            mergeable: "blocked",
+          }
+        const shown = input.readable
+          ? record.files.map((file) => file.path).filter((file) => readable.includes(target(record, file)))
+          : undefined
+        const data = input.diff ? yield* patch(record, shown) : undefined
         const limits = yield* Limits
         const status =
           record.mode === "copy"
@@ -1972,6 +2066,7 @@ export const make = Effect.gen(function* () {
           record: next,
           files: remaining,
           ...(data ? { patch: data.patch } : {}),
+          ...(shown ? { withheld: record.files.map((file) => file.path).filter((file) => !shown.includes(file)) } : {}),
           truncated: data?.truncated ?? false,
           mergeable: next.mergeable,
         }
@@ -3089,6 +3184,8 @@ export const make = Effect.gen(function* () {
       Effect.catch((cause) => Effect.succeed({ unverified: cause.message })),
     )
     if ("unverified" in checked) return yield* retain(`The fix checkout was kept: ${checked.unverified}`)
+    // Its terminals first: one left running in a removed checkout could not be listed or stopped.
+    yield* closeTerminalsIn([record.directory], () => true, locations)
     const store = yield* instances()
     yield* store.disposeDirectory(record.directory)
     const removed = yield* FileLock.forTree(checked.bound.gitCommonDirectory)(
@@ -3436,8 +3533,7 @@ export const complete = Effect.fn("TaskIsolation.complete")(function* (input: {
  * Session.remove runs this for every session it deletes, children first.
  */
 export const closeSessionTerminals =
-  (locations: LocationServiceMap.Service["Service"]) =>
-  (session: Pick<Session.Info, "id" | "directory">) => {
+  (locations: LocationServiceMap.Service["Service"]) => (session: Pick<Session.Info, "id" | "directory">) => {
     const place = TaskPlace.get(session.id)
     return closeTerminalsIn(
       [session.directory, ...(place ? [place.work.directory] : [])],

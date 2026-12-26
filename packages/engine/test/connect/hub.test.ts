@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { ConfigProvider, Effect, Exit, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { Global } from "@vectordevai/core/global"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -139,7 +140,7 @@ const graph = (
 const it = testEffect(graph({ experimentalConnect: true }))
 const off = testEffect(graph({ experimentalConnect: false }))
 
-// A member whose review was declared, when the hub was built, to send code to a Vector cloud service (CW-23). No real
+// A member whose review was declared, when the hub was built, to send code to a service on Vector's servers (CW-23). No real
 // member declares one in this build; this fake only does what `fake` does.
 const HOSTED = "Vector's test cloud"
 const declared: Partial<Record<Connect.ActionID, string>> = { review: HOSTED }
@@ -1107,7 +1108,7 @@ describe("checks before anything is asked", () => {
       yield* write(directory, "node_modules/pkg/.docker/config.json", "{}")
       const nested = yield* start()
       expect(nested.result?.refusal).toBe("read-rule")
-      expect(nested.result?.summary).toContain("**/.docker/config.json")
+      expect(nested.result?.summary).toContain('"*/.docker/config.json"')
       yield* Effect.promise(() => fs.rm(path.join(directory, "node_modules"), { recursive: true }))
 
       yield* write(directory, "conf/kube/config")
@@ -1116,6 +1117,19 @@ describe("checks before anything is asked", () => {
       expect(linked.result?.refusal).toBe("read-rule")
       expect(linked.result?.summary).toContain(".kube/config")
       expect(linked.result?.summary).toContain('".kube/*"')
+      expect(seen.length).toBe(1)
+    }),
+  )
+
+  it.instance("a credential file by its name stays unread and stops no review of the rest", () =>
+    Effect.gen(function* () {
+      const { directory, hub, requester } = yield* setup()
+      yield* write(directory, "node_modules/aws-sdk/lib/credentials/chain.js", "export {}")
+      yield* write(directory, "android/app/debug.keystore")
+      yield* write(directory, "src/app.ts", "export {}")
+      const run = yield* hub.run({ request: review(requester.id, directory), call: { ask: asker().ask } })
+      expect(run.result?.summary).not.toContain("credentials")
+      expect(run.result?.state).toBe("completed")
       expect(seen.length).toBe(1)
     }),
   )
@@ -2080,25 +2094,24 @@ describe("members", () => {
         mcp: { remote: { status: "failed", error: "Off in Vector Local: not listed" }, docs: { status: "connected" } },
         local: true,
       } satisfies ConnectMembers.Sources
-      const list = ConnectMembers.compose({ ...sources, tools: ["vector_cloud", "computer"] })
+      const list = ConnectMembers.compose({ ...sources, tools: ["read", "computer"] })
       const byID = new Map(list.map((item) => [item.id, item]))
       expect(byID.get("vectorscope")).toMatchObject({ state: "off" })
       expect(byID.get("vectorscope")?.reason).toContain("provider openai")
       expect(byID.get("other")?.state).toBe("ready")
-      expect(byID.get("vector-cloud")?.state).toBe("off")
       expect(byID.get("github-agent")?.state).toBe("off")
       // Vector Local leaves a local member ready; an adapter's member reached through a tool follows the registry.
       expect(byID.get("computer")).toMatchObject({ state: "ready", owner: "hands", reach: "computer" })
       expect(byID.has("tool:computer")).toBe(false)
       expect(
-        ConnectMembers.compose({ ...sources, tools: ["vector_cloud"] }).find((item) => item.id === "computer"),
+        ConnectMembers.compose({ ...sources, tools: ["read"] }).find((item) => item.id === "computer"),
       ).toMatchObject({ state: "not-installed", reason: "Not in this build.", reach: "none" })
       // A member its adapter reported not ready keeps its own state and reason when the tool is absent (CW-21).
       expect(
         ConnectMembers.compose({
           ...sources,
           adapters: [{ ...hands, state: "unavailable", reason: "Vector Hands is turned off." }],
-          tools: ["vector_cloud"],
+          tools: ["read"],
         }).find((item) => item.id === "computer"),
       ).toMatchObject({ state: "unavailable", reason: "Vector Hands is turned off.", reach: "none" })
       expect(ConnectMembers.compose(sources).some((item) => item.id === "computer")).toBe(false)
@@ -2226,6 +2239,12 @@ describe("the read scan", () => {
           for (let index = 0; index < 50; index++)
             await fs.symlink(path.join(root, "store", `pkg${index}`), path.join(root, "ws/node_modules", `pkg${index}`))
           expect(await ConnectHub.scan(root, patterns, rules, { limit: 180 })).toEqual({})
+          const real = AgentV2.readDefaults.map((rule) => ({
+            permission: "read",
+            pattern: rule.resource,
+            action: rule.effect,
+          }))
+          expect(await ConnectHub.scan(root, ConnectPolicy.readPatterns(real), real, { limit: 180 })).toEqual({})
           // Past the limit, the scan says so and the hub refuses.
           expect(await ConnectHub.scan(root, patterns, rules, { limit: 10 })).toEqual({ tooMany: true })
           // A link a rule names by its own name is still walked under that name.

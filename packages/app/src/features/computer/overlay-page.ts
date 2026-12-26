@@ -26,7 +26,7 @@ export type BannerButton = {
   label: string
   /** The ask this button answers. Stop never carries one. */
   requestID?: string
-  /** Inert for LIMITS.askArmMs from when the page first shows this request. */
+  /** Inert for LIMITS.askArmMs from when the page first shows this request; Resume for LIMITS.resumeArmMs. */
   arm?: boolean
   /** Ignores clicks the keyboard generates. */
   clickOnly?: boolean
@@ -40,6 +40,10 @@ export type BannerMessage = {
   line: string
   key: string
   waiting: string
+  /** Signature only: what to do next, beside a pause the person made. */
+  hint?: string
+  /** Signature only: a banner taller than one row stands at the bottom, so its buttons keep to its last row. */
+  up?: boolean
   buttons: BannerButton[]
   reduceMotion: boolean
 }
@@ -72,18 +76,21 @@ export type OverlayApi = {
   hover(on: boolean): void
 }
 
-export function glowStripPage(edge: ComputerOverlayLayout.Edge) {
+/** Every page builder takes an optional skin; without one, or with "classic", its output is byte for byte today's. */
+export function glowStripPage(edge: ComputerOverlayLayout.Edge, skin?: Computer.Appearance) {
   return page({
+    skin,
     root: `data-page="glow" data-edge="${edge}" data-variant="working"`,
-    style: GLOW_STYLE + `.layer { inset: ${INSET[edge]}; }`,
+    style: GLOW_STYLE + (skin === "signature" ? SIGNATURE_GLOW_STYLE : "") + `.layer { inset: ${INSET[edge]}; }`,
     body: `<div class="glow" aria-hidden="true"><div class="breathe"><div class="layer"></div></div></div>`,
   })
 }
 
-export function bannerPage() {
+export function bannerPage(skin?: Computer.Appearance) {
   return page({
+    skin,
     root: `data-page="banner" data-tone="working"`,
-    style: BANNER_STYLE,
+    style: skin === "signature" ? SIGNATURE_BANNER_STYLE : BANNER_STYLE,
     body: [
       `<div class="banner">`,
       `<span class="dot" aria-hidden="true"></span>`,
@@ -91,6 +98,7 @@ export function bannerPage() {
       `<span class="title">${escape(Hands.BANNER)}</span>`,
       `<span class="line" role="status" aria-live="polite"></span>`,
       `</div>`,
+      ...(skin === "signature" ? [`<span class="hint" hidden></span>`] : []),
       `<span class="waiting" hidden></span>`,
       `<kbd class="key" hidden></kbd>`,
       `<div class="buttons"></div>`,
@@ -99,14 +107,17 @@ export function bannerPage() {
   })
 }
 
-export function cursorPage() {
+export function cursorPage(skin?: Computer.Appearance) {
   return page({
+    skin,
     root: `data-page="cursor"`,
-    style: CURSOR_STYLE,
+    style: skin === "signature" ? SIGNATURE_CURSOR_STYLE : CURSOR_STYLE,
     body: [
       `<div class="ring" aria-hidden="true"><i></i><i></i><i></i></div>`,
       `<div class="ghost" aria-hidden="true">`,
-      `<svg class="arrow" viewBox="0 0 16 22" width="16" height="22"><path d="M1.5 1.5v16l4.2-4 2.9 6.6 2.6-1.1-2.8-6.4h6z" fill="#8b5cf6" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+      skin === "signature"
+        ? SIGNATURE_ARROW
+        : `<svg class="arrow" viewBox="0 0 16 22" width="16" height="22"><path d="M1.5 1.5v16l4.2-4 2.9 6.6 2.6-1.1-2.8-6.4h6z" fill="#8b5cf6" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
       `<span class="tag">Vector</span>`,
       `</div>`,
     ].join(""),
@@ -133,30 +144,116 @@ export function glowView(state: Computer.ComputerState): GlowMessage | undefined
  * The banner, built only from Vector's own fields: phase, mode, backend, step, the pause, the secure-input app, the
  * app in use, the open ask's id, kind and title, the queue's length, the stop keys and reduced motion.
  */
-export function bannerView(state: Computer.ComputerState): BannerMessage | undefined {
+export function bannerView(state: Computer.ComputerState, skin?: Computer.Appearance): BannerMessage | undefined {
   const tone = TONE[state.phase]
   if (state.backend === "remote" || !tone) return undefined
   if (state.phase === "done" || state.phase === "stopped")
     return {
       type: "banner",
       tone: "end",
-      line: ComputerMainCopy.bannerEnd({ reason: state.phase }),
+      line: ComputerMainCopy.bannerEnd({ reason: state.phase, problem: state.problem }),
       key: "",
       waiting: "",
       buttons: [],
       reduceMotion: state.reduceMotion,
     }
   const ask = state.phase === "asking" || state.phase === "handoff" || state.phase === "paused" ? state.ask : undefined
+  const buttons = ask ? ASK_BUTTONS[ask.kind](ask.requestID) : controls(state)
   return {
     type: "banner",
-    tone: ask ? "ask" : tone,
+    // Signature draws a wait on two lines, as a question, because its reason is what the person looks for.
+    tone: ask || (skin === "signature" && state.phase === "waiting") ? "ask" : tone,
     line: statusLine(state, ask),
     key: keyHint(state),
     waiting: state.queue.length ? ComputerMainCopy.queued({ count: state.queue.length }) : "",
+    // Only beside Resume itself: another button may stand in its place, such as the mouse and keyboard check.
+    ...(skin === "signature" &&
+    (state.pause === "input" || state.pause === "button") &&
+    buttons.some((button) => button.action === "resume")
+      ? { hint: ComputerMainCopy.resumeWhenDone() }
+      : {}),
     // Stop is in every active phase and is never bound to a request, armed or click-only (INV-R1).
-    buttons: [...(ask ? ASK_BUTTONS[ask.kind](ask.requestID) : controls(state)), STOP],
+    buttons: [...buttons, STOP],
     reduceMotion: state.reduceMotion,
   }
+}
+
+/**
+ * How wide the banner asks to be. Signature draws 560 px, which fits its own words; an ask, a wait, a queue, work
+ * behind other windows and a pause with a longer reason keep the full width, so no reason or question loses room.
+ */
+export function bannerWidth(state: Computer.ComputerState, skin?: Computer.Appearance) {
+  const short =
+    skin === "signature" &&
+    !state.ask &&
+    !state.queue.length &&
+    state.phase !== "waiting" &&
+    state.mode === "foreground" &&
+    (state.phase !== "paused" || state.pause === "input" || state.pause === "button")
+  return short ? ComputerOverlayLayout.BANNER.signature : ComputerOverlayLayout.BANNER.max
+}
+
+/**
+ * How tall the banner has to be for its question to be read whole: one row as drawn, and 15 px for each further line.
+ * Desktop main cannot measure text, so the widths err on the large side for every system font; a line too many only
+ * leaves some room. Only Signature grows; today's banner keeps its one line.
+ */
+export function bannerHeight(state: Computer.ComputerState, width: number, skin?: Computer.Appearance) {
+  const view = skin === "signature" ? bannerView(state, skin) : undefined
+  if (view?.type !== "banner" || view.tone !== "ask") return ComputerOverlayLayout.BANNER.height
+  // The parts of SIGNATURE_BANNER_STYLE beside the text: borders and padding, the dot, the buttons and the key.
+  const wide = width >= ComputerOverlayLayout.BANNER.max
+  const buttons = view.buttons.reduce((total, button) => total + textWidth(button.label) * 1.1 + 30, 4)
+  const room = width - 38 - buttons - (wide && view.key ? textWidth(view.key) + 22 : 0)
+  const queue = wide && view.waiting ? textWidth(view.waiting) + 10 : 0
+  if (lineCount(view.line, room - queue) === 1) return ComputerOverlayLayout.BANNER.height
+  // A taller banner leaves the queue's count out, which may bring the question back to one line.
+  return ComputerOverlayLayout.BANNER.height + Math.max(1, lineCount(view.line, Math.max(48, room)) - 1) * 15
+}
+
+/** Lines of 12 px text in `room` px, broken between words, and inside a word only when it is longer than a line. */
+function lineCount(text: string, room: number) {
+  return text.split(/\s+/).reduce(
+    (at, word) => {
+      const size = textWidth(word)
+      const joined = at.used ? at.used + 5 + size : size
+      if (joined <= room) return { lines: at.lines, used: joined }
+      const start = at.used ? at.lines + 1 : at.lines
+      if (size <= room) return { lines: start, used: size }
+      return [...word].reduce(
+        (line, char) => {
+          const next = line.used + charWidth(char)
+          return next <= room ? { lines: line.lines, used: next } : { lines: line.lines + 1, used: charWidth(char) }
+        },
+        { lines: start, used: 0 },
+      )
+    },
+    { lines: 1, used: 0 },
+  ).lines
+}
+
+function textWidth(text: string) {
+  return [...text].reduce((total, char) => total + charWidth(char), 0)
+}
+
+// Everyday signs, a Mac's keys, Greek, Cyrillic, Hebrew, Devanagari, Thai, Vietnamese, Chinese, Japanese and Korean.
+const EVERYDAY =
+  /[\u00a1-\u00bf\u0370-\u03ff\u0400-\u045f\u05d0-\u05ea\u0900-\u097f\u0e00-\u0e59\u1e00-\u1eff\u2010-\u2027‹›€←-↓⇧⌃⌘⌥\u3001-\u301f\u3041-\u31ff\u3400-\u9fff\uac00-\ud7a3\uff00-\uffef]/
+
+/** At least as wide as the character is at 12 px in the system fonts of macOS and Windows. */
+function charWidth(char: string) {
+  if (/[ .,:;'!|()\-fijlrt]/.test(char)) return 5
+  if (/[aceksvxyz“”‘’]/.test(char)) return 6.8
+  if (/[bdghnopqu0-9]/.test(char)) return 7.6
+  if (/[mwMW@%&ÆæŒœŴŵ]/.test(char)) return 12
+  if (/[BCEFJKLPRSTVXYZ]/.test(char)) return 8.6
+  if (/[\u0021-\u007eÀ-ıĴ-ſ]/.test(char)) return 10
+  if (EVERYDAY.test(char)) return 14
+  if (/[\u0620-\u06ff]|\p{Extended_Pictographic}/u.test(char)) return 18
+  // One Arabic sign is a whole sentence, and one cuneiform sign can be a whole word.
+  if (/[\ufdfd\u{12000}-\u{1254f}]/u.test(char)) return 150
+  // Any other character may be as wide as the widest there are, such as the three-em dash.
+  return 36
 }
 
 /** A script for `webContents.executeJavaScript` that hands `message` to the page as a same-window message. */
@@ -197,6 +294,7 @@ const TONE = {
 const STOP: BannerButton = { action: "stop", label: labels.stop }
 
 // The banner never offers Always allow (INV-C4). Sensitive asks answer only to pointer clicks, as in the dock (D4).
+// Each button that lets Vector go on is inert at first: it can take the place of Take over under a hand on its way there.
 const ASK_BUTTONS = {
   app: (requestID) => [
     { action: "deny", label: labels.deny, requestID },
@@ -206,10 +304,10 @@ const ASK_BUTTONS = {
     { action: "deny", label: labels.deny, requestID, clickOnly: true },
     { action: "allow", label: labels.allowOnce, requestID, arm: true, clickOnly: true, primary: true },
   ],
-  handoff: (requestID) => [{ action: "continue", label: labels.continue, requestID, primary: true }],
-  check_in: (requestID) => [{ action: "keep-going", label: labels.keepGoing, requestID, primary: true }],
+  handoff: (requestID) => [{ action: "continue", label: labels.continue, requestID, arm: true, primary: true }],
+  check_in: (requestID) => [{ action: "keep-going", label: labels.keepGoing, requestID, arm: true, primary: true }],
   pointer: (requestID) => [
-    { action: "hand-over", label: labels.handOver, requestID, primary: true },
+    { action: "hand-over", label: labels.handOver, requestID, arm: true, primary: true },
     { action: "not-now", label: labels.notNow, requestID },
   ],
 } satisfies Record<Computer.AskKind, (requestID: string) => BannerButton[]>
@@ -237,14 +335,18 @@ function keyHint(state: Computer.ComputerState) {
 function controls(state: Computer.ComputerState): BannerButton[] {
   if (state.phase === "paused") {
     if (state.pause === "pointer") return []
-    return [{ action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, primary: true }]
+    // Resume comes back by itself once the check has passed; the person still presses it.
+    if (state.problem === "input_check") return [{ action: "check-input", label: labels.checkInput, primary: true }]
+    return [
+      { action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, arm: true, primary: true },
+    ]
   }
   if ((state.phase === "working" || state.phase === "waiting") && state.mode === "foreground")
     return [{ action: "takeover", label: labels.takeOver }]
   return []
 }
 
-function page(input: { root: string; style: string; body: string }) {
+function page(input: { root: string; style: string; body: string; skin?: Computer.Appearance }) {
   return [
     `<!doctype html>`,
     `<html lang="en" ${input.root}>`,
@@ -253,7 +355,7 @@ function page(input: { root: string; style: string; body: string }) {
     `<meta http-equiv="Content-Security-Policy" content="${CSP}">`,
     `<style>${BASE_STYLE}\n${input.style}</style>`,
     `</head>`,
-    `<body>${input.body}<script>${SCRIPT}</script></body>`,
+    `<body>${input.body}<script>${script(input.skin)}</script></body>`,
     `</html>`,
   ].join("\n")
 }
@@ -300,6 +402,8 @@ const GLOW_STYLE = [
   `[data-reduce-motion] .breathe { animation: none; opacity: 0.9; }`,
   `[data-variant="dim"] .glow { opacity: 0.38; }`,
   `[data-variant="dim"] .breathe { animation: none; opacity: 1; }`,
+  // A Windows contrast theme drops every shadow, and the glow is one: nothing would show that Hands is at work.
+  `@media (forced-colors: active) { .layer { forced-color-adjust: none; } }`,
   ``,
 ].join("\n")
 
@@ -351,21 +455,113 @@ const CURSOR_STYLE = [
   `[data-reduce-motion] .ring i:first-child { opacity: 1; }`,
 ].join("\n")
 
-// One script for every page. It accepts a message only from its own window or the banner preload, ignores anything
+// The signature skin (Commands board, state=running and mode=alongside). The glow keeps today's shadows and motion; the
+// board only asks for a brighter still glow in background mode when motion is reduced.
+const SIGNATURE_GLOW_STYLE = [
+  `@media (prefers-reduced-motion: reduce) { [data-variant="background"] .glow { opacity: 1; } }`,
+  `[data-reduce-motion][data-variant="background"] .glow { opacity: 1; }`,
+  ``,
+].join("\n")
+
+// One row: the fixed sentence, then the step. An open ask keeps today's two rows, because its sentence has to stay
+// readable beside Deny, Allow once and Stop. In a pause the reason takes the sentence's place and the hint the step's.
+// Every width but the drawn 560 and the full 640 comes from a screen that has no room for them.
+const NARROW = `@media (max-width: ${ComputerOverlayLayout.BANNER.signature - 1}px), (min-width: ${ComputerOverlayLayout.BANNER.signature + 1}px) and (max-width: ${ComputerOverlayLayout.BANNER.max - 1}px)`
+
+const SIGNATURE_BANNER_STYLE = [
+  `.banner { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100vw; height: 40px; padding: 0 6px 0 14px; border: 1px solid rgb(184 146 255 / 55%); border-radius: 20px; background: rgb(18 13 29 / 92%); color: #ecebef; user-select: none; -webkit-user-select: none; }`,
+  `.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #b892ff; animation: vector-breath 1.6s ease-in-out infinite; }`,
+  `@keyframes vector-breath { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }`,
+  `[data-tone="paused"] .dot { animation: none; }`,
+  `.text { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }`,
+  `.title, .line, .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`,
+  `.title { flex: none; font: 500 13px/18px ${FONT}; }`,
+  `.line, .hint { min-width: 0; font: 400 12px/16px ${FONT}; color: #a9a7b0; }`,
+  `.line { flex: 1 1 0; }`,
+  `[data-tone="paused"] .title, [data-tone="end"] .title, [data-tone="end"] .dot { display: none; }`,
+  `[data-tone="paused"] .text { flex: 0 1 auto; }`,
+  `[data-tone="paused"] .line, [data-tone="end"] .line { flex: 0 1 auto; font: 500 13px/18px ${FONT}; color: #ecebef; }`,
+  `[data-tone="paused"] .buttons { margin-left: auto; }`,
+  // Where a question is still taller than its window, `safe` keeps its start and cuts its end.
+  `[data-tone="ask"] .text { align-self: stretch; flex-direction: column; align-items: stretch; justify-content: safe center; gap: 0; }`,
+  `[data-tone="ask"] .title { line-height: 16px; }`,
+  `[data-tone="ask"] .line { flex: none; line-height: 15px; }`,
+  // A question is never cut: it wraps, main makes the window as tall as it needs (bannerHeight), and everything beside
+  // it stays in the row it is in when the question fits on one line.
+  `[data-tone="ask"] .banner { height: 100vh; }`,
+  `[data-tone="ask"] .line { white-space: normal; overflow-wrap: anywhere; }`,
+  `[data-tone="ask"] :is(.dot, .waiting, .key, .buttons) { align-self: flex-start; }`,
+  `[data-tone="ask"] .dot { margin-block: 16px; }`,
+  `[data-tone="ask"] .waiting { margin-block: 12px; }`,
+  `@media (min-height: ${ComputerOverlayLayout.BANNER.height + 1}px) { [data-tone="ask"] .waiting { display: none; } }`,
+  `[data-tone="ask"] .key { margin-block: 10px; }`,
+  `[data-tone="ask"] .buttons { margin-block: 7px; }`,
+  `[data-tone="ask"][data-up] :is(.dot, .waiting, .key, .buttons) { align-self: flex-end; }`,
+  `.waiting { flex: none; font: 400 11px/14px ${FONT}; color: #a9a7b0; white-space: nowrap; }`,
+  // With a queue the reason goes under the title, as a question does, so both can be read.
+  `[data-tone="working"] .banner:has(.waiting:not([hidden])) .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; }`,
+  `[data-tone="working"] .banner:has(.waiting:not([hidden])) .title { line-height: 16px; }`,
+  `[data-tone="working"] .banner:has(.waiting:not([hidden])) .line { flex: none; line-height: 15px; }`,
+  `.key { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid rgb(255 255 255 / 16%); border-radius: 4px; font: 400 11px/14px ${FONT}; color: #a9a7b0; white-space: nowrap; }`,
+  `[data-tone="paused"] .key { display: none; }`,
+  `@media (max-width: ${ComputerOverlayLayout.BANNER.signature - 1}px) { .waiting, .key { display: none; } }`,
+  // On a screen too narrow for the drawn width or for the full one, both lines get the room.
+  `${NARROW} { [data-tone="working"] .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; } [data-tone="working"] .title { line-height: 16px; } [data-tone="working"] .line { flex: none; line-height: 15px; } [data-tone="paused"] .line { font-size: 12px; } .hint { display: none; } }`,
+  // Where the screen is too narrow for the full width, a question keeps the room of the count and the key, as today.
+  `@media (max-width: ${ComputerOverlayLayout.BANNER.max - 1}px) { [data-tone="ask"] .waiting, [data-tone="ask"] .key { display: none; } }`,
+  `[hidden] { display: none !important; }`,
+  `.buttons { flex: none; display: flex; gap: 10px; }`,
+  `[data-tone="ask"] .buttons { gap: 6px; }`,
+  `button { box-sizing: border-box; position: relative; overflow: hidden; height: 24px; padding: 0 10px; border: 1px solid rgb(255 255 255 / 18%); border-radius: 7px; background: transparent; color: #ecebef; font: 500 12px/16px ${FONT}; white-space: nowrap; cursor: default; }`,
+  `button:hover { background: rgb(255 255 255 / 4.5%); }`,
+  `button[data-tone="primary"] { padding: 0 12px; border: 0; background: #ecebef; color: #161519; font-weight: 600; }`,
+  `button[data-tone="primary"]:hover { background: #fff; }`,
+  `button[data-tone="stop"] { padding: 0 12px; border: 0; background: #7c5ce6; color: #fff; font-weight: 600; }`,
+  `button[data-tone="stop"]:hover { background: #8868ec; }`,
+  `button:disabled { border: 1px solid rgb(255 255 255 / 18%); background: transparent; color: rgb(236 235 239 / 45%); }`,
+  `button:focus-visible { outline: 2px solid #b892ff; outline-offset: 1px; }`,
+  `button[data-arming]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #b892ff; animation: vector-arm var(--arm, ${Computer.LIMITS.askArmMs}ms) linear both; }`,
+  `@keyframes vector-arm { from { opacity: 1; } to { opacity: 0; } }`,
+  `@media (prefers-reduced-motion: reduce) { .dot { animation: none; } button[data-arming]::after { display: none; } }`,
+  `[data-reduce-motion] .dot { animation: none; }`,
+  `[data-reduce-motion] button[data-arming]::after { display: none; }`,
+  // A contrast theme paints every background alike. An outline takes no room, so the widths stay as measured.
+  `@media (forced-colors: active) { .dot { forced-color-adjust: none; } button:is([data-tone="primary"], [data-tone="stop"]) { outline: 1px solid ButtonBorder; outline-offset: -1px; } }`,
+].join("\n")
+
+// The board's ring grows from 8 to 32 px as it fades. Only opacity may animate in an overlay, so three still rings run
+// in turn, as today's do.
+const SIGNATURE_CURSOR_STYLE = [
+  CURSOR_STYLE,
+  `.ring i { border: 1.5px solid #a58cf2; box-sizing: border-box; }`,
+  `.ring i:nth-child(1) { left: -4px; top: -4px; width: 8px; height: 8px; }`,
+  `.ring i:nth-child(2) { left: -10px; top: -10px; width: 20px; height: 20px; }`,
+  `.ring i:nth-child(3) { left: -16px; top: -16px; width: 32px; height: 32px; }`,
+  `.tag { left: 14px; top: 16px; padding: 1px 4px; border-radius: 4px; background: #7c5ce6; font: 600 10px/12px ${FONT}; }`,
+].join("\n")
+
+const SIGNATURE_ARROW = `<svg class="arrow" viewBox="0 0 14 14" width="14" height="14"><path d="M2 1.5l9.5 5.2-4.1 1.1-1.9 4z" fill="#a58cf2" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`
+
+const SIGNATURE_HINT = `
+  put(parts.hint, text(message.hint));
+  parts.hint.hidden = !parts.hint.textContent;
+  root.toggleAttribute("data-up", message.up === true);`
+
+// One script for every page of a skin. It accepts a message only from its own window or the banner preload, ignores anything
 // malformed, writes strings only with textContent and dataset, booleans with disabled and hidden, and finite numbers
 // as CSS custom properties. The arm window runs on the monotonic clock, so a wall-clock step in either direction
 // cannot shorten or extend it. A fade applies only right after an end view, so a late fade from a run that ended
 // cannot hide the next run's views. The script holds no comments: the pages' "no URL" check forbids `//`.
-const SCRIPT = `(() => {
+const script = (skin?: Computer.Appearance) => `(() => {
 "use strict";
-const LIMITS = ${json({ askArmMs: Computer.LIMITS.askArmMs, overlayFadeMs: Computer.LIMITS.overlayFadeMs })};
+const LIMITS = ${json({ askArmMs: Computer.LIMITS.askArmMs, resumeArmMs: Computer.LIMITS.resumeArmMs, overlayFadeMs: Computer.LIMITS.overlayFadeMs })};
 const ACTIONS = ${json(Computer.OverlayAction.literals)};
 const STOP = ${json(labels.stop)};
 const RING_MS = 700;
 const root = document.documentElement;
 const page = root.dataset.page;
 const find = (name) => document.querySelector("." + name);
-const parts = { line: find("line"), waiting: find("waiting"), key: find("key"), buttons: find("buttons") };
+const parts = { line: find("line"), waiting: find("waiting"), key: find("key"), buttons: find("buttons")${skin === "signature" ? `, hint: find("hint")` : ""} };
 const seen = new Map();
 const latched = new Set();
 let shown = [];
@@ -396,7 +592,7 @@ const valid = (button) =>
 const banner = (message) => {
   if (!["working", "ask", "paused", "end"].includes(message.tone) || !Array.isArray(message.buttons)) return false;
   root.dataset.tone = message.tone;
-  put(parts.line, text(message.line));
+  put(parts.line, text(message.line));${skin === "signature" ? SIGNATURE_HINT : ""}
   for (const name of ["waiting", "key"]) {
     put(parts[name], text(message[name]));
     parts[name].hidden = !parts[name].textContent;
@@ -443,7 +639,8 @@ const arm = () => {
   const now = performance.now();
   let next = 0;
   for (const entry of shown) {
-    const wait = entry.arm ? Math.max(0, entry.since + LIMITS.askArmMs - now) : 0;
+    const hold = entry.action === "resume" ? LIMITS.resumeArmMs : LIMITS.askArmMs;
+    const wait = entry.arm ? Math.max(0, entry.since + hold - now) : 0;
     entry.node.disabled = wait > 0 || (entry.id !== undefined && latched.has(entry.id));
     if (wait > 0 && entry.node.dataset.arming === undefined) {
       entry.node.style.setProperty("--arm", wait + "ms");

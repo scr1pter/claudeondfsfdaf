@@ -133,6 +133,23 @@ type TerminalCacheEntry = {
 }
 
 const caches = new Set<Map<string, TerminalCacheEntry>>()
+/** Terminals this window started away from their workspace's tabs, such as a dev server in Settings. They join them. */
+const joining = new Set<string>()
+
+/** Runs a command away from its workspace's page: its terminal is a tab there once that page is open. */
+export async function runAway(client: DirectorySDK["client"], command: TerminalCommand) {
+  const created = await client.pty
+    .create({ title: command.title, command: command.command, args: [...command.args], cwd: command.cwd })
+    .catch((error: unknown) => {
+      console.error("Failed to start terminal command", error)
+      return undefined
+    })
+  const id = created?.data?.id
+  if (!id) return undefined
+  joining.add(id)
+  for (const cache of caches) for (const entry of cache.values()) void entry.value.reconcile()
+  return id
+}
 
 const trimTerminal = (pty: LocalPTY) => {
   if (!pty.buffer && pty.cursor === undefined && pty.scrollY === undefined) return pty
@@ -235,7 +252,8 @@ export function createWorkspaceTerminalSession(
   // An agent's terminal joins the tabs without taking the active one from the user. A tab already shown only learns
   // that its process ended, which happens when it ended while the app was closed.
   const adopt = (info: typeof Pty.Info.Encoded) => {
-    if (info.owner?.kind !== "agent") return
+    const agent = info.owner?.kind === "agent" ? info.owner.sessionID : undefined
+    if (agent === undefined && !joining.has(info.id)) return
     const exitCode = info.status === "exited" ? (info.exitCode ?? 0) : undefined
     const index = store.all.findIndex((pty) => pty.id === info.id)
     if (index !== -1) {
@@ -246,7 +264,7 @@ export function createWorkspaceTerminalSession(
       id: info.id,
       title: info.title,
       titleNumber: pickNextTerminalNumber(),
-      agent: info.owner.sessionID,
+      ...(agent === undefined ? {} : { agent }),
       ...(exitCode !== undefined ? { exitCode } : {}),
     })
     if (!store.active) setStore("active", info.id)
@@ -316,10 +334,11 @@ export function createWorkspaceTerminalSession(
 
   const update = (client: DirectorySDK["client"], pty: Partial<LocalPTY> & { id: string }) => {
     const index = store.all.findIndex((x) => x.id === pty.id)
-    const previous = index >= 0 ? store.all[index] : undefined
-    if (index >= 0) {
-      setStore("all", index, (item) => ({ ...item, ...pty }))
-    }
+    // A terminal saves its screen when the panel lets go of it. After its tab closed or its process ended, the tab has
+    // left the list and the server has dropped the PTY: there is nothing to keep, and the server would answer 404.
+    if (index === -1) return
+    const previous = store.all[index]
+    setStore("all", index, (item) => ({ ...item, ...pty }))
     client.pty
       .update({
         ptyID: pty.id,
@@ -327,17 +346,14 @@ export function createWorkspaceTerminalSession(
         size: pty.cols && pty.rows ? { rows: pty.rows, cols: pty.cols } : undefined,
       })
       .catch((error: unknown) => {
-        if (previous) {
-          const currentIndex = store.all.findIndex((item) => item.id === pty.id)
-          if (currentIndex >= 0) setStore("all", currentIndex, previous)
-        }
+        const currentIndex = store.all.findIndex((item) => item.id === pty.id)
+        if (currentIndex >= 0) setStore("all", currentIndex, previous)
         console.error("Failed to update terminal", error)
       })
   }
 
   const clone = async (client: DirectorySDK["client"], id: string) => {
-    const index = store.all.findIndex((x) => x.id === id)
-    const pty = store.all[index]
+    const pty = store.all.find((x) => x.id === id)
     if (!pty) return
     const next = await client.pty
       .create({
@@ -348,6 +364,15 @@ export function createWorkspaceTerminalSession(
         return undefined
       })
     if (!next?.data) return
+
+    // Tabs close and move while the server starts the new terminal. Without its tab nobody could see or stop it.
+    const index = store.all.findIndex((x) => x.id === id)
+    if (index === -1) {
+      await client.pty.remove({ ptyID: next.data.id }).catch((error: unknown) => {
+        console.error("Failed to close terminal", error)
+      })
+      return
+    }
 
     const active = store.active === pty.id
 

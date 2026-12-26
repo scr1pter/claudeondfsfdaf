@@ -1,6 +1,4 @@
-import { For, Show, onCleanup, onMount } from "solid-js"
-import { createStore } from "solid-js/store"
-import { Schema } from "effect"
+import { For, onMount, Show } from "solid-js"
 import { Hands } from "@vectordevai/schema/hands"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Button } from "@vectordevai/ui/button"
@@ -8,188 +6,49 @@ import { Checkbox } from "@vectordevai/ui/checkbox"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
-import { useSDK } from "@/context/sdk"
-import { usePlatform } from "@/context/platform"
 import { OffInLocal } from "@/features/local/off-in-local"
+import { useSignature } from "@/signature/flag"
+import { focusBack, keepFocus } from "@/signature/screens/session-dialogs/focus"
+import { ShareDialog } from "@/signature/screens/session-dialogs/share"
+import { createShareSession } from "./session/share-session"
 
+/** Every opener of the share dialog comes through here; the Signature shell draws its own. */
 export function DialogShareSession(props: { sessionID: string }) {
-  const client = useSDK()().client
-  const platform = usePlatform()
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<ShareSession sessionID={props.sessionID} />}>
+      <ShareDialog sessionID={props.sessionID} />
+    </Show>
+  )
+}
+
+function ShareSession(props: { sessionID: string }) {
   const dialog = useDialog()
   const language = useLanguage()
   const t = (key: Parameters<typeof language.t>[0]) => language.t(key, { name: Hands.NAME })
-  const [state, setState] = createStore<{
-    preview?: PublicSession.Archive
-    previewHash?: string
-    // The screenshot choice the reviewed preview and its hash were captured with; publish sends this one.
-    previewScreenshots: boolean
-    tooLarge: boolean
-    screenshots: boolean
-    info?: PublicSession.Info
-    busy: boolean
-    loading: boolean
-    acknowledged: boolean
-    updates: boolean
-    remember: boolean
-    days: number
-    error: string
-    status: string
-    confirmUnshare: boolean
-  }>({
-    previewScreenshots: false,
-    tooLarge: false,
-    // Screenshot consent belongs to one publication: every dialog starts with it off.
-    screenshots: false,
-    busy: false,
-    loading: true,
-    acknowledged: false,
-    updates: false,
-    remember: false,
-    days: 7,
-    error: "",
-    status: "",
-    confirmUnshare: false,
-  })
-  let alive = true
-  let generation = 0
-  // The size of the newest screenshot-free review. Screenshots explain a refusal only when that copy fits the limit;
-  // otherwise unticking cannot help and the engine's own message applies.
-  let textBytes = 0
-  onCleanup(() => {
-    alive = false
-  })
-  const refresh = () => {
-    // Only the newest request may set the reviewed preview, and loading lasts until its hash is stored, so the
-    // review, its hash and the screenshot choice sent with them always belong to one preview.
-    const current = ++generation
-    const screenshots = state.screenshots
-    const latest = () => alive && current === generation
-    setState({ loading: true, acknowledged: false, previewHash: undefined, tooLarge: false, error: "" })
-    void Promise.allSettled([
-      client.session.sharePreview(
-        { sessionID: props.sessionID, ...(screenshots ? { includeScreenshots: "true" as const } : {}) },
-        { throwOnError: true },
-      ),
-      client.session.get({ sessionID: props.sessionID }, { throwOnError: true }),
-    ])
-      .then(async ([preview, session]) => {
-        if (!latest()) return
-        const info = session.status === "fulfilled" ? session.value.data?.share : undefined
-        setState({ info: Schema.is(PublicSession.Info)(info) ? info : undefined })
-        if (preview.status === "fulfilled") {
-          const archive = Schema.decodeUnknownSync(PublicSession.Archive)(preview.value.data)
-          if (typeof crypto === "undefined" || !crypto.subtle)
-            throw new Error("Use the Vector desktop app or a secure connection to verify and publish this preview.")
-          const body = new TextEncoder().encode(JSON.stringify(preview.value.data))
-          const digest = await crypto.subtle.digest("SHA-256", body)
-          if (!latest()) return
-          if (!screenshots) textBytes = body.byteLength
-          setState({
-            preview: archive,
-            previewHash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-            previewScreenshots: screenshots,
-            // The engine also refuses a larger archive; without screenshots its own message stays accurate.
-            tooLarge: screenshots && body.byteLength > PublicSession.MAX_BYTES && textBytes <= PublicSession.MAX_BYTES,
-          })
-        }
-        // The engine refuses an opted-in review too large to publish rather than sending every screenshot.
-        if (preview.status === "rejected")
-          setState(
-            screenshots && shareCode(preview.reason) === "TOO_LARGE" && textBytes <= PublicSession.MAX_BYTES
-              ? { tooLarge: true }
-              : { error: shareError(preview.reason) },
-          )
-        if (session.status === "rejected") setState("error", shareError(session.reason))
-        setState("loading", false)
-      })
-      .catch((error) => {
-        if (latest()) setState({ loading: false, error: shareError(error) })
-      })
-  }
-  onMount(refresh)
-  const publish = async () => {
-    if (!state.preview || !state.previewHash || state.loading || !state.acknowledged || state.busy || state.tooLarge)
-      return
-    setState({ busy: true, error: "", status: "" })
-    await client.session
-      .share(
-        {
-          sessionID: props.sessionID,
-          publicSessionPublish: {
-            consent: { version: 1, public: true, updates: state.updates },
-            expiresAt: Date.now() + state.days * 86_400_000,
-            remember: state.updates && state.remember,
-            previewHash: state.previewHash,
-            includeScreenshots: state.previewScreenshots,
-          },
-        },
-        { throwOnError: true },
-      )
-      .then((result) => {
-        if (alive)
-          setState({
-            info: Schema.decodeUnknownSync(PublicSession.Info)(result.data),
-            acknowledged: false,
-            status: "Public copy created.",
-          })
-      })
-      .catch((error) => {
-        if (alive) setState("error", shareError(error))
-      })
-    if (alive) setState("busy", false)
-  }
-  const unshare = async () => {
-    if (!state.confirmUnshare || state.busy) return
-    setState({ busy: true, error: "", status: "" })
-    await client.session
-      .unshare({ sessionID: props.sessionID }, { throwOnError: true })
-      .then(() => {
-        if (!alive) return
-        setState({
-          info: undefined,
-          confirmUnshare: false,
-          acknowledged: false,
-          screenshots: false,
-          status: "Public copy removed. The local session is unchanged.",
-        })
-        // A new publication makes its own screenshot choice, so the opted-in review is not reused.
-        if (state.previewScreenshots) refresh()
-      })
-      .catch((error) => {
-        if (alive) setState("error", `${shareError(error)} Your public link is retained so you can retry.`)
-      })
-    if (alive) setState("busy", false)
-  }
-  const previewText = () =>
-    state.preview?.messages
-      .map(
-        (message) =>
-          `${message.role.toUpperCase()}\n${message.parts
-            .map((part) => {
-              if (part.type === "attachment") return `Attachment: ${part.name} (${part.mediaType}) — description only`
-              if (part.type === "tool")
-                return [
-                  `${part.name} (${part.status})\nInput:\n${part.input}\nOutput:\n${part.output}`,
-                  ...(part.screenshots ?? []).map(
-                    (shot) => `Screenshot: ${shot.name} (${shot.mediaType}) — published as an image`,
-                  ),
-                ].join("\n")
-              return `${part.type === "reasoning" ? "Reasoning:\n" : ""}${part.text}`
-            })
-            .join("\n\n")}`,
-      )
-      .join("\n\n———\n\n") ?? ""
-  // Only a transcript with completed Hands steps can carry screenshots, so other sessions never show the choice.
-  const computer = () =>
-    state.preview?.messages.some((message) =>
-      message.parts.some((part) => part.type === "tool" && part.name === "computer" && part.status === "completed"),
-    ) ?? false
+  // Destructured so the markup below stays as it was before the logic moved out.
+  const { state, setState, refresh, publish, unshare, stopAutomatic, previewText, computer, copy, signIn } =
+    createShareSession(props)
+  // The button of the menu it was picked from names that menu. Any other opener is gone or has the message box.
+  const menu = document.activeElement?.closest('[role="menu"]')?.getAttribute("aria-labelledby")
+  focusBack(
+    () =>
+      document.getElementById(menu ?? "") ??
+      [...document.querySelectorAll<HTMLElement>('[data-component="prompt-input"]')].find((el) => el.checkVisibility()),
+  )
 
   return (
     <Dialog title="Share session publicly" fit>
       <div
         class="flex flex-col gap-4 px-6 pb-5 max-w-[640px] max-h-[75vh] overflow-auto"
         data-component="share-session-dialog"
+        // A button that is off while it works, or goes away with its answer, would leave the keyboard on the page.
+        ref={(el) =>
+          onMount(() => {
+            const panel = el.closest<HTMLElement>('[role="dialog"]')
+            if (panel) keepFocus(panel)
+          })
+        }
       >
         <p class="text-14-regular">
           Anyone with the link can read and save the public copy. It includes conversation text, reasoning, code, and
@@ -253,19 +112,21 @@ export function DialogShareSession(props: { sessionID: string }) {
               >
                 Include future updates to this conversation until expiry
               </Checkbox>
-              <Checkbox
-                checked={state.remember}
-                disabled={state.busy || !state.updates}
-                onChange={(value) => setState("remember", state.updates && value)}
-              >
-                Also allow automatic public sharing of future sessions on this Vector account
-              </Checkbox>
-              <Show when={!state.updates}>
-                <p class="text-12-regular text-text-weak">
-                  Automatic sharing of future sessions requires future updates.
-                </p>
+              <Show when={!state.automatic}>
+                <Checkbox
+                  checked={state.remember}
+                  disabled={state.busy || !state.updates}
+                  onChange={(value) => setState("remember", state.updates && value)}
+                >
+                  Also allow automatic public sharing of future sessions on this Vector account
+                </Checkbox>
+                <Show when={!state.updates}>
+                  <p class="text-12-regular text-text-weak">
+                    Automatic sharing of future sessions requires future updates.
+                  </p>
+                </Show>
               </Show>
-              <Show when={state.remember}>
+              <Show when={state.remember && !state.automatic}>
                 <p class="text-12-regular text-text-weak">
                   This is account-wide consent for future sessions when automatic sharing is enabled, including
                   sensitive text they may contain. It does not publish existing sessions.
@@ -314,15 +175,7 @@ export function DialogShareSession(props: { sessionID: string }) {
               <code class="break-all select-text text-12-regular" data-public-share-url>
                 {info.url}
               </code>
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  void navigator.clipboard.writeText(info.url).then(
-                    () => setState("status", "Public link copied."),
-                    () => setState("error", "Could not copy the link. Select and copy it above."),
-                  )
-                }
-              >
+              <Button variant="secondary" onClick={() => void copy(info.url)}>
                 Copy public link
               </Button>
               <p class="text-12-regular text-text-weak">
@@ -337,6 +190,16 @@ export function DialogShareSession(props: { sessionID: string }) {
               </Checkbox>
             </div>
           )}
+        </Show>
+        <Show when={state.automatic}>
+          <div class="flex items-center justify-between gap-3">
+            <p class="text-12-regular text-text-weak">
+              Automatic public sharing of future sessions is allowed on this Vector account.
+            </p>
+            <Button variant="secondary" disabled={state.busy} onClick={() => void stopAutomatic()}>
+              Stop automatic sharing
+            </Button>
+          </div>
         </Show>
         <Show when={state.error}>
           <p role="alert" class="text-14-regular text-text-danger-base">
@@ -369,40 +232,12 @@ export function DialogShareSession(props: { sessionID: string }) {
             </Button>
           </Show>
         </div>
-        <Show when={state.error && platform.vectorAccount}>
-          <Button
-            variant="secondary"
-            disabled={state.busy}
-            onClick={() => {
-              setState("acknowledged", false)
-              void platform.vectorAccount?.start().then(
-                () => setState("status", "Complete Vector sign-in, then review and publish again."),
-                (error) => setState("error", shareError(error)),
-              )
-            }}
-          >
+        <Show when={state.error && signIn}>
+          <Button variant="secondary" disabled={state.busy} onClick={() => void signIn?.()}>
             Sign in to Vector
           </Button>
         </Show>
       </div>
     </Dialog>
   )
-}
-
-function shareCode(error: unknown): unknown {
-  if (typeof error !== "object" || error === null) return
-  if ("code" in error) return error.code
-  if ("data" in error) return shareCode(error.data)
-  if ("error" in error) return shareCode(error.error)
-}
-
-function shareError(error: unknown): string {
-  if (typeof error === "object" && error !== null) {
-    if ("code" in error && error.code === "SIGN_IN_REQUIRED")
-      return "Sign in to your Vector account, then review and publish again."
-    if ("message" in error && typeof error.message === "string") return error.message
-    if ("data" in error) return shareError(error.data)
-    if ("error" in error) return shareError(error.error)
-  }
-  return "Sharing could not be completed. Try again shortly."
 }

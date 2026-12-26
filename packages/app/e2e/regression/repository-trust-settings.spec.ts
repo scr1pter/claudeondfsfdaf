@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Request } from "../utils/test"
+import { openSettings, signature } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -8,6 +9,7 @@ const repository = "C:/Vector/TrustRepository"
 const workspace = "C:/Vector/.vector/workspaces/agent-1/TrustRepository"
 const parentID = "ses_trust_settings_parent"
 const agentID = "ses_trust_settings_agent"
+const trusted = { trusted: true, ignored: false, settings: true }
 
 type TrustStatus = { trusted: boolean; ignored: boolean; settings: boolean }
 
@@ -24,6 +26,8 @@ async function openAgentWorkspace(page: Page, statuses: Record<string, TrustStat
       sandboxes: [workspace],
     },
     provider: { all: [], connected: [], default: {} },
+    // As from the engine, which always sends the rules.
+    agents: [{ name: "build", mode: "primary", permission: [{ permission: "*", pattern: "*", action: "ask" }] }],
     sessions: [
       {
         id: parentID,
@@ -46,9 +50,7 @@ async function openAgentWorkspace(page: Page, statuses: Record<string, TrustStat
   await page.route(
     (url) => url.pathname === "/config/trust",
     (route) => {
-      const url = new URL(route.request().url())
-      const directory =
-        url.searchParams.get("directory") ?? decodeURIComponent(route.request().headers()["x-vector-directory"] ?? "")
+      const directory = folderOf(route.request())
       if (route.request().method() === "POST") {
         approvals.push(directory)
         statuses[directory] = { ...statuses[directory]!, trusted: true, ignored: false }
@@ -76,26 +78,38 @@ async function openAgentWorkspace(page: Page, statuses: Record<string, TrustStat
   return approvals
 }
 
+/** The folder a request of the app is about. */
+function folderOf(request: Request) {
+  return (
+    new URL(request.url()).searchParams.get("directory") ??
+    decodeURIComponent(request.headers()["x-vector-directory"] ?? "")
+  )
+}
+
 test("Repository trust checks the folder an agent workspace session runs in, then its repository", async ({ page }) => {
   // The repository was trusted earlier; the agent workspace never was, and holds back the user's own tools.
   const approvals = await openAgentWorkspace(page, {
     [repository]: { trusted: true, ignored: false, settings: true },
     [workspace]: { trusted: false, ignored: true, settings: false },
   })
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Repository trust", exact: true }).click()
+  const settings = await openSettings(page, "Repository trust")
 
-  const cards = settings.locator('[data-component="settings-project-trust"]')
+  const shell = await signature(page)
+  const cards = settings.locator(shell ? "[data-workspace]" : '[data-component="settings-project-trust"]')
   await expect(cards).toHaveCount(2)
-  await expect(cards.nth(0)).toContainText("This session's folder")
-  await expect(cards.nth(0)).toContainText(workspace)
+  await expect(cards.nth(0)).toContainText(shell ? "This session’s folder" : "This session's folder")
+  // The new design writes the home folder as ~.
+  const shown = (folder: string) => (shell ? folder.replace("C:/Vector/", "~/") : folder)
+  await expect(cards.nth(0)).toContainText(shown(workspace))
   await expect(cards.nth(0)).toContainText("Not trusted")
   await expect(cards.nth(1)).toContainText("Repository")
-  await expect(cards.nth(1)).toContainText(repository)
+  await expect(cards.nth(1)).toContainText(shown(repository))
   await expect(cards.nth(1)).toContainText("Trusted")
 
-  await cards.nth(0).getByRole("button", { name: "Trust this repository" }).click()
+  await cards
+    .nth(0)
+    .getByRole("button", { name: /^Trust this repository/ })
+    .click()
   await expect(cards.nth(0)).toContainText("Trusted")
   expect(approvals).toEqual([workspace])
 })
@@ -119,3 +133,97 @@ test("asks about an agent workspace's own settings as a workspace and points onl
   await expect(dialog).toHaveCount(0)
   expect(approvals).toEqual([workspace])
 })
+
+test("Permissions lists and removes the answers of the agent workspace, not of its repository", async ({ page }) => {
+  const approved: Record<string, { permission: string; pattern: string; action: "allow" }[]> = {
+    [repository]: [{ permission: "bash", pattern: "git push *", action: "allow" }],
+    [workspace]: [{ permission: "bash", pattern: "bun test *", action: "allow" }],
+  }
+  const removed: { folder: string; rule: unknown }[] = []
+  await openAgentWorkspace(page, { [repository]: trusted, [workspace]: trusted })
+  await page.route(
+    (url) => url.pathname.startsWith("/permission/approved"),
+    (route) => {
+      const folder = folderOf(route.request())
+      if (route.request().method() === "GET") return route.fulfill({ json: approved[folder] ?? [] })
+      removed.push({ folder, rule: route.request().postDataJSON() })
+      approved[folder] = []
+      return route.fulfill({ json: true })
+    },
+  )
+  const settings = await openSettings(page, "Permissions")
+
+  await expect(settings.getByText("bun test *", { exact: true })).toBeVisible()
+  await expect(settings.getByText("git push *", { exact: true })).toHaveCount(0)
+
+  await settings.getByRole("button", { name: /^Remove/ }).click()
+  await expect(settings.getByText("bun test *", { exact: true })).toHaveCount(0)
+  expect(removed).toEqual([{ folder: workspace, rule: { permission: "bash", pattern: "bun test *" } }])
+})
+
+test("Memory shows and changes what one folder remembers, never another's", async ({ page }) => {
+  const asked: string[] = []
+  const changed: { folder: string; body: unknown }[] = []
+  await openAgentWorkspace(page, { [repository]: trusted, [workspace]: trusted })
+  await page.route(
+    (url) => url.pathname === "/memory",
+    (route) => {
+      const folder = folderOf(route.request())
+      asked.push(folder)
+      const learned = new URL(route.request().url()).searchParams.get("filter") === "learned"
+      return route.fulfill({
+        json: {
+          entries: learned
+            ? []
+            : [memory(`${folder === workspace ? "The agent" : "The repository"} runs on port 4100.`)],
+          stats: { active: 1, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
+          files: { memory: "", rules: "", repository: [] },
+          held: false,
+        },
+      })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === "/memory/settings",
+    (route) => route.fulfill({ json: { learning: true, repositoryDocs: true, keepOriginals: false } }),
+  )
+  await page.route(
+    (url) => url.pathname === "/memory/mport",
+    (route) => {
+      changed.push({ folder: folderOf(route.request()), body: route.request().postDataJSON() })
+      return route.fulfill({ json: true })
+    },
+  )
+  // Both designs ask for the memory with the folder the agent works in (signature/settings/page-data.ts).
+  const shell = await signature(page)
+  const settings = await openSettings(page, "Memory")
+
+  await expect(settings.getByText("The agent runs on port 4100.", { exact: true })).toBeVisible()
+  await expect(settings.getByText("The repository runs on port 4100.", { exact: true })).toHaveCount(0)
+
+  if (shell) {
+    await settings.getByRole("button", { name: "More actions for this entry" }).click()
+    await page.getByRole("menuitem", { name: /^Pin/ }).click()
+  } else await settings.getByRole("button", { name: "Pin", exact: true }).click()
+  await expect(page.getByText("Pinned: it now goes with every request.", { exact: true }).first()).toBeVisible()
+  expect(changed).toEqual([{ folder: workspace, body: { pinned: true } }])
+  expect(new Set(asked)).toEqual(new Set([workspace]))
+})
+
+function memory(text: string) {
+  return {
+    id: "mport",
+    scope: "repository",
+    kind: "fact",
+    text,
+    status: "active",
+    origin: "user",
+    pinned: false,
+    private: false,
+    stale: false,
+    paths: [],
+    uses: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  }
+}

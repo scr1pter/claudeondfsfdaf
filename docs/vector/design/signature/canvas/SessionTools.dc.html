@@ -84,7 +84,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.2)"></span>
 </div>
 
-<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 264px; width: 264px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
+<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 383px; width: 383px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
 
 <div style="flex: none; height: 44px; display: flex; align-items: center; padding: 0 8px 0 78px">
 <button aria-label="Hide sidebar" title="Hide sidebar  ⌘B" class="vx-h" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: {{t.icon}}; flex: none"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"></rect><path d="M9 4.5v15"></path></svg></button>
@@ -127,7 +127,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </button>
 
 <sc-if value="{{more.open}}" hint-placeholder-val="{{ false }}">
-<div role="menu" aria-label="More" class="vx-pop" style="position: absolute; z-index: 40; top: 154px; left: 252px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
+<div role="menu" aria-label="More" class="vx-pop" style="position: absolute; z-index: 40; top: 154px; left: 371px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
 <sc-for list="{{more.rows}}" as="m" hint-placeholder-count="7">
 <sc-if value="{{m.sep}}" hint-placeholder-val="{{ false }}"><div role="separator" style="height: 1px; margin: 4px 6px; background: {{t.hairline}}"></div></sc-if>
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{more.close}}" title="{{m.tip}}" style="display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">
@@ -157,26 +157,60 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <sc-if value="{{live.open}}" hint-placeholder-val="{{ true }}">
 <ul aria-label="Live items" style="list-style: none; margin: 0; padding: 0">
 <sc-for list="{{live.items}}" as="it" hint-placeholder-count="4">
-<li style="position: relative; display: flex; align-items: center; height: 28px">
-<button class="vx-h vx-row" title="{{it.tip}}" style="flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 {{it.padR}} 0 5px; border: 0; border-radius: 7px; background: transparent; text-align: left">
-<span style="width: 16px; height: 16px; display: grid; place-items: center; flex: none; color: {{it.glyphColor}}">
+<li style="position: relative">
+<button class="{{it.cls}}" aria-current="{{it.current}}" title="{{it.tip}}" style="width: 100%; min-height: {{it.h}}; box-sizing: border-box; display: flex; align-items: flex-start; gap: 8px; padding: 5px 5px 5px 5px; border: 0; border-radius: 7px; background: {{it.bg}}; box-shadow: {{it.shadow}}; text-align: left">
+<span style="width: 16px; height: 18px; display: grid; place-items: center; flex: none; color: {{it.glyphColor}}">
 <sc-if value="{{it.gNeeds}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" transform="rotate(45 6 6)" fill="currentColor"></rect></svg></sc-if>
 <sc-if value="{{it.gRun}}" hint-placeholder-val="{{ true }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3"></circle><g class="vx-orbit" style="transform-origin: 6px 6px; animation: vx-orbit 1.6s linear infinite"><circle cx="6" cy="1.75" r="1.5" fill="currentColor"></circle></g></svg></sc-if>
 </span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<span style="display: flex; align-items: center; gap: 8px; height: 18px; padding-right: {{it.padR}}">
 <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; font-size: 13px; line-height: 18px; color: {{it.titleColor}}; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent)">{{it.title}}</span>
 <sc-if value="{{it.hasMeta}}" hint-placeholder-val="{{ true }}">
-<span style="flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: {{t.text3}}">
+<span style="flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: {{it.metaColor}}">
 <sc-if value="{{it.kindScope}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"></circle><circle cx="12" cy="12" r="2.5"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"></path></svg></sc-if>
 <sc-if value="{{it.kindCloud}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5a4.5 4.5 0 0 1-.4-8.98 5.5 5.5 0 0 1 10.6 1.1A3.9 3.9 0 0 1 17 18.5z"></path><rect x="9.25" y="12" width="5.5" height="3.5" rx="0.8"></rect></svg></sc-if>
 <span>{{it.time}}</span>
 </span>
 </sc-if>
+</span>
+<sc-if value="{{it.two}}" hint-placeholder-val="{{ false }}"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 16px; color: {{t.text2}}">{{it.line2}}</span></sc-if>
+</span>
 </button>
 <sc-if value="{{it.review}}" hint-placeholder-val="{{ false }}">
 <button aria-label="Review {{it.title}}" title="Open the session at its permission prompt" style="position: absolute; right: 5px; top: 2px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center">
 <span class="vx-h" style="display: inline-flex; align-items: center; height: 20px; padding: 0 8px; box-sizing: border-box; border-radius: 6px; border: 1px solid {{t.hairlineStrong}}; font-size: 11px; line-height: 14px; font-weight: 500; color: {{t.text}}">Review</span>
 </button>
 </sc-if>
+<sc-for list="{{it.kids}}" as="row" hint-placeholder-count="0">
+<div style="position: relative">
+<sc-if value="{{row.isChild}}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="position: absolute; left: 12px; top: {{row.trunkTop}}; width: 1px; height: {{row.trunkH}}; background: {{t.connector}}"></span>
+<span aria-hidden="true" style="position: absolute; left: 12px; top: 8px; width: 7px; height: 6.5px; box-sizing: border-box; border-left: 1px solid {{t.connector}}; border-bottom: 1px solid {{t.connector}}; border-bottom-left-radius: 6px"></span>
+<span aria-hidden="true" style="position: absolute; z-index: 1; left: 18px; top: 12px; width: 4px; height: 4px; border-radius: 50%; background: {{row.node}}"></span>
+</sc-if>
+<button class="{{row.cls}}" aria-current="{{row.current}}" aria-label="{{row.aria}}" title="{{row.tip}}" style="position: relative; width: 100%; min-height: {{row.h}}; display: flex; align-items: flex-start; gap: 8px; padding: 5px 5px 5px 23px; box-sizing: border-box; border: 0; border-radius: 7px; background: {{row.bg}}; box-shadow: {{row.shadow}}; text-align: left; transition: background-color 120ms">
+<span style="width: 16px; height: 18px; display: grid; place-items: center; flex: none; color: {{row.glyphColor}}">
+<sc-if value="{{row.gRun}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3"></circle><g class="vx-orbit" style="transform-origin: 6px 6px; animation: vx-orbit 1.6s linear infinite"><circle cx="6" cy="1.75" r="1.5" fill="currentColor"></circle></g></svg></sc-if>
+<sc-if value="{{row.gNeeds}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" transform="rotate(45 6 6)" fill="currentColor"></rect></svg></sc-if>
+<sc-if value="{{row.gFail}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.5" fill="currentColor" fill-opacity="0.18"></circle><path d="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg></sc-if>
+<sc-if value="{{row.gReady}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M3.9 6.1l1.4 1.4 2.8-2.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<sc-if value="{{row.gQueue}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-dasharray="2 2"></circle></svg></sc-if>
+</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<span style="display: flex; align-items: center; gap: 8px; height: 18px">
+<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; font-size: 13px; line-height: 18px; color: {{row.titleColor}}; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent)">{{row.title}}</span>
+<span style="flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; color: {{row.metaColor}}">
+<sc-if value="{{row.hasDiff}}" hint-placeholder-val="{{ false }}"><span style="display: inline-flex; gap: 4px"><span style="color: {{t.diffAdd}}">{{row.add}}</span><span style="color: {{t.diffDel}}">{{row.del}}</span></span></sc-if>
+<sc-if value="{{row.unread}}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{t.text}}"></span></sc-if>
+<sc-if value="{{row.hasTime}}" hint-placeholder-val="{{ true }}"><span>{{row.time}}</span></sc-if>
+</span>
+</span>
+<sc-if value="{{row.two}}" hint-placeholder-val="{{ false }}"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 16px; color: {{t.text2}}">{{row.line2}}</span></sc-if>
+</span>
+</button>
+</div>
+</sc-for>
 </li>
 </sc-for>
 </ul>
@@ -265,6 +299,11 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </button>
 </div>
 </sc-for>
+<sc-if value="{{g.inLive}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 8px">
+<button class="vx-h vx-row" onClick="{{g.showLive}}" title="Go to it in Live" style="width: 100%; height: 26px; display: flex; align-items: center; padding: 0 10px 0 34px; border: 0; border-radius: 7px; background: transparent; text-align: left; font-size: 12px; line-height: 16px; color: {{t.text3}}">{{g.inLiveLabel}}</button>
+</div>
+</sc-if>
 <sc-if value="{{g.hasMore}}" hint-placeholder-val="{{ false }}">
 <div style="padding: 0 8px">
 <button class="vx-h vx-row" style="width: 100%; height: 26px; display: flex; align-items: center; padding: 0 10px 0 34px; border: 0; border-radius: 7px; background: transparent; text-align: left; font-size: 12px; line-height: 16px; color: {{t.text3}}">{{g.moreLabel}}</button>
@@ -442,7 +481,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 
 <sc-if value="{{isEd}}" hint-placeholder-val="{{ true }}">
 <sc-if value="{{ed.explorerOpen}}" hint-placeholder-val="{{ true }}">
-<aside aria-label="Code editor sidebar" style="flex: 0 0 240px; width: 240px; min-width: 0; height: 856px; display: flex; flex-direction: column; box-sizing: border-box; background: {{t.main}}; box-shadow: inset -1px 0 0 {{t.hairline}}">
+<aside aria-label="Code editor sidebar" style="flex: 0 0 222px; width: 222px; min-width: 0; height: 856px; display: flex; flex-direction: column; box-sizing: border-box; background: {{t.main}}; box-shadow: inset -1px 0 0 {{t.hairline}}">
 <div role="tablist" aria-label="Code editor views" style="flex: none; height: 36px; display: flex; align-items: center; gap: 2px; padding: 0 8px; box-sizing: border-box; box-shadow: inset 0 -1px 0 {{t.hairline}}">
 <sc-for list="{{ed.views}}" as="v" hint-placeholder-count="3">
 <button role="tab" aria-selected="{{v.selected}}" aria-label="{{v.label}}" title="{{v.label}}" onClick="{{v.pick}}" class="vx-h vxs-ih" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: {{v.bg}}; color: {{v.color}}; flex: none">
@@ -531,7 +570,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <sc-for list="{{ed.lines}}" as="ln" hint-placeholder-count="20">
 <div style="position: relative; display: flex; align-items: stretch; min-width: max-content; background: {{ln.bg}}">
 <span aria-hidden="true" style="flex: none; position: relative; width: 56px; padding-right: 16px; box-sizing: border-box; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: {{ln.numColor}}">{{ln.n}}<span style="position: absolute; right: 5px; top: 2px; bottom: 2px; width: 3px; border-radius: 1.5px; background: {{ln.mark}}"></span><sc-if value="{{ln.delAbove}}" hint-placeholder-val="{{ false }}"><span title="Removed line" style="position: absolute; right: 3px; top: -4px; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 6px solid {{t.failed}}"></span></sc-if></span>
-<span style="flex: none; padding: 0 32px 0 4px; white-space: pre; color: #D6D3DB"><sc-for list="{{ln.segs}}" as="sg" hint-placeholder-count="6"><span style="color: {{sg.c}}; background: {{sg.bg}}; border-radius: {{sg.r}}">{{sg.x}}</span></sc-for><sc-if value="{{ln.caret}}" hint-placeholder-val="{{ false }}"><span class="vxs-caret" aria-hidden="true" style="display: inline-block; width: 2px; height: 15px; margin-left: 1px; vertical-align: -3px; background: {{t.running}}"></span><span title="Vector is editing this line" style="display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: #7C5CE6; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif; font-size: 10px; line-height: 14px; font-weight: 600; color: #FFFFFF; vertical-align: 1px">Vector</span></sc-if></span>
+<span style="flex: none; padding: 0 4px; white-space: pre; color: #D6D3DB"><sc-for list="{{ln.segs}}" as="sg" hint-placeholder-count="6"><span style="color: {{sg.c}}; background: {{sg.bg}}; border-radius: {{sg.r}}">{{sg.x}}</span></sc-for><sc-if value="{{ln.caret}}" hint-placeholder-val="{{ false }}"><span class="vxs-caret" aria-hidden="true" style="display: inline-block; width: 2px; height: 15px; margin-left: 1px; vertical-align: -3px; background: {{t.running}}"></span><span title="Vector is editing this line" style="display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: #7C5CE6; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif; font-size: 10px; line-height: 14px; font-weight: 600; color: #FFFFFF; vertical-align: 1px">Vector</span></sc-if></span>
 </div>
 </sc-for>
 </div>
@@ -658,8 +697,8 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </div>
 
 <section aria-label="Edited 2 files" style="border-radius: 10px; border: 1px solid {{t.hairline}}; overflow: hidden">
-<div style="height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px">
-<span style="font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">Edited 2 files</span>
+<div style="height: 36px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 12px">
+<span style="font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}; white-space: nowrap">Edited 2 files</span>
 <span style="display: inline-flex; gap: 4px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums"><span style="color: {{t.diffAdd}}">+125</span><span style="color: {{t.diffDel}}">−18</span></span>
 <span style="flex: 1"></span>
 <button class="vx-h vxs-gh" title="Rewind these edits" style="height: 24px; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5h9a5 5 0 0 1 0 10H9"></path><path d="M8 6L4.5 9.5 8 13"></path></svg>Rewind</button>
@@ -964,7 +1003,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <button class="vx-h {{c.chevCc}}" aria-label="Effort: {{c.effort}}" title="Effort · {{c.effort}}" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; color: {{t.text2}}">{{c.effort}}
 <span class="vxs-cv" aria-hidden="true" style="display: grid; place-items: center; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
 </button>
-<button class="vx-h {{c.chevCc}}" aria-label="Speed: Normal" title="Speed · Normal" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
+<button class="vx-h {{c.chevCc}}" aria-label="Speed: Normal" title="Speed · Normal" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 {{c.speedPad}}; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
 <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{t.dotNeutral}}; flex: none"></span><sc-if value="{{c.speedText}}" hint-placeholder-val="{{ true }}"><span>Normal</span></sc-if>
 <span class="vxs-cv" aria-hidden="true" style="display: grid; place-items: center; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
 </button>
@@ -1743,6 +1782,30 @@ class Component extends DCLogic {
       toggle: () => this.setState({ liveClosed: liveOpen })
     };
 
+    // A session is listed once. While Live draws it, its row leaves the project list and takes its second line, its
+    // highlight and its helpers along; a project left without rows says where they went.
+    const listOnce = (live, hosts) => {
+      live.items = live.items.map((it) => Object.assign({}, it, { kids: [], two: false, line2: '', h: '28px', padR: it.review ? '61px' : '0', cls: 'vx-row vx-h', current: 'false', bg: 'transparent', shadow: 'none', metaColor: t.text3 }));
+      const drawn = live.open ? live.items : [];
+      hosts.forEach((host) => host.groups.forEach((g) => {
+        const left = [];
+        const moved = [];
+        let at = null;
+        g.rows.forEach((row) => {
+          if (!row.isChild) {
+            at = drawn.find((it) => it.title === row.title) || null;
+            if (at) { moved.push(drawn.indexOf(at)); Object.assign(at, { two: row.two, line2: row.line2, h: row.h, titleColor: row.titleColor, cls: row.cls, current: row.current, bg: row.bg, shadow: row.shadow, metaColor: row.metaColor }); }
+          } else if (at) at.kids.push(row);
+          if (!at) left.push(row);
+        });
+        g.rows = left;
+        g.inLive = moved.length > 0 && !left.length && !g.hasMore;
+        g.inLiveLabel = moved.length + ' in Live';
+        g.showLive = () => { const li = document.querySelectorAll('[aria-label="Live items"] li')[Math.min.apply(null, moved)]; if (li) li.querySelector('button').focus(); };
+      }));
+    };
+    listOnce(live, hosts);
+
     const chrome = {
       pillL: isEd ? '27px' : '1px',
       agentPressed: isEd ? 'false' : 'true', editorPressed: isEd ? 'true' : 'false',
@@ -2057,10 +2120,10 @@ class Component extends DCLogic {
     const c = {
       show: !isChild,
       stop: working || needs, send: !(working || needs),
-      modelName: !isEd,
+      modelName: !narrow,
       modelMax: narrow ? '72px' : 'none',
       modelMask: narrow ? 'linear-gradient(90deg, #000 calc(100% - 16px), transparent)' : 'none',
-      chevCc: isEd ? 'vxs-cc' : '', speedText: !isEd, ringPct: !narrow,
+      chevCc: narrow ? 'vxs-cc' : '', speedText: !narrow, speedPad: narrow ? '9px' : '6px', ringPct: !narrow,
       effort: isDocks2 ? (u.effort || 'Extra') : 'Balanced',
       sendDisabled: !hasDraft,
       sendBg: hasDraft ? t.accentStrong : 'rgba(255,255,255,0.06)',
@@ -2198,13 +2261,13 @@ class Component extends DCLogic {
           ['', ''],
           ['export function Menu(props: MenuProps) {', ''],
           ['  const [active, setActive] = createSignal(0)', ''],
+          ['  const count = () => props.items.length', ''],
           ['  const move = (step: number) =>', ''],
-          ['    setActive((i) => (i + step + props.items.length) % props.items.length)', ''],
-          ['', ''],
+          ['    setActive((i) => (i + step + count()) % count())', ''],
           ['  return (', ''],
           ['    <div role="menu" onKeyDown={(e) => onMenuKey(e, move)}>', ''],
           ['      <For each={props.items}>', ''],
-          ['        {(item, i) => <MenuItem item={item} active={active() === i()} />}', ''],
+          ['        {(item, i) => <MenuItem item={item} on={active() === i()} />}', ''],
           ['      </For>', ''],
           ['    </div>', ''],
           ['  )', ''],
@@ -2477,12 +2540,12 @@ class Component extends DCLogic {
     let toastText = u.toast || '';
     let toastOk = !!u.toast;
     if (findOn && q && total === 0) { toastText = 'No chat matches'; toastOk = false; }
-    const toast = { show: !!toastText && !dlg.open, text: toastText, ok: toastOk, left: isEd ? (explorerOpen ? '256px' : '16px') : 'auto', right: isEd ? 'auto' : '20px' };
+    const toast = { show: !!toastText && !dlg.open, text: toastText, ok: toastOk, left: isEd ? (explorerOpen ? '238px' : '16px') : 'auto', right: isEd ? 'auto' : '20px' };
     const lay = {
       chatAria: isEd ? 'Vector Agent' : (isNf ? 'Session' : 'Conversation'),
       chatDisp: isEd && !agentOpen ? 'none' : 'flex',
-      chatFlex: isEd ? '0 0 360px' : (isCtx ? '0 0 600px' : '1 1 auto'),
-      chatW: isEd ? '360px' : (isCtx ? '600px' : 'auto'),
+      chatFlex: isEd ? '0 0 338px' : (isCtx ? '0 0 481px' : '1 1 auto'),
+      chatW: isEd ? '338px' : (isCtx ? '481px' : 'auto'),
       chatEdge: isEd ? 'inset 1px 0 0 ' + t.edge : 'none',
       trPad: isEd ? '16px' : '32px',
       compPad: isEd ? '0 12px 12px' : '0 32px 16px'

@@ -11,6 +11,8 @@ import { UPDATER_ENABLED } from "./constants"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 
 type Deps = {
+  /** The windows are in the new design, whose Settings › Keyboard shortcuts this menu must agree with. */
+  signature: boolean
   trigger: (id: string) => void
   checkForUpdates: () => void
   relaunch: () => void
@@ -34,11 +36,12 @@ export function createMenu(deps: Deps) {
 
 function nativeItem(entry: DesktopMenuEntry, deps: Deps): MenuItemConstructorOptions {
   if (entry.type === "separator") return { type: "separator" }
-  if (entry.role) return { role: nativeRole(entry.role) }
+  // The new design's normal size is a zoom of its own, which the Mac's own "Actual Size" does not know.
+  if (entry.role && !(deps.signature && entry.action === "view.resetZoom")) return { role: nativeRole(entry.role) }
 
   const item: MenuItemConstructorOptions = {
     label: entry.label,
-    accelerator: entry.accelerator?.macos,
+    accelerator: (deps.signature && entry.signatureAccelerator?.macos) || entry.accelerator?.macos,
     enabled: entry.enabled === "updater" ? UPDATER_ENABLED : undefined,
   }
 

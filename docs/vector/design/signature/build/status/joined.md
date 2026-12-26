@@ -1,0 +1,828 @@
+# What GitHub's full runs have seen
+
+One section for each version of the joined redesign that all of GitHub's tests ran on, with what had been joined since the one before.
+
+## After b23080360 (24 December, morning)
+
+- merge: check-features the terminal asks before a command names a key or password file
+- merge: U21 browser rows say what runs, toasts over the page
+- merge: the readers' ten repairs of the last joins
+- merge: U36 the narrow and the hidden sidebar say that an update is ready
+- test: the network log and a full disk are tested apart from other files' lines, and on Windows
+- merge: U25 and U33 an approved file is not undone, a confirm counts only for its own work
+- merge: U07B and U16 browser tests on the packed app, Production's notices make way
+- test: fourteen Linux browser machines, a package's log apart from other files' lines, the packet capture shows its own log
+- merge: U31A a quick click right after the start no longer empties the window
+- merge: U25 the Changes tests know the branch's name on the button
+- merge: U57 the commands' tests know the new design's own notice
+- merge: U48 and U36 the narrow sidebar scrolls with its foot in sight, Help says what the modes do
+- merge: U19 one rule for pinned sessions, Return report here opens the new cloud jobs
+- merge: feature tests 1 the rules of an unattended job hold in their order
+- merge: U31B Mark as unread stays, Review in Live cannot answer a question by a double press
+- merge: check-features the packet capture starts the app with its channel, the editing notice goes with the agent
+- merge: U60B Find keeps its place under a held Shift+Enter, nine tests follow decided changes
+- merge: U17 Settings opens full screen, a fault in one page leaves the rest of the window alone
+- test: Settings is compared with the board's full-window version, and the log test copies a line of its own session
+- merge: U07B the one command for the packed browser suite, part 6 of 6
+- docs(design): who compares which of the boards' screens with the app, and the words the app does not have
+- merge: U20 the chat beside the browser reads as the board: the step, the pause and the ask about one site
+- merge: read-composer undo keeps what others changed, the training label everywhere, pushes name their place
+- docs(design): the release notes' list names the safe undo, the training label and where a push goes
+- merge: U24A Vector Local's lock on the computer icon, one set of access settings for all pages of the window
+- merge: U31B Review keeps its room beside the row's menu, two-server tests follow the push rule
+- merge: U43A the desktop names its WSL servers from the start, a made worktree is used by the next message
+- merge: U43A the everywhere tests take their launch screen away, Settings' column holds at every scale
+- merge: U31A letters typed after Rename all arrive, two keyboard losses in More
+- merge: U22 the browser's Inspect panel, the last of the 56 parts
+- merge: U34C a fork opens on its session's own server, a refused command says why, a running command's row opens
+- test(app): another server's row names the command alone
+- merge: a player presses every control of the design boards and lists every screen
+- merge: U35 the launcher takes its models and its rules from this computer, where the agents run
+- merge: Codium's real model lists match the pricing page, and less money is held back per request
+- test(app): the servers' answers are looked up by address
+- merge: U19 the Tasks board screen by screen: a stopped or refused run keeps its card and says why
+- merge: U57 the Commands board screen by screen: the Hands pill is the board's chip
+- merge: U27/U28 the review's finding card in the conversation as the board draws it, with the Pull Requests panel's own buttons
+- test(app): the two fakes know the calls a saved report and the place chips make now
+- merge: U35 the Workflows board screen by screen: a resumed run says so, the launcher's search reads a row's second line
+- merge: Vector's own git runs nothing a repository brings, and nothing leaves this computer until zero data retention is known to be off
+- merge: the last reading's repairs: notices stay clear of questions and take their turn, Vectorscope keeps to the server in use
+- test(app): the workflow scenario's log is a list of lines
+- test(app): count only the answers to what the page asked
+- test(core,engine): the undo tests use names Windows has, and name what they take back
+- merge: Vector Hands finished: a Stop holds against what was sent before it, the Mac helper's lock is the measured one
+- merge: U31B the More board screen by screen: notices, menus and a pinned session of another server
+- merge: U29 the Brain board screen by screen
+- merge: U34C the SessionTools board screen by screen: the Hands window keeps its card after Stop, answered questions in one line
+- merge: U44 the Plan and Artifacts boards screen by screen, and the four holes in Plan mode
+- merge: U20 the Browser boards screen by screen, fitted together with Inspect: a steered message keeps the steps' count
+- test(engine): the network log test counts only its own lines
+- merge: U53 a click always gets its page, the model picker's first arrow key, and steadier browser tests
+- merge: U57 the Connections and Search boards screen by screen
+- test(app): the retention buttons' fake knows dialogs that lie above
+- merge: U34B the text's drawing as the boards', a chat step with nothing to open is no button
+- merge: U43A the second half of Settings-More screen by screen, one focus ring in every field
+- merge: U29 the Research board screen by screen
+- fix(vector): a command the company's policy sets counts as the company's, not the repository's
+- merge: U57 the header says Paused and Stopped for a run of Vector Hands
+- merge: check-hands a fresh attack on Vector Hands repaired, and the owner's check list
+- merge: U35 the workflow sheets' second level compared, notes only
+- merge: U14 dictated words go to the box they were spoken for, and the first message under slow zero data retention
+- merge: U19 asking the agent while a question waits stays in the conversation
+- merge: check-features the last of its list: undo notes, masking, focus after dialogs, folders without Git
+- merge: U07B/U16 the last part of the browser suite passes, on the packed app too
+- merge: U17 Settings keeps the keyboard's place on every page, and its screens follow the boards
+- merge: U24A the picker stays open on a click after Escape, finds Auto by its name, and leaves no ring
+- merge: U34C the keyboard stays when the queue moves on, in both designs
+- fix(app): a dialog opened from a menu gives the keyboard back to that menu's button on Windows too
+- merge: U33/U25 the agents' dashboard and the Changes board screen by screen
+- test(app): the local review's fake engine says whether zero data retention is on
+- merge: check-manual Manual asks in every place that writes or runs, from the phone too, and the box shows only what the engine took
+- merge: U17 the first half of Settings screen by screen, and the keyboard stays on every page of it
+- merge: check-features the desktop's own git, GitHub, GitLab, clone and publish ask Vector Local before they start
+- test(app): after a stop the queue says no more than its board does in the new design
+- merge: U27/U28 Vectorscope's boards screen by screen, with the board's own box for Ask the agent
+- merge: feature tests 1 the new design opens with Vector Local on
+- test(app): Settings opens over the whole window, without the sidebar
+- merge: U31B the sidebar's menus open by right click and menu key, and a pin stays under every server
+- fix(app): the app search of Vector Hands takes its words alone
+- merge: U44 a message given up with a plan stays in the box, and nothing is made before a plan's own commands
+- fix(desktop): say repository where Git or Node.js is missing
+- docs(design): the release notes' list names the phone, Vector Local's pushes and the sidebar's menus
+- merge: U31A the keyboard lands in the field a menu's row opens, and Automations as its board
+- fix(app): a menu with a name of its own gives the keyboard back to its button too
+- merge: U17 the Live list opens over full-screen Settings, and its tests say so
+- test(app): the Changes reader's test finds its module on Windows too
+- merge: U16 repositories can be put in order by dragging, and the narrow sidebar keeps the account's name
+- merge: U49/U32 the cloud's zero data retention rules, the models menus and the acceptance specs in both designs
+- merge: U33/U25 a comment's chip finds its file, and a file opened by key has the keyboard
+- fix(app): Escape closes a place also while a menu is still fading out
+- merge: U34B the message box keeps the keyboard after a send, and the Chat board screen by screen
+- fix(app): Ask the agent on a finding in the chat puts it in the message box, as the board does
+- test: twenty Windows machines share the browser tests
+- merge: the billing test closes an answer when its client leaves, as Node does
+- merge: U57 what the button check covered
+- merge: U34C closing the find bar gives the keyboard to the message box, and the Context tests know the new design
+- merge: U35 the agent launcher opens with the keyboard in its instructions
+- merge: read-composer an arrow key while the repository picker opens is not lost, and a corrected commit message is checked again
+- fix(app): the ring's hover card shows its labels whole
+- test: eighteen Linux machines share the browser tests
+- merge: practice app: Vector Beta opens in the new design, is called Vector Beta, Vector Hands finds its program on Windows, New session has one name and one key
+- test(app): a draft is opened again with Settings' own way back
+- test(desktop): the publishing log is read as it is written where temporary files lie in the home folder
+- fix(ui): the text field's style rules name its own parts, and three tests stand on their own
+- merge: U33/U25 changes that could not be read are never called clean, and can be read again
+- merge: U20 code in an answer stands at once, and its colours follow
+- test: six tests hold on Windows and with today's words for Vector Local
+- merge: U19 a report the engine took is not offered to be returned again
+- merge: U36/U48 a dialog closed with Escape no longer swallows an Enter, menus and Settings open without restyling the page, GitLab's sign-in drops an old code
+- merge: U49/U32 a cloud job starts in the new look, and a slow read of zero data retention ends control in time
+- merge: read-composer Stop and an undo hold a message that still waits for its last question
+- merge: Manual holds in every window, for helpers, first and waiting messages, and for a shell the repository names
+- test(app): the account page's stand-in remembers which usage alerts went, as the desktop does
+- docs: the release notes' list has what the last joins changed for people
+- test(app): Connected tools is found behind a question and closed with its button, as Escape keeps an amount being typed
+- merge: U49/U32 every Codium model names the cheapest plan it is in, and Connections opens the new cloud jobs dialog
+- test(app): the divider after a compaction in the new design's words
+- merge: U35 the launcher's test asks for the board's border instead of a ring
+- merge: U24A the Models board screen by screen, and a click right after Escape in the model picker
+- merge: U22 Inspect read and repaired by a fresh reader, Show the page in light, and Browser's menus keep the keyboard
+- test(app): after an undone block the keyboard is on the diff, in the older test too
+- docs: more of what the release notes must say
+- merge: a fresh reader's repairs in the desktop part: merges, pushes, Quit and Restart never cut work off silently
+- merge: U14 what is typed right behind New session, the sidebar or Search arrives in the new message box
+- test(app): the browser's stand-in knows a page shown in light
+- merge: U17 a settings switch keeps the keyboard while it saves
+- merge: U49/U32 the Codium and Settings Models boards compared screen by screen
+- merge: U27/U28 a finding reaches the task it was meant for, once, and Vectorscope's pages keep the keyboard
+- merge: U44 reading a repository starts no program that only its own Git settings name, until it is trusted
+- merge: U53 a short chat reads its older messages by itself, and the old specs follow the new design
+- test(engine): the command of the Vector Local shell test is written for every shell
+- docs: what the last joined parts change, for the release notes
+- merge: U14 a new session whose first message cannot be read yet stays open, with the message on screen
+- test(engine): two tests hold on Windows, where a link is named by where it leads and names are narrower
+- chore(desktop): commit the measured Mac helper identity 1.0.18
+- merge: U49 a command typed right after the app gave the focus goes out, and the free automatic model is found by its shown name
+- merge: U34C the Memory page keeps its view, reads again on return, and the acceptance specs read both designs
+- merge: the message box, Stop takes back whatever waits, slow chats show no guessed model, files are waited for
+- merge: U48 and U36 the last slow clicks, and five faults found when they were read again
+- merge: U27 and U28 New task starts a task, a merge waits for a second press, findings do not wait behind a question
+- docs: the release notes list says what Stop, waiting files and the workflow form do now
+- merge: U17 every row of the Live list opens something, and a review's row opens the running review
+- merge: U24A the Panels menu says the header's number of changed files
+- fix(session-ui): a cancelled undo gives the keyboard back to its button in every Chromium
+- fix(app): Vector Local's list names no other maker's agent, and an organization by its name
+- fix(app): a message that waits for a picture says why it stayed, and Stop works meanwhile
+- fix(app): an undo or a restore leaves a terminal command in its box
+- test(session-ui): the highlighter's colours are compared without its time limit
+- merge: U44 a comment on a plan is not lost when a message comes while the conversation opens
+- merge: U33 an ask does not take the keyboard from a button that its own press turned off
+- docs: three more lines for the release notes
+- fix(app): the message that waits for its files has a place for why one did not come
+- merge: the frame reader's first repairs: a host's + acts on that host, Remove acts on one row, the workflow form keeps its words
+- merge: U20 a key pressed just as a menu closes is not lost, and Close of a place as it is now
+- merge: U22 the page in light, tried in the desktop's own browser
+- test(engine): the four checks of git's own programs use the person's settings, not the checkout's
+- merge: Manual chosen in another window wins over Full access that arrives late
+- merge: U17 Cancel stays under the pointer in a merge card of two lines
+- merge: U48 a shortcut right after the tour is not lost, and the last Walkthrough screens compared
+- merge: U49 a chat that began under zero data retention is offered only the models it may use
+- test(app): a terminal command keeps its box when a message is taken back
+- fix(core): the Git guard's own reads start through the isolation decision, and stand in the list of what starts programs
+- merge: feature tests 1, permission questions, memory, trust and invitation links
+- merge: U20 Escape while a menu, a popover or a dialog fades out is the page's
+- merge: U48 the Onboarding board's screens stand beside the app's
+- merge: U32 what a chat that began under zero data retention is offered, written down
+- feat(app): the consent to share future sessions automatically can be taken back
+- fix(app): files a helper made leave the artifacts with the undo of the message that started it
+- fix(app): an open plan edit and unfinished comments survive a reload
+- fix(app): a queue held between two runs says only that it is paused
+- docs(design): the release notes name the shared consent, the plan's draft and a helper's files
+- fix(core): Vector never waits on a repository's settings that are no file
+- merge: U48 the two wide style rules of Brain are gone
+- merge: U33 Vector asks before work goes into another branch than it started from
+- merge: U27 a finding handed to a message box is never a terminal command, and waits behind a question
+- merge: U49 words typed right after /hands stand behind the pill, and a settings menu is walked by its own rows
+- fix(app): the safe first task goes to the agent, also in a box that waits for a terminal command
+- docs(design): the release notes name the merge question and settings that never answer
+- test(core): a copied index keeps the time by which git knows a file was changed
+- merge: U28 an old message with the same words, and a renamed task, on Vectorscope's review
+- merge: U53 a plan keeps its comments when a message arrives before its conversation is read
+- merge: U34C the acceptance specs run in the new design, and the network log says who decided
+- merge: U53 what changed while a page was on its way is told once the page is there
+- chore(sdk): regenerate the API description
+- fix(app): a control keeps the focus while its save turns it off, in every browser
+- merge: U17 Live lists the cloud computer's runs, and Tab reaches Back where a provider is connected
+- merge: U48 dictation keeps the keyboard, a finished terminal names its exit code, the last Chat screens compared
+- merge: U53 the tour's shortcuts are pressed once they work again
+- docs(design): the release notes name the cloud computer's runs in Live
+- merge: a stopped call starts nothing, Command Prompt is read by its own rules, research sends no client certificate
+- merge: two messages about a plan sent at once after an undo are both kept
+- merge: Edit repository keeps what was typed, and the side panel opens over the chat in a narrow window
+- merge: U17 the setup of Vector Local keeps the focus on every step
+- merge: every stop, undo and discard also holds what still waits to be sent
+- merge: a page of Vector's browser gets no certificate and takes no window full screen
+- merge: stopping automatic sharing also ends the automatic copies' updates
+- merge: U33 what is typed into a dialog that opens with another page stays there
+- docs(design): the release notes name the browser's, sharing's and dictation's repairs
+- fix(app): the session page imports its focus helper once, and the permission check stands on its own
+- merge: Stop holds for a message that is still being taken in
+- merge: the agent leaves the person's own tabs, and Vector Hands says which steps ran
+- merge: the phone's question names the folder, a failed memory save is not made later
+- fix(core): what Vector asks git before another git starts holds nothing up
+- merge: one press on Remove, Disconnect or Stop is for its own row
+- merge: what a page may do for a step of Vector's, and what a refused step of Vector Hands says
+- merge: shells, plans and merges as the newest reading left them
+- merge: what works for a chat under zero data retention is held as that chat is
+- merge: what Manual and Full access do, on the Permissions page
+- merge: words typed early wait for the page they belong to
+- merge: a first run without a repository, an empty Live and the boards' notices
+- merge: two windows on one plan
+- merge: the last cases of Manual
+- merge: browser tests that know the app as it is now, the Solid patch stays in
+- chore(core): the review pipeline as joined, and formatting
+- test(app): the plan buttons know that a refused approval reads the conversation again
+- docs(design): release notes of the newest repairs
+- test(engine): the lines that end a saved "always" are typed side by side
+- chore(app): drop an import the Browser page no longer uses
+- merge: the note of the last upload
+- test: three tests no longer hang on line ends, on how fast a computer is or on how often a clock ticks
+- docs: the release notes list only what the new version has
+- U34C a letter typed behind a picked command stays there, and five acceptance specs wait for what they ask about
+- U49 the launcher says beforehand when zero data retention holds the conversation
+- fix(ui): a notice's cross is found by its name, and two tests know the joined plan and sources panes
+- the cookie check in the real Electron follows whose page is in front
+- the reader's lane has the terminal test side by side
+- U20 the browser pane says in plain words what a page could not do
+- docs: the release notes name the newest repairs
+- test(app): a box that waits for a terminal command is known by what it asks for, as the new design draws it
+- U35 an open menu keeps every key, and what fades out leaves Escape to the page
+- U44 a git that is asked first can be stopped, and what it left unsaid starts nothing
+- docs: the release notes say that Git no longer holds Vector up
+- U20 a pick waits for the end of the one before it
+- U17 Reset to defaults keeps the keyboard's place, and Settings-More pressed through
+- fix(engine): an approval does not wait for a message about the plan that takes its time
+- merge: U44 the dev server knows the packages only workers use, and the model picker is measured as painted
+- merge: agents in their own workspace use the settings and keys saved in the app
+- chore(core): the pin of the review's sources after the join
+- docs: release notes, agents in their own workspace use the saved settings and keys
+- chore(desktop): commit the measured Mac helper identity 1.0.19
+- test(app): the Brain tests expect kept words on Escape and wait for what was sent
+- merge: dialogs, chips and menus keep the focus with less motion and on a slow computer (U24A)
+- merge: a new automation is offered this computer's repositories (U17)
+- merge: the hand-off and notice tests run on the test build too (U49)
+- merge: words for the agent leave the terminal mode, and an undone command comes back as one (U27)
+- merge: the keyboard keeps its place under a dialog that closes as it loads (U53)
+- merge: Vector takes no guests, and vector invite is no longer part of it
+- chore(core): the pin of the review's sources after the join
+- merge: feature tests 1, the focus after Stop trusting and two tests
+- merge: U49, a draft's page held back on the test build
+- merge: U44, keys pressed as a dialog opens, and the test server's packages prepared first
+- merge: U22, the desktop app walked, with its repairs
+- test(core): one test says which settings folders load, for every client
+- fix(desktop): a merge knows of a missing filter program from the changes it read
+- fix(app): in Brain the focus moves on when a row has really gone, however slow the answer
+- merge: settings and keys of the app, proven against a real server in both engines
+- fix(desktop): Vector opened again while it still quits starts anew
+- fix(app): Ctrl+Q quits during the quick tour too
+- fix(app): the Edited card keeps Rewind and Review in a narrow window
+- fix(app): a session's first message is not met by the greeting of an empty one
+- fix(app): the field for a model's context size is one line high
+- test(app): a Commit button with a long branch goes under the note in a narrow panel
+- docs: the owner's trial of Vector Beta in the words the app really shows
+- docs: the free plan's list names self-hosted sessions alone, and a note on keys in dialogs
+- fix(engine): cmd's lines are also read as Git's own programs read them
+- fix(app): an agent that waits for a review is finished in Tasks, not running
+- fix(app): the header counts the changed files that Changes lists
+- fix(app): the row of an undone terminal command says the command (U27)
+- feat(app): Set up Vector Local has the new look everywhere it opens (U39A)
+- fix(app): the first message and what is typed behind it keep their order, and outlive a crash
+- merge: the window's top strip, a sidebar of 300 px and the purple surfaces
+- fix(core): one decision about a git start looks at each path once
+- fix(app): opening another session by keyboard leaves the keyboard on its page (U19, U35)
+- fix(app): Search coding agents tells a screen reader which row is lit (U35)
+- fix(app): the Tasks line of Done by Morning goes when its job is cancelled (U19)
+- test(app): Resume on the Hands card of Tasks reaches the computer (U19)
+- fix(app,engine): a message the agent had not read when Stop was pressed waits above the box, and is never left without a word (U27)
+- chore(core): the review's sources as they are now
+- fix(app): the offer to watch an edit comes when a file is written and covers no row of the chat
+- fix(desktop): one listener serves every part that follows the account
+- fix(desktop): the merge's note on a missing filter program has a value from the start
+- fix(core): an agent in its own workspace is asked about each command, folder and file of a line
+- fix(core): a git starts as fast with many folders open as with one
+- fix(app): a paused queue is said once, over the message box of the chat that is open
+- fix(app): make the signature screens follow their boards more closely
+- docs(app): the last look at the boards beside the app, first part
+- feat(app): the keyboard alone comments on a line in Changes (U18)
+- fix(core): a model's options and effort level reach the model from an agent as from a chat
+- fix(app): the notice that a workspace is being merged makes way for one that says it is done
+- fix(core): agents send their own options, a gateway's query and the settings' own key header
+- Merge the note of what has been joined
+- fix(app): a question over the stage stands beside the sidebar, and Update keeps its word at the start width
+- test(app): a host's list and the Tasks pane are measured once they stand still
+- test(app): a box that waits for a terminal command is known by what it asks for, in both designs
+- test: an install that kept the solid-js of before its patch changed says so
+- fix(app): a provider that names no options does not stop the app at its start
+- fix(app): the keyboard stays with the arrows at the first and last screenshot (U20)
+- fix(ui): the page has the keyboard and the mouse from the moment a menu or a popover closes (U35)
+- fix(ui): a popover opened again while it fades out takes the focus (U35)
+- fix(ui): a pick closes its menu once, not again in a timer that can hit the menu opened next (U35)
+- test(app): three tests follow the focus that comes back at once, and the numbers on Chromium 147 (U35)
+- fix(ui): the focus no longer passes by a menu's button while a dialog has it (U35)
+- docs(app): the last numbers for closing menus on Chromium 147 (U35)
+- fix(engine): a rule for a whole tool and a rule for some commands are kept together
+- fix(core): an instruction file that waits for approval is left out by the name it was found under too
+- fix(core): messages name a provider's host and a repository without the user part of its address
+- fix(core): references written as objects no longer stop the settings from being served
+- fix(app): an automation takes a model its runs can use, and the form names it
+- fix(core): an approval given again after a pull reaches agents too
+- fix(core): each message to an agent goes by the settings as it is taken up
+- fix(app): a message sent right after a reload waits for the agents too (U34C)
+- fix(app): the menu of a document in today's Settings opens above the window (U34C)
+- test(app): the acceptance specs follow the newest joined state, and a page the test leaves is no fault (U34C)
+- fix(core): a folder's replaced services close with their last user, and its new ones stay
+- fix(core): a terminal kept over a settings save ends with the app
+- fix(core): a checkout has its repository's approval whatever its file permissions, and an owner's own approval stays its own
+- fix(engine): approved prompt files reach a folder that already waits to reload
+- fix(app): both launchers name what a new workspace goes without, and a provider without options lists
+- fix(app): today's Settings keeps its styles with the new design in the build, and five rules no longer win by their order (U16)
+- fix(app): no style of the new design wins only by the order of the files, on every board state (U16)
+- docs(design): what the joined version's style checks found, and what today's app shows differently (U16)
+- test: an install that kept the effect of before its patch changed says so too
+- fix(core): a refused line says what the rules do not allow
+- fix(engine,app): a window opened while an answer is written shows the words so far, and a turn whose engine died reads as stopped (U27)
+- chore(core): the pin of the review's sources after the join
+- fix(core): a cleanup after a Stop runs its git to the end
+- test(desktop): the Windows holder check waits for the files of a program that just ended
+- test(desktop): one file asks the keychain, for Chrome's own item and nothing else
+- fix(desktop): Vector opened again while it quits starts with every link
+- fix(engine): hold what a company denies over every other rule
+- fix(engine): keep the sites a repository avoids in research apart from the person's
+- test(engine): what a company denies holds for every agent, and the review's digest names the new sources
+- fix(app): the Browser pane keeps the room its controls need, beside Tasks too
+- docs: the points of the desktop walk in the status of U49
+- chore(core): the pin of the review's sources after the join
+- docs(app): the product's name stands in one place only
+- fix(core): instruction files a pattern names come in the order of their names on every disk
+- test(core): the files of Git LFS are compared by content, whatever the clock says
+- test(core): the core tests run in four parts, one after the other
+- fix(core): what an agent asked before settings were saved stays on screen and can be answered
+- fix(app): what a new workspace goes without stands beside the launch button, seen without scrolling
+- fix(app): every page leaves out what fades out when it takes Escape (U35)
+- docs(app): Escape during a fade-out on every page, and what the red Settings tests were (U35)
+- test(engine): the saved keys test reads the files that are still there
+- fix(app): the last look at the boards, second part: the browser's chat card, asks in the sidebar, chips over the message
+- fix(app): Shared keeps its press beside the address's arrow, and the tests follow the boards' order and choice
+- fix(core): agents send what a chat says of a model by default, below the person's own settings
+- test(app): what the app reads at start brings no CSS of today's design, and today's Settings opens on its section again (U16)
+- fix(app): an element picked in the Browser panel goes as its text to a model that reads text alone, and a notice says the picture was left out (U27)
+- test(app): the trust question is looked for until it was answered
+- fix(app): the first message stands in the chat as soon as its session opens (U53)
+- test(app): a carried message keeps its caret, and the queue is mounted with the settings it reads
+- fix(engine): opening an agent's copy of a repository writes nothing into it
+- test(app): the guard's test reads its file with the line ends of any system
+- fix(app): say why a field that is never read is not picked, and run the Electron acceptance specs in both designs
+- test(app): the Electron acceptance specs wait for the note and the question, and their status
+- test(app): the five Electron acceptance specs pass in both designs
+- fix(core): a folder goes by an approval of its own files, and by the approved ones again after another branch
+- fix(core): a run whose folder opens anew answers its message first, on the limits it had, and opens the folder once
+- test(engine): the words so far are looked for once the model was asked
+- test(app): the side panel's widths are measured beside a sidebar of 300
+- fix(app): a session that ended on the person's own Deny does not read as failed in the sidebar
+- fix(core): a file or folder a rule names is asked about wherever the line names it from
+- test(app): the chips' narrow rows are measured beside a wide sidebar
+- fix(app,engine): a Stop ends and takes back only what was sent before it, also from the palette, and one that stays is not sent twice (U27)
+- fix(app): a message put back after a Stop goes out as a new one, not under the id of the one that was stopped (U27)
+- fix(app): messages leave a conversation in the order they were sent, also behind one that still waits for its file map (U27)
+- chore(core): the pin of the review's sources after the join
+- fix(cli): each word of an answer is written once when the terminal is resized or a session resumed
+- fix(server): an approval waits for the agents its rules come from
+- fix(app): a comparison names what its Vector agent goes without
+- fix(app): a repository's GitHub setup opens with the key it runs on
+- fix(app): the plan pane opens by itself only where the chat keeps its room
+- fix(app): a question is answered only once it could be read, in Cloud, Settings and the workflow form
+- test(app): the confirm test names both panels without renamed imports
+- fix(engine): a background command that a reload stops is recorded as stopped, and its note says so
+- fix(app): what today's Settings opens for WSL servers and GitHub runs stands above its window (U34C)
+- test(app): Stop from the palette in both designs, and the status page says what the second reading repaired (U27)
+- test(core): the git fixture names its own author on a machine without a git identity
+- test(app): a server that is down is asked with another name, as a good answer still counts for a moment
+- fix(core,llm): a turn that was stopped while thinking leaves the next request whole
+- fix(app): an automation that continues a session needs no model of its own
+- fix(core,llm): agents name Anthropic's early options, and a compatible server's options may have its own shape
+- test(engine): an agent that was stopped answers the next message
+- test(app): the status legend stands beside a sidebar of 300 px
+- test(server): an approval that is a reopened folder's first request lets the waiting agent go on
+- fix(app): a second Enter on a model keeps the choice
+- fix(app): a row archived from its menu leaves the focus on the row that had it
+- fix(engine): an organization's server that is down is named, asked once for all, and asked again
+- chore(core): the pin of the review's sources after the join
+- docs(design): U53B's state with the runs in GitHub's browser
+- test(app): a scenario's events reach the page although the fake server counts files from them, and Help covers the answers again
+- test(app): a handed-over prompt is tested on the test build again, and two tests follow the app
+- test(core): the network log's tests start from an empty log, and a commit in a test names its author
+- test(engine): the windows' names in the presence test cannot turn up in a random id
+- test(app): the Esc test of the browser pane says what the test page cannot
+- refactor(app): the model picker as before, for the wider repair that follows
+- fix(app): a second Enter on a model keeps the choice instead of opening the picker again
+- fix(app): the cloud panel's second press counts once its question could be read, as in the other panels
+- fix(app): the custom provider form keeps the keyboard while it looks, saves or loses a row
+- refactor(app): the sidebar's focus as before, for U35's repair that follows
+- fix(app): archiving from a row's menu leaves the focus on the row the person was on (U35)
+- fix(app): no question comes up while Set up Vector Local is loading (U35)
+- docs(app): what the twelve red tests on the joined state were (U35)
+- test(app): the page of the first message's tests ends without a dump to write
+- feat(app): an agent's chat shows its task, how it stands and Run again
+- feat(app): offer Review & merge in an agent's chat, sidebar menu and card
+- test(engine): what cmd saves for "Allow always" is the line as it was written
+- fix(core): agents set no output limit on OpenAI's own API, as chats do
+- fix(engine): a compatible model takes its effort and length in the server's spelling too
+- fix(core,engine): instruction files a relative pattern names come in the order of their names on every disk
+- fix(core): agents send the key a chat sends, on models of Azure and wherever a model has a package of its own
+- chore(core): the review pipeline's sources as they stand after the join
+- test(core): the kept access control listing holds beside a test that writes in the temp folder
+- fix(core): an agent in its own workspace reads its own saved output back
+- fix(engine): a line that only speaks of a file is not asked about as if it opened it
+- fix(core): the shell tool knows a file in any case and through a link, and a question about every edit
+- chore(engine): one formatted line
+- docs: the owner's trial with agents that use any connected model, and what such agents cannot do yet
+- fix(app): the Agent Dashboard takes the same file name in two repositories for two files
+- fix(app): the chat says that Vector stands still on a private page, a lone chip keeps its line, a comment's menu has its size
+- docs(app): the last look at the boards is done; two tests of the chips keep their narrow chat
+- fix(app): the tour gives the focus back to Help, and nothing comes up while the Vector Local setup loads (U48, U36)
+- feat(app): the branch menu says how a worktree session's work comes back
+- fix(desktop): name agents after their task and list those of a worktree
+- docs(vector): mark what the desktop walk's list has repaired
+- fix(desktop): an agent's name ends before the first word that does not fit
+- fix(app): the message box says itself that it holds a lone chip, so its style asks nothing of the page
+- fix(engine): what a company allows is decided by the agent's rules in any spelling, and said once for each part
+- fix(engine): rules in VECTOR_PERMISSION count as a file of the person's, and a company's list keeps its own order
+- fix(app): the header counts changed files without one git per new file, and a newer count ends the older one
+- fix(app): a model server read by its address stays when Vector Local's setup looks again
+- test(app): the test page of the GitHub agents has the language the automation form reads
+- fix(app): Send stays Send, and busy, while a free model's training question is open
+- fix(ui): a finger that picks a menu's row no longer presses what lies under it (U35)
+- fix(ui): a dialog that fades out takes no Enter and no click, and its button has the focus at once (U35)
+- fix(app): a deleted session is not asked about its tasks once more, when its page is still open for a moment
+- fix(engine): a conversation from before message IDs started over is answered again, and a message from a clock that is behind is refused with its reason (U27)
+- fix(app): a new message always comes after the last one of its conversation, whatever the device's clock says (U27)
+- chore(core): the review pipeline's sources as they stand after the join
+- fix(app): a deleted session's context is not asked for once more
+- fix(engine): each folder a wildcard leads to is asked about, and a file counts as changed only where the line may write it
+- fix(app): an agent's chat never shows the box first, and a cut-short run with changes can run again
+- test(desktop): the stopped agent's test waits until its run has ended
+- fix(core): a search through the folders above stops at its last folder, however that is written
+- test(app): the walk of what is read at start names its files alike on every system
+- merge: a folder a rule holds counts for every word of a command, and messages after a Stop are answered
+- test(app): the provider acceptance specs use the new dialog's words and wait for the engine's reload
+- test(app): the shell list's spec takes the path the new design writes after a shell's name
+- test(app): the acceptance specs know the new design's question about a change to files
+- fix(app): the first message stands in the chat or in the box, never in both
+- merge: undo, fork, sharing and the judge read a conversation by when it was written
+- fix(app): an agent launched from a new session opens, and the dashboard over one shows the agents
+- fix(app): a session without a title is called New session in the new design
+- fix(desktop): the Windows installer closes the Vector of its own folder only
+- fix(desktop): Vector Beta and Vector side by side keep their own engine in WSL and their own name in the tray
+- fix(app): the search in Settings finds every setting by its own words and by plain ones
+- fix(app): a question of the agent goes before the note of what it is editing
+- fix(app): the keyboard finds its place on a slow computer in Vectorscope and from Live, and a reload during the first load brings the new agents (U17)
+- fix(app): Review & merge is seen whenever it has the focus, also after the mouse (U17)
+- fix(app): a repository with one older session says Show 1 session
+- fix(app): a disconnected provider keeps its row, "Connect a provider…" opens the new dialog, an outline button that is off keeps its border
+- test(app): Tab reaches Back in the new dialog that connects a provider, and still in today's
+- fix(engine): the text a search looks for is known behind the search's long options too
+- fix(engine): text handed to a shell is read as a line of its own
+- test(core,engine): what a scan parsed is freed, and a rule's own folder with a wildcard is never saved
+- fix(app): an agent's chat says why it failed, stays done when its merge is refused, and leads a task of a run to its run
+- fix(app): Cancel while an agent is looked at keeps it, and the late end of a save or an MCP server leaves newer words alone
+- test(app): the archive's fake server greets a window once
+- test(engine): the answers of the size test take time, as real ones do
+- fix(core): the models of Cloudflare's gateway are asked through the gateway, whoever makes them
+- fix(core): agents send the key beside a sign-in header the settings write, as chats do
+- fix(core): an agent asks a server whose key is empty without one, as a chat does
+- fix(engine): a line counts for a folder by what its variables stand for, and where only a run tells it is asked about as written
+- fix(app): a line in Changes keeps the keyboard while the file is drawn anew under it
+- fix(app): a message goes out after the last of its conversation, also before that conversation is read
+- docs: the status page tells how message ids go on in older conversations and with a slow clock (U27)
+- fix(app): with larger click targets on, the new design's boxes grow with the controls in them (U33)
+- fix(app): a browser from the last start leaves the keyboard alone, and its rows grow with larger click targets (U33)
+- fix(app): a menu opened right after a pick keeps the focus on a slow computer, and the Appearance test is three (U17)
+- test(app): Review & merge is reached with the keyboard, and the status of the once-red tests (U17)
+- fix(app): the way out of Settings has the boards' focus ring (U35)
+- test(app): the chips' test waits until both files are read, and Help has the focus after every way out (U35)
+- docs(app): focus, touch and fading dialogs in the status of U35
+- fix(session-ui): today's design names a failed edit as before, and the acceptance test knows both designs' words
+- fix(app): a session the list does not have says that it loads while its server is asked
+- docs(design): U53B's results in GitHub's browser, and what was repaired today
+- fix(app): the browser's chat card wins by strength, and two test pages follow the app (U16)
+- docs: the browser runs of 25 December are in the status of U49
+- chore: the pin of the review's sources, the layout of four files and the test's stand-in after the join
+- fix(core): every variable that says where a provider is stands behind its key
+- fix(engine): a chat sends a provider's own key where the provider lists more than its key
+- fix(engine): a provider of the catalog that has no key is asked without one, whoever makes its SDK
+- fix(core): agents name Anthropic's early options to Anthropic alone, as chats do
+- fix(core): agents at Cloudflare and Snowflake take the environment's key before the saved one, as chats do
+- fix(core): a temperature among an agent's options counts as it does in a chat
+- fix(engine): a chat goes on after the model was stopped while it was still thinking
+- fix(desktop): Vector Beta's engine in WSL answers, and leaves ~/.vector as it is
+- fix(engine): there is an ID after the last time one can hold
+- fix(engine): a message that a reply overtook is told so, also in a conversation from before 14 August
+- test(engine): the review after a run stands behind the reply in a conversation from before 14 August
+- test(engine): undo, fork and lost messages in a conversation from before 14 August
+- docs(app): the first start after the update as it looks with both repairs (U33)
+- fix(app): a workspace that is being deleted is not read when the engine tells of its changes
+- fix(app): references and language servers are read again only where something shows them
+- docs(app): what the acceptance runs of 25 December found (U24A)
+- test(app): a launched agent's chat in the new design says how the agent stands instead of taking a message
+- fix(app): the tour gives the focus back to Help also when the message box was ready late (U17)
+- chore: the pin of the review's sources and one comment's place after the join
+- fix(engine): a line that goes into a folder and back names nothing above the repository, and long lines are read in under a second
+- fix(app): undo and redo take the messages by when they were sent, as the engine does
+- fix(app): a message queued after a plan goes out in a conversation from before 14 August too
+- fix(engine): a message sent after a stop is answered, also when its ID is older than the reply that ends the stopped run
+- docs(vector): which places compare message IDs, and what a conversation with lost messages shows
+- test(core): the hook tests keep a file newer than git's index, so git writes it each time
+- test(app): the command a conversation starts with works until Manual is picked, however long the page takes
+- fix(app,engine): settings of a trusted repository that change while it is open are asked about before an agent starts
+- refactor(app): the launcher asks the trust question's own file what agents go without
+- docs: both passes of the Windows installer were compiled, says the status of U60A
+- fix(engine): a command's web address is no file, and a file on another computer asks as written, without a look at either
+- fix(engine): a line is asked about by the commands it starts, and everyday lines are read whole
+- chore(core): the pin of the review's sources after the join
+- fix(engine): saving a setting leaves the rest of vector.json as the person wrote it
+- fix(app): the Permissions page lists the rules that decide, in their order
+- fix(engine): a rule for a tool the older tools setting names as well keeps its place
+- fix(app): the workflow switch and choice show and save what the engine does
+- fix(app): New sites shows and changes a rule for every address as the engine reads it
+- fix(app): the Browser page and an import of sign-ins count the older tools setting
+- fix(engine): saving a setting the file names twice changes the one that counts
+- fix(engine): a company's rules go over all others last
+- fix(core): two patterns that begin or end differently are told apart at once
+- fix(engine): what a company refuses holds over a person's patterns for the same tool
+- fix(core,engine): a rule that denies a folder outside counts for what is in it, for every tool
+- fix(core): each approval of a repository's settings has an id, so one withdrawn and given again elsewhere is noticed
+- fix(app): a shell line or a slash command goes once the messages sent before it have left
+- docs: what a rule about a folder holds, and what only the sandbox does
+- fix(app): a first message that waits outlives a crash also where the browser has no Web Locks
+- test(app): the archive's fake engine greets a window once for each time it loads
+- test(app): the second amount is typed once the box has put the keyboard in its first field
+- fix(ui): a letter finds its menu row after a held Space (U34C)
+- fix(ui): a menu opened by key takes the very next letter, and the custom provider's form keeps the keyboard's place (U34C)
+- fix(ui): the row the pointer or a person reaches while a menu opens keeps the focus (U34C)
+- chore(core): the pin of the review's sources after the join
+- fix(llm): a thought without readable words, or closed with an empty signature, is kept and goes back before its tool call
+- fix(llm): a turn that only thought goes back to a compatible server with an empty text
+- fix(llm): the ids of another server's tool calls go to Anthropic in the letters it takes
+- fix(core): empty lists of an Anthropic model are left out of an agent's request, as in a chat, and a container without skills goes as its id
+- fix(core): an agent that ends on changed settings ends at once, also while another run opens its folder
+- test(engine): a file rule in other capitals counts on Windows, where names have none
+- fix(engine): a budget sent right after a stop holds for the run that answers it
+- chore(core): the pin of the review's sources after the join
+- fix(web): the committed model catalog is written as this version prepares it, so a release can be packed
+- test(app): the conversation in the buttons' test says when its message was sent
+- fix(cli): vector run -i goes on after words typed while a reply is written, and shows why one was refused
+- fix(app): the person's own Deny is no session error: no notice, sound or entry (U20)
+- fix(app): a session that failed after a Deny reads as failed in the sidebar (U20)
+- fix(app): Run in GitHub keeps the keyboard while it starts, so Escape does not close Settings (U20)
+- fix(app): a dialog hands the focus to the one it opens, and Escape in a half-written word closes nothing (U35)
+- fix(app): a merged agent's folder that is gone is asked for once and holds up no other
+- fix(app): an agent in a plain copy has a row, and its trust question names the repository
+- fix(app): the engine's session name is not shown in the panes and the breadcrumb either
+- fix(engine): a file is asked about where its name goes through a search, a variable or a quoted wildcard
+- fix(app,desktop): the GitHub setup opens with the repository's own settings and keeps its schedules
+- fix(app): Codium picked in the GitHub setup stays after Check again
+- fix(app): an automation does not continue a session whose model no automation can run
+- fix(engine): a line with many commands behind a pipe into a shell is read in one go
+- fix(desktop): a package download that GitHub refuses once no longer ends a release
+- feat(app): start and stop a local server from Settings
+- feat(app): draw the GitHub sign-in of Settings as on the board
+- fix(app): light the row of the session an open agent works for
+- fix(app): leave out the line about blocks that cannot be undone
+- fix(app): a commented line does not stay lit
+- fix(ui): an outline button that is off keeps its border
+- fix(app): a plan's date has no year within twelve months
+- fix(app): preview the GitHub workflow once a secret is named
+- fix(app): say that the agent wants to click and type on a site
+- fix(app): draw the three dots of a memory as on the board
+- fix(app): give the browser pane the purple of the other surfaces
+- fix(app): float the task pane where the chat would have no room
+- docs: the last look after the strip and the purple surfaces
+- docs: what the second look did not reach
+- fix(app): a new session keeps its model, effort, speed and Plan while another page is open
+- docs: the browser panel has the purple of the other surfaces
+- fix(engine): a saved setting leaves every note in the file, and a stop takes a waiting message's budget
+- test(app): today's automation form holds back a session whose model no automation can run
+- test(app): every page opened from a new session gives back its words, files and picks
+- fix(app): in the browser's full view the keyboard goes along to all the steps and into the message (U20)
+- fix(engine): in Git Bash on Windows a line that goes home first, or names a folder by a variable, is read in that folder
+- fix(desktop): the check of unsigned Mac signing knows Vector Beta's helper, so a practice run can go on
+- fix(core): an agent's search from the folder above leaves out what lies in a folder that a rule denies
+- fix(app): Retry sends a queued message the engine never got under a new ID once the conversation went on
+- fix(app): the files of an undone helper go by when it was started
+- fix(engine): a message queued for a helper goes out after all that reached it while it waited
+- fix(engine): messages of a conversation are stored in the order they are taken in, and one that comes too late is refused with the reason
+- docs(vector): what happens to messages sent quickly, late or right after a Stop
+- fix(engine): a file search is cut to 100 after what a rule denies is left out, so the other files are found
+- fix(core): a rule that denies a folder outside holds for an agent under a link's name, and before the folder exists
+- fix(engine): text with slashes that is no path counts for no folder a rule holds
+- fix(engine): a mode's rules come after its agent's, and an agent's older tools count beside patterns
+- fix(engine): a company's long list of sites does not hold up a folder, and capitals keep their rules
+- fix(engine): a file behind sed's or awk's text in the option itself is read as a file
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): an agent's own workspace gets the approved settings that git leaves out of it, and with them the approval
+- fix(engine,desktop): an approval given in a folder of a repository reaches the agents launched from there
+- fix(engine): what git leaves out of an agent's workspace is asked through the engine's own guarded git
+- chore(core): the digest of the review pipeline's sources
+- test(engine): what a saved command still asks is asked for several lines at once
+- fix(engine,core): the person's rules for files and for whole lines hold for a command as well
+- fix(app): a plan approved while Settings is open does not leave the chat in Plan mode
+- fix(app): each new session has a Plan mode of its own in the new design
+- test(app): the Settings list's test names the key that is handled, as a browser does
+- fix(engine): a file that a redirect's wildcard finds is read under its real name
+- fix(core): a rule that denies a folder outside holds for an agent's working folder under a link's name
+- fix(engine): a message that waited long is told that the conversation went on, not only that the clock is behind
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): a loop's numbers, a search's choices and what a command leaves out name no secret file, and code given to a program does
+- fix(engine): what an agent refuses for good is repeated once after a company's rules
+- fix(engine): a command that takes a folder with all in it is held to the rules for what lies there
+- fix(engine): the rules about folders hold in a command's own lines, in a terminal and for a search without a folder
+- fix(engine): on Windows a line that goes through a link and back is read where the shell stands, a rule that names a link holds, and long lines are read at once
+- test(engine): the shell and scan tests type paths as Git Bash reads them and take a wildcard's folders in any order
+- test(app): the sample desktop lists a run's worker under its run, as the desktop does
+- chore(core): the digest of the review pipeline's sources
+- fix(ui): the button that is off is styled without a list inside :is()
+- fix(core,engine): a rule about a folder counts in any usual spelling, and a later one can allow a folder below a denied one
+- fix(engine): cmd's cd /d is read for the folder it names
+- fix(app,engine,tui): trusting a repository's settings covers only the version the person was asked about
+- fix(engine): work in a folder goes on with the approved settings it loaded when a file is edited meanwhile
+- fix(core): an approval an older Vector stored for another folder is not taken for a withdrawn one
+- test(engine): the files a rule of the person's own names are compared as each system spells them
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): a long line that names files outside is read in half the time
+- test(engine): the terminal's folder test reads the question as a rule without a star gets it
+- fix(app): a folder that is away for a moment keeps its sessions, and a message for a deleted agent folder does not wait
+- docs(design): what is left about trust, in the status of U44
+- fix(app): the Browser pane notices a dev server that ended without telling this window (U35)
+- fix(app): agents in a shared copy keep their rows when one is discarded, and after a restart (U35)
+- fix(app): a GitHub workflow that needs no provider secret can be changed without naming one (U35)
+- fix(app): an ask to read a page or take a screenshot says so, not that Vector wants to click and type (U35)
+- fix(engine): the scan of a line looks for nothing in a folder that is not there
+- test(engine): a change to the folder by its full path is typed as Git Bash writes one
+- test(engine): code given to a program is among the places where a secret file is asked about
+- docs(desktop): what Vector Beta did on real Windows, Mac and Linux computers
+- fix(app): an expanded Tasks pane stays docked in a narrow window, and the browser's full view keeps where Tasks was (U17)
+- fix(app): a queued message waits only for what it needs of its folder, and asks again for what was not answered
+- fix(engine): on Windows a saved command counts also behind a change to the folder the line starts in
+- test(engine): a change to the line's own folder asks nothing under bash, PowerShell and cmd, one to another folder does
+- fix(engine): Git Bash is asked once where it has a path of its own
+- fix(app): a speed picked in a chat gives way to a newer message from another window or a phone
+- fix(app): Plan picked in a new session does not go along to a chat opened beside it
+- test(engine): the subagents of the terminal test have the file assignment that a launch gives them
+- fix(engine): a find with -exec is held to the rules for all that lies in the folder it searches
+- fix(engine): with --pure the person's own tools work in a repository they trusted
+- fix(engine,core): an approval that was withdrawn stays withdrawn when another folder of the repository is trusted
+- fix(engine): memory that comes with a repository's first settings waits for the person's answer
+- fix(engine): a rule for each folder in another holds for what is in them, not for the files beside them
+- fix(engine): every command that a find, sudo or xargs starts is held to the rules, however its options are written
+- fix(app): a worktree deleted outside the app is asked for once and says nothing (U35)
+- fix(app): Remove takes the rows of an agent's plain copy with it (U35)
+- fix(app): after the connection came back, the queue of a closed page reads how the last run ended before it goes on
+- fix(engine): a message that came while a reply was being prepared is asked behind that reply (U34C)
+- test(engine): a workflow's own note may be answered beside the question that follows it (U34C)
+- test(engine): the prompt trust route's test starts from no record of an earlier file (U34C)
+- chore(desktop): the release runs the engine tests in the test workflow's eight shards
+- fix(engine): on Windows a search text such as /\*\* is no path, and the names in a folder are read without a shell for each
+- test(engine): a search text that starts with two slashes names no folder
+- test(app): the expanded Tasks pane is measured once the chat has made room (U17)
+- fix(app): the empty chat of a launch stays hidden after its agent ends, and an agent's header names its repository
+- fix(app): a launched agent leaves the next one's launcher open, and a merged agent's chat opens without a failure note
+- test(app): the launcher test looks at what the stand-in has
+- fix(app): a new provider no longer starts every agent folder that only has a row
+- fix(app): a slow first connection does not start every agent folder that only has a row
+- test(app): the list and queue stand-ins fit folders that only have rows and sessions made for a launch
+- fix(app): what is known of a folder counts only until the engine is reloaded or the connection comes back
+- fix(engine): the folder the last line in a terminal leads to is always among those its next line is held to
+- fix(engine): each line of a terminal is held to the sixteen likeliest folders, so many lines are read in even time
+- fix(engine): a folder rule that ends in **/ holds for all of the folder
+- fix(engine): a company's rule for one tool says nothing about the others
+- fix(engine): sites an agent refuses and allows in turn do not multiply with a company's list
+- fix(engine,core): what a trusted repository refuses holds beside a company's rules
+- chore(core): the digest of the review pipeline's sources
+- fix(app): one session that nobody reads out does not hold its folder's queued messages for good
+- fix(app): what the engine writes into a run does not undo the speed picked meanwhile
+- fix(app): a message queued here does not undo a speed picked after it
+- fix(app): Plan does not go along to a chat opened while the page moves to the draft's own
+- test(app): the stand-in for a queued shell line knows its session
+- fix(app): an agent that cannot be launched says why in the desktop's own words
+- fix(engine): a chat's look at a repository's settings is quick and leaves the question the person was asked
+- fix(engine): a repository back on a branch without settings has nothing held back and nothing to ask
+- fix(engine): what a summary keeps is sent in the order the model read it, and a message sent as it began behind that
+- docs(vector): what the speed and Plan of a chat follow, and the outdated Solid (U24A)
+- fix(app): what is typed right after Escape in the models goes into the message
+- fix(app): the model picker opened again right after Escape stays open
+- test(app): the tray's test holds at every hour of the day
+- fix(app): a session the list does not have comes by itself once its server is back
+- fix(app): a worktree that comes back is started again when its chat is opened, and one that is not there says so (U35)
+- fix(core,engine): a rule for the folders in another says nothing of a plain file beside them in a command either
+- fix(engine): any text that xargs puts a name for counts as each name it may be
+- fix(engine): the options of a program that starts another are read as the shell reads them
+- fix(engine): messages are put in the order the model read them before a plugin may change them
+- fix(engine): a message sent during a reply is answered when a compaction is asked for in the same reply
+- fix(engine): the last step of an agent with a step limit ends its request with a message, not with a reply
+- chore(core): the digest of the review pipeline's sources
+- test(app): a folder that is away is not asked for without end while its chat is open (U35)
+- test(app): the check for a folder asked for without end counts while its chat is opened (U35)
+- fix(engine): what find starts beside what it finds is looked up there too
+- fix(core): the last step of an agent with a step limit ends its request with a message, not with a reply
+- fix(llm): Bedrock joins a message to the tool result before it, and leaves other messages as they were
+- fix(core): Copilot does not count an agent's last step as started by the user
+- fix(app): a chat whose workspace is gone says so when the app starts on it, instead of the error page
+- fix(app): what goes wrong with an agent is said in the desktop's own words, wherever it was started
+- docs(app): what the walk through agent launches left open (U22)
+- test(app): an opened folder that is no repository is asked for again when its drive comes back (U22)
+- fix(app): in the browser's full view the card's menu works by mouse, and starting a server keeps the keyboard (U20)
+- test(web): the Permissions page's check reads the engine's last matching rule as it is written now
+- fix(app): the picked speed holds when older messages of the chat are read
+- fix(app): a session an agent was launched from stays in the lists when it has a command, or when nothing else there leads to the agent
+- fix(app): a folder that only has rows reads its failed list and its models again, and is still not started
+- test(app): the hunk ids are read from one change for all cases, and an agent's repository is named by its real path
+- fix(app): a chat's own note of its launch is known where a message is sent
+- fix(app): only the new design brings an unlisted session back by itself; the results of U53B
+- test(engine): the check for private figures leaves out the commits' own names
+- fix(engine): a line in a terminal is held to the folder its shell stays in, however many others earlier lines enter
+- refactor(app): the picked speed's order is read from the messages' times
+- fix(app): scrolling up in a chat does not undo the speed picked there
+- fix(app): a speed that a newer message replaced does not come back once the chat is read again
+- fix(app): no offer to watch an edit the open editor already shows
+- fix(app): an edit that begins while the page loads is offered to watch too
+- docs: the last pass over the boards' first screens
+- test(app): the trust of the launch tests is read before the settings change
+- fix(app): a repository that was away when it was first opened loads its agents once it is opened again
+- fix(app): the page of a chat whose folder or server is away offers another try, and comes back by itself with the server
+- test(app): acceptance specs follow the newest rules and wait for what they need (U33)
+- test(engine): the after-task review's test waits for the note's event, not by reading the whole chat 50 times a second (U34C)
+- fix(app): an open chat whose folder is away can be tried again too
+- fix(engine,core): a line in a terminal is held to the folders of those before it until its shell waits for the next one
+- fix(engine): a change of folder that eval makes stays with the shell of a terminal
+- fix(app): Hide terminal keeps the keyboard in the browser's full view, and Escape in the Brain preview's menu closes only the menu (U20)
+- fix(core): an agent goes on when Claude no longer accepts its own signed thoughts behind a changed history
+- docs(app): the last style check on the final state, and build-compare says when it cuts a list (U16)
+- fix(engine): after a compaction failed or was stopped the next message is answered, on its own model
+- fix(engine): an agent and an older mode of the same name hold what either asks about or refuses
+- chore(core): the digest of the review pipeline's sources
+- test(engine): the terminals of one test work side by side
+- fix(engine): a stop also ends a compaction that still waits for the reply before it
+- fix(engine): a chat goes on when the model refuses the thoughts it signed behind another history
+- fix(core): signed thoughts from before an agent's tools or instructions changed are left out, for the Claude models that check them
+- chore(core): the digest of the review pipeline's sources
+- test(app): build-compare opens the image preview, lists in Settings and held files, and compares pictures (U16)
+- fix(engine): what find starts reaches a folder beside the one it searches only from where find runs it
+- fix(engine): a message sent around a compaction is answered by the agent and model it was sent to
+- fix(engine): work goes on after a compaction asked for in the middle of it
+- chore(core): the digest of the review pipeline's sources
+- fix(core): a thanks to an agent goes with the tools of the work before it while Claude's signed thoughts hold behind them
+- fix(engine): a summary, and what is sent behind one, brings no thought back that the model would refuse
+- fix(engine): a start of the desktop app moves no session up in the list, only an agent that starts, ends or needs the person does
+- docs(app): what Review & merge from any page needs (U22)
+- chore(core): the digest of the review pipeline's sources
+- fix(app): another try on a chat brings its folder's agents back too, and the page of a chat without its server offers one
+- fix(engine): the request for a later summary starts with a user message
+- test(engine): the paused workflow's test keeps its clock going, so a runner in the middle of a round is not left asleep (U34C)
+- fix(engine): a command for a subagent and a compaction asked for during the same reply both run
+- fix(engine): a subagent's note that came during a reply gets its turn after a compaction asked for then too
+- chore(core): the digest of the review pipeline's sources
+- fix(core): Claude 4.7 and later get no temperature, top_p or top_k, by any provider's name for them
+- fix(engine): Claude 4.7 and later get no temperature, top_p or top_k, by any provider's name for them
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): agents that take turns, and a fork after a restart, bring no thought back that the model would refuse
+- fix(engine): on Windows a folder beside a project without git is outside it, on every drive
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): on Windows a command's question names a folder once, however it is written
+- fix(app): in a narrow window the header's branch chip is its icon alone, and the title keeps its room
+- test(app): every page that is killed in the first message's tests ends without a dump to write
+- fix(engine): what a person or a repository refuses holds beside any allow
+- fix(engine): on Windows the colon of a drive parts no word, so bash is not asked where the rest of the path lies
+- test(engine): a cloud command behind PowerShell, and a rule in capitals, are expected as Windows reads them
+- fix(engine): every Claude gets the thinking levels of its version, by any provider's name for it
+- fix(app): a message queued in one window and sent by another counts from when it was queued
+- fix(app): one Escape closes the menu before the find bar, a right click stays in its menu, and the review leads back to its button (U20)
+- fix(engine): plan mode's own refusals come after every rule, also in a trusted repository
+- chore(core): the digest of the review pipeline's sources
+- test(core): a killed process that its parent has not asked about yet counts as ended
+- test(app): the memory page is compiled before its tests, not inside a hook's time limit
+- fix(app): in a narrow window the branch button shows its icon instead of a bare arrow
+- fix(engine): a review whose text the model refused as too long ends there, without a closing request that would be refused too
+- test(app): the network log is compiled before its tests begin, so their time is for what they check
+- test(app): the page of a chat that fails offers another try beside the restart
+- fix(app): what a command writes no longer lies over the text below it for a moment
+- test(app): the timeline-stability suite in the new design; the results of U53B
+- fix(app): "Try again" on a chat whose folder was away works while its repository is still loading, and a model list that was not read says nothing about the chosen model
+- fix(engine): in Manual a line with a refused command is refused, whatever else it runs
+- fix(engine): lists in quotes are text, so a long description of a pull request is read as one
+- fix(engine): a greeting, a review and a helper ask each model only for the reasoning it takes
+- fix(engine): a short message reaches OpenRouter models that always reason
+- fix(app): written words outlive an Escape, and the setup card says one thing (U20)
+- fix(engine): a brief may ask for another model at its default effort, as one without an effort gets it
+- fix(engine): a conversation goes on when a summary fails or a message is too long
+- fix(engine): a request refused for its signed thoughts goes out again without them, on every provider
+- fix(app): "Conversation compacted" shows once the summary is written
+- fix(app): Background tasks stands in the last column of an installed agent's page, not below its message box
+- fix(app): an installed agent that works in a plain copy shows how many lines it changed, not +0 −0
+- fix(app): a session made only to launch another installed agent has the agent's name in the list, not New session
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): a review whose message is too long ends with the review's own reason
+- fix(run): --continue prints the new reply alone
+- chore(core): the digest of the review pipeline's sources
+- fix(app): a closed dialog finds its way back to the menu's button, also when another dialog lay over it
+- fix(engine): the parts of a command and a review's messages have their full types
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): every part of a command that is read carries its full type
+- test(engine): the long list of commands that take a folder has one test for each shell
+- chore(web): the model catalog is written as a release prepares it
+- test(app): the dev server is asked for its packages by plain http, as Playwright looks for it
+- test(app): 69 test files load the app at their top, not in a hook of five seconds
+- fix(app): a server's line that never ends is read once, not again with every piece
+- test(app): the hunk ids of every case come from one repository, made before the tests
+- test(app): the test of Vector Tab reads back the files it saves
+- test(app): the test of a long session holds the older messages until it asks for them
+- fix(app): Connected tools leaves the focus alone once the person has pressed something

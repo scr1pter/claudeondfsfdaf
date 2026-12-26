@@ -90,7 +90,7 @@ export type Recall = {
   personal: string[]
   tokens: number
   why: Record<string, string>
-  /** Kinds of the repository entries, read from the saved lines ("- [m3k2a] lesson: …"). */
+  /** Kinds of the repository entries; an old session has them only in its saved lines ("- [m3k2a] lesson: …"). */
   kinds: Record<string, string>
 }
 
@@ -100,6 +100,7 @@ export function recallOf(part: PartType): Recall | undefined {
   const value = part.metadata?.[RECALL]
   if (!value || typeof value !== "object") return undefined
   const why = "why" in value && value.why && typeof value.why === "object" ? value.why : {}
+  const kinds = "kinds" in value && value.kinds && typeof value.kinds === "object" ? value.kinds : {}
   return {
     ids: "ids" in value ? strings(value.ids) : [],
     cards: "cards" in value ? strings(value.cards) : [],
@@ -108,12 +109,12 @@ export function recallOf(part: PartType): Recall | undefined {
     why: Object.fromEntries(
       Object.entries(why).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
     ),
-    kinds: Object.fromEntries(
-      [...(part.text ?? "").matchAll(new RegExp(`^- \\[(${ID})\\] ([a-z-]+)`, "gm"))].map((match) => [
-        match[1] ?? "",
-        match[2] ?? "",
-      ]),
-    ),
+    kinds: Object.fromEntries([
+      ...[...(part.text ?? "").matchAll(new RegExp(`^- \\[(${ID})\\] ([a-z-]+)`, "gm"))].map(
+        (match): [string, string] => [match[1] ?? "", match[2] ?? ""],
+      ),
+      ...Object.entries(kinds).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+    ]),
   }
 }
 

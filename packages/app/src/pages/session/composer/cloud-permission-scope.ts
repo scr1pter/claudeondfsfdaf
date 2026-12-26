@@ -1,8 +1,8 @@
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 
-// Vector Cloud asks before it publishes, changes a database or writes a host's
-// environment, naming the provider, project and environment the action would
-// touch. The metadata comes from the engine, so only non-empty strings show.
+// A command or an MCP tool asks before it changes a Vercel or Supabase account,
+// naming the provider and the environment it would touch. The metadata comes
+// from the engine, so only non-empty strings show.
 export function cloudPermissionScope(request: Pick<PermissionRequest, "permission" | "metadata">) {
   if (!request.permission.startsWith("vector_cloud_")) return
   const text = (key: string) => {
@@ -11,7 +11,6 @@ export function cloudPermissionScope(request: Pick<PermissionRequest, "permissio
   }
   const rows = [
     { label: "Provider", value: text("provider") },
-    { label: projectLabel(text("provider")), value: text("project") },
     { label: "Environment", value: text("environment") },
   ].filter((row): row is { label: string; value: string } => Boolean(row.value))
   const summary = text("summary")
@@ -19,17 +18,9 @@ export function cloudPermissionScope(request: Pick<PermissionRequest, "permissio
   return { summary, rows }
 }
 
-// For Vector's own actions (stored variables, the local .env) the named project is the repository; for Vercel
-// and Supabase it is the provider's project, so the label says whose it is.
-function projectLabel(provider: string | undefined) {
-  if (provider === "Vector") return "Repository"
-  return `${provider ?? "Cloud"} project`
-}
-
-// The SQL a prompt is about: a query, a migration and its down file, or the
-// down SQL a rollback runs. The engine sends it cut to a readable length with
-// the full length beside it, for any permission (a new migration asks under
-// edit). Entries that are not this shape are dropped.
+// What an MCP tool on a Vercel or Supabase server is called with. The engine
+// sends it cut to a readable length with the full length beside it.
+// Entries that are not this shape are dropped.
 export function permissionStatements(request: Pick<PermissionRequest, "metadata">) {
   const raw = request.metadata.statements
   if (!Array.isArray(raw)) return []

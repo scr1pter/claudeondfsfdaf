@@ -285,6 +285,25 @@ describe("session.list", () => {
   )
 
   it.instance(
+    "leaves out archived sessions when asked, before it counts to the limit",
+    () =>
+      Effect.gen(function* () {
+        const kept = yield* withSession({ title: "kept" })
+        const archived = yield* Effect.forEach(["archived-1", "archived-2"], (title) => withSession({ title }))
+        yield* Effect.forEach(archived, (item) =>
+          SessionNs.use.setArchived({ sessionID: item.id, time: Date.now() }),
+        )
+
+        const open = yield* SessionNs.use.list({ roots: true, archived: false, limit: 1 })
+        expect(open.map((session) => session.id)).toEqual([kept.id])
+        // Without the option the list is what it always was.
+        const all = yield* SessionNs.use.list({ roots: true })
+        expect(all.map((session) => session.id).sort()).toEqual([kept, ...archived].map((item) => item.id).sort())
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "includes metadata in listed sessions",
     () =>
       Effect.gen(function* () {

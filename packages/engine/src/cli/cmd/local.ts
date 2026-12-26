@@ -257,27 +257,40 @@ export const LocalLogCommand = effectCmd({
   command: "log",
   describe: "show what Vector sent or blocked while Vector Local was on (origins only)",
   instance: false,
-  builder: (yargs) =>
-    yargs
-      .option("blocked", { describe: "only blocked requests", type: "boolean", default: false })
-      .option("since", { describe: "only since then: 30m, 2h, 7d or a date", type: "string" })
-      .option("session", { describe: "only this session, with its subagents and helpers", type: "string" })
-      .option("json", { describe: "print JSON", type: "boolean", default: false }),
+  builder: (yargs) => logOptions(yargs, "only blocked requests"),
   handler: Effect.fn("Cli.local.log")(function* (args) {
-    const { Egress } = yield* Effect.promise(() => import("@vectordevai/core/local-mode/egress"))
-    const since = args.since === undefined ? undefined : sinceOf(args.since, Date.now())
-    if (since === null) return yield* fail(`--since takes a span such as 30m, 2h or 7d, or a date, not ${args.since}.`)
-    const events = yield* Effect.promise(() =>
-      Egress.exported({
-        ...(since === undefined ? {} : { since }),
-        ...(args.session ? { session: args.session } : {}),
-        ...(args.blocked ? { blocked: true } : {}),
-      }),
-    )
+    const events = yield* loggedEvents("local", args)
     if (args.json) return void process.stdout.write(`${JSON.stringify(events, null, 2)}${EOL}`)
     if (events.length === 0) return UI.println("Nothing in the network log matches.")
-    events.forEach((event) => UI.println(eventLine(event)))
+    events.forEach((event) => UI.println(eventLine(event, event.rule)))
   }),
+})
+
+/** What `vector local log` and `vector zdr log` take: the same log, read for the setting each is about. */
+export function logOptions(yargs: Argv, blocked: string) {
+  return yargs
+    .option("blocked", { describe: blocked, type: "boolean", default: false })
+    .option("since", { describe: "only since then: 30m, 2h, 7d or a date", type: "string" })
+    .option("session", { describe: "only this session, with its subagents and helpers", type: "string" })
+    .option("json", { describe: "print JSON", type: "boolean", default: false })
+}
+
+/** The lines of the network log on this computer written while `setting` was on. */
+export const loggedEvents = Effect.fn("Cli.local.loggedEvents")(function* (
+  setting: LocalMode.Setting,
+  args: { readonly blocked: boolean; readonly since?: string; readonly session?: string },
+) {
+  const { Egress } = yield* Effect.promise(() => import("@vectordevai/core/local-mode/egress"))
+  const since = args.since === undefined ? undefined : sinceOf(args.since, Date.now())
+  if (since === null) return yield* fail(`--since takes a span such as 30m, 2h or 7d, or a date, not ${args.since}.`)
+  return yield* Effect.promise(() =>
+    Egress.exported({
+      setting,
+      ...(since === undefined ? {} : { since }),
+      ...(args.session ? { session: args.session } : {}),
+      ...(args.blocked ? { blocked: true } : {}),
+    }),
+  )
 })
 
 export const LocalAllowCommand = effectCmd({
@@ -433,11 +446,16 @@ function serverLine(server: {
   return `${[server.name, server.version].filter(Boolean).join(" ")} at ${server.origin} (${place ?? server.class}, ${models} model${models === 1 ? "" : "s"})`
 }
 
-function eventLine(event: LocalMode.Event) {
-  const time = new Date(event.time).toISOString().replace("T", " ").slice(0, 19)
+/** One line of the network log, ending in `why`: the rule that decided it, or its reason. */
+export function eventLine(event: LocalMode.Event, why: string) {
+  // This computer's time, as the app shows the same line.
+  const time = new Date(event.time - new Date(event.time).getTimezoneOffset() * 60_000)
+    .toISOString()
+    .replace("T", " ")
+    .slice(0, 19)
   const mark = event.decision === "allow" ? "sent   " : event.decision === "ask" ? "asked  " : "blocked"
   const session = event.root_session_id ? `  ${event.root_session_id}` : ""
-  return `${time}  ${mark}  ${event.source.padEnd(22)} ${event.origin}  ${UI.Style.TEXT_DIM}${event.rule}${session}${UI.Style.TEXT_NORMAL}`
+  return `${time}  ${mark}  ${event.source.padEnd(22)} ${event.origin}  ${UI.Style.TEXT_DIM}${why}${session}${UI.Style.TEXT_NORMAL}`
 }
 
 /**

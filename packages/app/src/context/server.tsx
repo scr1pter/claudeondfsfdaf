@@ -1,7 +1,18 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
-import { type Accessor, batch, createEffect, createMemo, createSignal } from "solid-js"
+import {
+  type Accessor,
+  batch,
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  mergeProps,
+  type ParentProps,
+  useContext,
+} from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { usePlatform } from "@/context/platform"
+import { createServerCredentials } from "@/context/server-credentials"
 import { Persist, persisted } from "@/utils/persist"
 import { pathKey } from "@/utils/path-key"
 import { ServerScope } from "@/utils/server-scope"
@@ -335,6 +346,13 @@ export namespace ServerConnection {
   export const builtin = (conn: Any) => conn.type === "sidecar" && conn.variant === "base"
   export const local = (conn?: Any) =>
     !!conn && (builtin(conn) || (conn.type === "http" && isLocalHost(conn.http.url) === "local"))
+  /**
+   * Whether a folder of this server is a folder of this computer, which is where the desktop app pushes and publishes
+   * from. On another server the same path is another folder: files its chats have never seen. A localhost address can be
+   * a tunnel, so on the desktop only its own engine counts.
+   */
+  export const here = (platform: "web" | "desktop", conn?: Any) =>
+    platform === "desktop" ? !!conn && builtin(conn) : local(conn)
 }
 
 export function nextServerAfterRemoval(
@@ -352,7 +370,7 @@ export function resolveRouteServer(servers: readonly ServerConnection.Any[], key
   return servers.find((server) => ServerConnection.key(server) === key)
 }
 
-export const { use: useServer, provider: ServerProvider } = createSimpleContext({
+const server = createSimpleContext({
   name: "Server",
   gate: true,
   init: (props: {
@@ -377,9 +395,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
     const password = (x: StoredServer) => credential(x)?.password
     const platform = usePlatform()
     const keychain = platform.serverCredentials
-    const [credentials, setCredentials] = createStore<
-      Record<string, { username?: string; password: string } | undefined>
-    >({})
+    const credentials = createServerCredentials(keychain)
 
     // Saved passwords live in the OS keychain on the desktop. One still in the saved list, from before, or from a
     // platform without a keychain, is moved there; it stays where it is until the keychain has it, so it is never lost.
@@ -389,9 +405,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
         const key = url(item)
         const secret = password(item)
         if (!secret) {
-          void keychain.get(key).then((saved) => {
-            if (saved) setCredentials(key, saved)
-          })
+          void credentials.read(key)
           continue
         }
         const username = credential(item)?.username
@@ -400,7 +414,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
           const index = store.list.findIndex((entry) => url(entry) === key && password(entry) === secret)
           if (index === -1) return
           batch(() => {
-            setCredentials(key, { username, password: secret })
+            credentials.set(key, { username, password: secret })
             setStore("list", index, redactStoredServer(store.list[index]!))
           })
         })
@@ -410,9 +424,10 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
     const allServers = createMemo((): Array<ServerConnection.Any> => {
       return resolveServerList({ stored: store.list, props: props.servers }).map((conn) => {
         if (conn.type !== "http") return conn
-        const credential = credentials[conn.http.url]
+        const credential = credentials.known[conn.http.url]
         if (!credential) return conn
-        return { ...conn, http: { ...conn.http, ...credential } }
+        // The list's own user name is the newer one when it was changed while the password could not be read.
+        return { ...conn, http: { ...conn.http, ...credential, username: conn.http.username ?? credential.username } }
       })
     })
 
@@ -457,17 +472,17 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       if (state.active !== input) setState("active", input)
     }
 
-    function add(input: ServerConnection.Http) {
+    /** `keepPassword`: `input` has no password because the saved one is not read, so the saved one stays. */
+    function add(input: ServerConnection.Http, options?: { keepPassword?: boolean }) {
       const url_ = normalizeServerUrl(input.http.url)
       if (!url_) return
       if (insecurePasswordReason({ ...input.http, url: url_ })) return
       const conn: ServerConnection.Http = { ...input, http: { ...input.http, url: url_ } }
       // Saved with its password until the keychain effect above moves the password out of the list.
-      if (!conn.http.password) void keychain?.delete(url_)
       return batch(() => {
         if (conn.http.password)
-          setCredentials(conn.http.url, { username: conn.http.username, password: conn.http.password })
-        else setCredentials(conn.http.url, undefined)
+          credentials.set(conn.http.url, { username: conn.http.username, password: conn.http.password })
+        if (!conn.http.password && !options?.keepPassword) credentials.remove(conn.http.url)
         const existing = store.list.findIndex((x) => url(x) === url_)
         if (existing !== -1) {
           setStore("list", existing, conn)
@@ -479,12 +494,12 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       })
     }
 
-    function remove(key: ServerConnection.Key) {
+    /** `keepPassword`: the server only changed its address, and its saved password was never read. */
+    function remove(key: ServerConnection.Key, options?: { keepPassword?: boolean }) {
       const next = nextServerAfterRemoval(allServers(), key, props.defaultServer)
       const list = store.list.filter((x) => url(x) !== key)
-      void keychain?.delete(key)
       batch(() => {
-        setCredentials(key, undefined)
+        if (!options?.keepPassword) credentials.remove(key)
         setStore("list", list)
         if (state.active === key) setState("active", next)
       })
@@ -513,6 +528,10 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       get key() {
         return state.active
       },
+      /** The window's own server, also where `key` is another one (PointedServerProvider). */
+      get windowKey() {
+        return state.active
+      },
       get name() {
         return serverName(current())
       },
@@ -525,6 +544,11 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       setActive,
       add,
       remove,
+      /** The keychain has not given out this server's password: it is being read, or that failed. */
+      unreadPassword: credentials.unread,
+      readPassword: credentials.read,
+      /** The app itself lists this server, whatever is saved. */
+      supplied: (key: ServerConnection.Key) => !!props.servers?.some((conn) => ServerConnection.key(conn) === key),
       scope,
       projects: {
         ...projects,
@@ -533,3 +557,33 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
     }
   },
 })
+
+export const ServerProvider = server.provider
+
+const Pointed = createContext<ReturnType<typeof server.use>>()
+
+/** The servers, and the one in use: the window's, or the one that PointedServerProvider names. */
+export const useServer = () => useContext(Pointed) ?? server.use()
+
+/** The server in use for what is inside: another one than the window's, or (undefined) the window's own again. */
+export function PointedServerProvider(props: ParentProps<{ server: ServerConnection.Any | undefined }>) {
+  const base = server.use()
+  const key = () => (props.server ? ServerConnection.key(props.server) : base.key)
+  const pointed = mergeProps(base, {
+    isLocal: () => ServerConnection.local(props.server ?? base.current),
+    get key() {
+      return key()
+    },
+    get name() {
+      return serverName(props.server ?? base.current)
+    },
+    get current() {
+      return props.server ?? base.current
+    },
+    scope: (other?: ServerConnection.Key) => base.scope(other ?? key()),
+    get projects() {
+      return { ...base.projects.forServer(key()), forServer: base.projects.forServer }
+    },
+  })
+  return <Pointed.Provider value={pointed}>{props.children}</Pointed.Provider>
+}

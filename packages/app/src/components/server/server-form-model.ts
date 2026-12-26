@@ -49,6 +49,13 @@ export function looksLikeServerAddress(value: string) {
   return host.includes(".") || host.includes(":")
 }
 
+/** Whether two addresses are the same scheme, host and port. One that cannot be read is the same as none. */
+export function sameServerOrigin(a: string, b: string) {
+  const first = normalizeServerUrl(a)
+  const second = normalizeServerUrl(b)
+  return !!first && !!second && new URL(first).origin === new URL(second).origin
+}
+
 export type ServerFormStatus = "idle" | "required" | "checking" | "reachable" | "unreachable" | "error"
 
 export type ServerFormStatusInput = {

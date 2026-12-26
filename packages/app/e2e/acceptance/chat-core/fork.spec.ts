@@ -9,6 +9,7 @@ import {
   transcript,
   waitForReply,
 } from "../helpers"
+import { signature } from "../../utils/app"
 import { messageText, openSessionID, sessionInfo, sessionMessages, slash } from "./support"
 
 // Feature 5: fork from a message. /fork (the "Fork from message" command) lists the session's prompts; picking one
@@ -30,14 +31,18 @@ test("forking from the second prompt opens a copy of the first exchange, and the
   expect((await sessionInfo(original)).title).toBe("Propose a folder layout")
 
   await slash(page, "fork")
-  const dialog = page.getByRole("dialog").filter({ hasText: "Fork from message" })
+  const dialog = page.getByRole("dialog").filter({ hasText: /Fork from (a )?message/ })
   await expect(dialog).toBeVisible()
   // Newest first: both prompts are offered.
   await expect(dialog.getByText("Now propose names for the tests")).toBeVisible()
   await expect(dialog.getByText("Propose a folder layout")).toBeVisible()
   await dialog.getByText("Now propose names for the tests").click()
+  // The new design chooses the message first and forks with its button.
+  if (await signature(page)) await dialog.getByRole("button", { name: "Fork", exact: true }).click()
   await expect(dialog).toBeHidden()
 
+  // The dialog closes before the app has opened the fork, so the address is still the original's for a moment.
+  await expect(page).not.toHaveURL(new RegExp(`/session/${original}`))
   const fork = await openSessionID(page)
   expect(fork).not.toBe(original)
   await expect(composer(page)).toHaveText("Now propose names for the tests")

@@ -107,6 +107,7 @@ function fixture(enabled = true, admission?: Parameters<typeof createDirectoryRe
     signals: [] as AbortSignal[],
     states: [] as DirectoryReviewState[],
     invalidate: (): void => undefined,
+    refusal: undefined as (() => Promise<string | undefined>) | undefined,
     start: async (): Promise<Connect.Run> => data.run,
     get: async (): Promise<Connect.Run> => data.run,
     pendingRead: async (): Promise<readonly PermissionRequest[]> => data.pending,
@@ -134,6 +135,9 @@ function fixture(enabled = true, admission?: Parameters<typeof createDirectoryRe
         data.calls.push(`get:${id}`)
         data.signals.push(signal)
         return data.get()
+      },
+      get refusal() {
+        return data.refusal
       },
       start: async () => {
         data.calls.push("start")
@@ -172,6 +176,32 @@ test("disabled engines neither subscribe nor read, start, reply or stop", async 
   controller.dispose()
   expect(data.calls).toEqual([])
   expect(controller.state.phase).toBe("unavailable")
+})
+
+test("a refused start sends nothing, keeps no key, says why beside what was read meanwhile, and the next press may start", async () => {
+  const { value, admission } = marker()
+  const { data, controller } = fixture(true, admission)
+  await controller.refresh()
+  const asked = deferred<string | undefined>()
+  data.refusal = () => asked.promise
+  const started = controller.start()
+  // A review another view started is announced while the question is out.
+  data.runs = [data.run]
+  data.invalidate()
+  asked.resolve("Nothing was sent.")
+  await started
+  expect(data.calls).not.toContain("start")
+  expect(value).toEqual({ pending: false, holds: [], confirms: 0, discards: 0 })
+  expect(controller.state).toMatchObject({ busy: false, error: "Nothing was sent.", run: { id: data.run.id } })
+  expect(controller.state.admissionUncertain).toBeFalsy()
+
+  data.run = { ...data.run, status: "done", result: reviewRun().result }
+  data.runs = [data.run]
+  await controller.refresh()
+  data.refusal = async () => undefined
+  await controller.start()
+  expect(data.calls.filter((call) => call === "start")).toHaveLength(1)
+  controller.dispose()
 })
 
 test("an ask arriving before the POST response is recovered by owner GET, and only an explicit once click replies", async () => {

@@ -1,4 +1,8 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test"
+import { expect, test, type Page, type TestInfo } from "../utils/test"
+
+// Only the old design has Home. In the new one Update is in the sidebar's footer, on every screen:
+// navigation-update.spec.ts proves the same behaviours there.
+test.use({ design: "old" })
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { homeUpdateFixture: { calls: string[] } }).homeUpdateFixture.calls)
@@ -24,9 +28,9 @@ test("a downloaded update shows Update on Home, before Settings, which stays", a
   await expect(update).toBeVisible()
   await expect(update).toHaveText("Update")
   await expect(update).toHaveAttribute("data-state", "ready")
-  await expect(actions.getByRole("button")).toHaveText(["Start building", "Vector Cloud", "Update", "Settings"])
-  // The tour finds Vector Cloud and Settings by this selector; Update has its own variant and stays out of it.
-  await expect(actions.locator('button[data-variant="secondary"]')).toHaveText(["Vector Cloud", "Settings"])
+  await expect(actions.getByRole("button")).toHaveText(["Start building", "Update", "Settings"])
+  // The tour finds Settings by this selector; Update has its own variant and stays out of it.
+  await expect(actions.locator('button[data-variant="secondary"]')).toHaveText(["Settings"])
   await capture(page, testInfo, "home-update-ready.png")
 
   for (const state of ["idle", "downloading", "error"]) {

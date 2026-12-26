@@ -6,12 +6,12 @@
  */
 export * as WriteTool from "./write"
 
-import { ToolFailure } from "@vectordevai/llm"
 import { Effect, Layer, Schema } from "effect"
 import { makeLocationNode } from "../effect/app-node"
 import { FileMutation } from "../file-mutation"
 import { LocationMutation } from "../location-mutation"
 import { PermissionV2 } from "../permission"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -67,15 +67,11 @@ const layer = Layer.effectDiscard(
                   messageID: context.assistantMessageID,
                   callID: context.toolCallID,
                 }
-                const target = yield* mutation.resolve({ path: input.path, kind: "file" })
-                const external = target.externalDirectory
-                if (external)
-                  yield* permission.assert({
-                    ...LocationMutation.externalDirectoryPermission(external),
-                    sessionID: context.sessionID,
-                    agent: context.agent,
-                    source,
-                  })
+                const [target] = yield* ExternalDirectory.assert(
+                  permission,
+                  { sessionID: context.sessionID, agent: context.agent, source },
+                  [yield* mutation.resolve({ path: input.path, kind: "file" })],
+                )
                 yield* permission.assert({
                   action: "edit",
                   resources: [target.resource],
@@ -85,7 +81,7 @@ const layer = Layer.effectDiscard(
                   source,
                 })
                 return yield* files.writeTextPreservingBom({ target, content: input.content })
-              }).pipe(Effect.mapError(() => new ToolFailure({ message: `Unable to write ${input.path}` }))),
+              }).pipe(Effect.mapError(Tool.failure(`Unable to write ${input.path}`))),
           }),
           "edit",
         ),

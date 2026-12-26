@@ -7,7 +7,6 @@ import {
 import { createGithubAgents } from "./github-agents"
 import { registerGithubAgentsReturnedIpc } from "./github-agents-returned-ipc"
 import type { GithubAgentsAPI } from "../../../app/src/features/github-agents/agents-model"
-import { isComputerOverlay } from "./computer-overlay-registry"
 import { registerComputerOverlayIpc } from "./computer-overlay-ipc"
 import { registerComputerIpc } from "./computer-ipc"
 import { execFile } from "node:child_process"
@@ -18,7 +17,14 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
-import type { BrowserAgentInput, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import type {
+  BrowserAgentBounds,
+  BrowserAgentInput,
+  BrowserStepPill,
+  FatalRendererError,
+  ServerReadyData,
+  TitlebarTheme,
+} from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
@@ -26,14 +32,16 @@ import { isRendererStoreName } from "./store-keys"
 import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
 import { REMOTE_STARTING, refreshEverywhereJobs, remoteLink, remoteNotify } from "./remote-runtime"
+import { USAGE_ALERTS_STORE, claimUsageAlert, releaseUsageAlert } from "./usage-alerts"
 import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import { READ_EVERYWHERE_PREFERENCES, updateEverywherePreferences } from "./everywhere-preference-control"
 import { broadcastRendererStatus } from "./renderer-status"
 import type { SidecarListener } from "./server"
 import { vaultBackup, vaultStarting } from "./vault-runtime"
 import { createDesktopOps } from "./ops"
 import { createHostedClient } from "./hosted-client"
-import { openLiveViewWindow } from "./hosted-window"
+import { endLiveViewControl, hostedPanes, openLiveViewWindow } from "./hosted-window"
 import { resolveGithubAccess } from "./github-access"
 import { askHelpAssistant, type HelpInput } from "./help-assistant"
 import { clearLocalMemory, readLocalMemory, writeLocalMemory } from "./local-memory"
@@ -71,6 +79,8 @@ import {
   getWindowID,
   setPinchZoomEnabled,
   setTitlebar,
+  setPageZoom,
+  setWindowDesign,
   updateTitlebar,
 } from "./windows"
 import { assertTrustedRenderer } from "./ipc-security"
@@ -92,44 +102,23 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent, runPreviewInspect } from "./browser-agent"
+import { browserSites, clearBrowserData, setRememberSignIns } from "./browser-data"
+import { clearWithImported, registerSigninImport } from "./cookie-import/electron"
+import {
+  browserWindows,
+  closeBrowserWindow,
+  coverViews,
+  openBrowserWindow,
+  placeChatCard,
+  placeStepPill,
+  showBrowserChat,
+} from "./browser-window"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
 import { cancelBackgroundTask, clearCompletedBackgroundTasks, listBackgroundTasks } from "./background-tasks"
-import { cloudOverview, recordPublishAttempt, watchCloudChanges } from "./cloud-overview"
-import {
-  checkAllDeploymentHealth,
-  checkDeploymentHealth,
-  detectPublishTargets,
-  publishProject,
-  rerunDeploymentChecks,
-  type PublishProjectInput,
-} from "./publish"
-import {
-  applyEnv,
-  detectBuildSettings,
-  getBuildSettings,
-  getDatabase,
-  listDeployments,
-  listEnv,
-  removeDeployment,
-  removeEnv,
-  setBuildSettings,
-  setEnv,
-} from "./cloud-console"
-import {
-  cancelCloudProviderConnect,
-  connectCloudProvider,
-  connectCloudProviderWithToken,
-  disconnectCloudProvider,
-  listCloudProviderConnections,
-  listCloudProviderProjectLinks,
-  listCloudProviderResources,
-  type CloudProviderId,
-} from "./cloud-connections"
-import { runSupabaseCommand } from "./cloud-supabase"
-import { vercelIpc, VERCEL_IPC_PREFIX } from "./cloud-vercel-ipc"
+import { disconnectCloudProvider, savedCloudConnections, type CloudProviderId } from "./cloud-connections"
 import {
   detectGithub,
   publishToGithub,
@@ -160,6 +149,7 @@ import {
 } from "./github-clone"
 import { pushWithOauth as pushToGitlab, type GitlabOauthPushInput } from "./gitlab"
 import { usePostingEngine } from "./posting-check"
+import { zdrHold } from "./zdr-hold"
 import {
   cancelDeviceLogin as cancelGitlabLogin,
   completeDeviceLogin as completeGitlabLogin,
@@ -192,7 +182,6 @@ import {
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
   openParallelWorkspacePullRequest,
-  parallelWorkspaceCloudScopes,
   refreshParallelWorkspace,
   removeParallelWorkspaceRecord,
   repairParallelWorkspace,
@@ -200,7 +189,9 @@ import {
   runParallelWorkspace,
   setParallelWorkspaceRuntimeModel,
   stopParallelWorkspace,
+  useWorkspaceEngine,
   type CreateParallelWorkspaceInput,
+  type ExpectedMerge,
 } from "./parallel-workspaces"
 import {
   createSwarmRun,
@@ -230,6 +221,7 @@ import {
   saveServerCredential,
   type ServerCredential,
 } from "./server-credentials"
+import { captureArtifact } from "./artifact-capture"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -241,7 +233,10 @@ const pickedFiles = createPickedFileAuthorizations()
 type Deps = {
   killSidecar: () => Promise<void> | void
   everywherePreferences: () => SidecarListener["everywherePreferences"] | undefined
+  /** Restarts at once: a page that asks for it has stopped the engine already. */
   relaunch: () => void
+  /** The person's own Restart, which asks first while agents work. */
+  restart: () => void
   awaitInitialization: () => Promise<ServerReadyData>
   consumeInitialDeepLinks: (contents: WebContents) => Promise<string[]> | string[]
   deepLinksHandled: (urls: string[]) => void
@@ -297,6 +292,7 @@ export function registerIpcHandlers(deps: Deps) {
   initializeVectorAccount(deps.awaitInitialization)
   // Pull requests, reviews and commits Vector makes are checked against the owner's memory by the engine first.
   usePostingEngine(deps.awaitInitialization)
+  useWorkspaceEngine(deps.awaitInitialization)
   app.once("will-quit", initTaskRelay(deps.awaitInitialization))
   handle("vector-account-status", () => vectorAccount.status())
   handle("vector-account-start", () => vectorAccount.start())
@@ -428,7 +424,7 @@ export function registerIpcHandlers(deps: Deps) {
   })
   // A signed-in report carries the account token from the main process, never the renderer (WP A33).
   handle("report-bug", (_event, input: { message: string; email?: string }) =>
-    sendBugReport(input, { token: () => vectorAccount.token() }),
+    sendBugReport(input, () => zdrHold(deps.awaitInitialization), { token: () => vectorAccount.token() }),
   )
   handle("reports-list", () => listReports())
   handle("reports-status", () => reportStatuses())
@@ -501,6 +497,8 @@ export function registerIpcHandlers(deps: Deps) {
     "phone-alert-send",
     (_event, alert: unknown) => remoteNotify()?.send(alert) ?? { sent: false, reason: "not-paired" as const },
   )
+  handle("usage-alert-claim", (_event, key: unknown) => claimUsageAlert(getStore(USAGE_ALERTS_STORE), key))
+  handle("usage-alert-release", (_event, key: unknown) => releaseUsageAlert(getStore(USAGE_ALERTS_STORE), key))
   // Brain Vault (WP A45). The vault key stays in the main process; the renderer gets status and results, and a new
   // vault's recovery code once, from the backup that created it.
   const vault = () => {
@@ -534,17 +532,31 @@ export function registerIpcHandlers(deps: Deps) {
   handle("ops-image", (_event, input: unknown) => desktopOps.image(input))
   handle("ops-merge", (_event, input: unknown) => desktopOps.merge(input))
   // The cloud computer (WP A56). The account token stays in the main process; the renderer gets vectordev.ai's answers,
-  // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's window.
+  // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's page.
   const hosted = createHostedClient({
     token: () => vectorAccount.token(),
+    held: (session) => zdrHold(deps.awaitInitialization, session),
     openLiveView: (target) => openLiveViewWindow(target, BrowserWindow.getFocusedWindow()),
     openExternal: (url) => shell.openExternal(url),
   })
   handle("hosted-request", (_event, input: unknown) => hosted.request(input))
   handle("hosted-live-view", (_event, input: unknown) => hosted.liveView(input))
+  handle("hosted-control-end", (_event, id: unknown) => endLiveViewControl(id))
   handle("hosted-files", (_event, input: unknown) => hosted.files(input))
   handle("hosted-open", (_event, input: unknown) => hosted.open(input))
-  handle("help-assistant-ask", (_event, input: HelpInput) => askHelpAssistant(input))
+  // The same live view beside the chat (hosted-pane.ts), as `hosted-pane-changed` events to the window that asked.
+  const hostedPane = hostedPanes()
+  handle("hosted-pane-open", (event, input: unknown) =>
+    hostedPane.open(BrowserWindow.fromWebContents(event.sender), input, (open) => hosted.paneView(input, open)),
+  )
+  on("hosted-pane-place", (event, input: unknown) =>
+    hostedPane.place(BrowserWindow.fromWebContents(event.sender), input),
+  )
+  on("hosted-pane-focus", (event, id: unknown) => hostedPane.focus(BrowserWindow.fromWebContents(event.sender), id))
+  on("hosted-pane-close", (event, id: unknown) => hostedPane.close(BrowserWindow.fromWebContents(event.sender), id))
+  handle("help-assistant-ask", (_event, input: HelpInput) =>
+    askHelpAssistant(input, () => zdrHold(deps.awaitInitialization)),
+  )
   handle("agent-teams-list", (_event, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listAgentTeams(scope),
   )
@@ -587,7 +599,9 @@ export function registerIpcHandlers(deps: Deps) {
     preparePluginCommand(Array.isArray(command) ? command.map(String) : []),
   )
   handle("local-memory-read", () => readLocalMemory())
-  handle("local-memory-write", (_event, content: string) => writeLocalMemory(String(content ?? "")))
+  handle("local-memory-write", (_event, content: string, expected?: string) =>
+    writeLocalMemory(String(content ?? ""), typeof expected === "string" ? expected : undefined),
+  )
   handle("local-memory-clear", () => clearLocalMemory())
   handle("vector-local-status", () => checkedDesktopLocalStatus())
   handle("repo-rules-list", (_event: IpcMainInvokeEvent, repositoryPath?: string) =>
@@ -611,8 +625,32 @@ export function registerIpcHandlers(deps: Deps) {
   handle("updater-check", () => deps.updater.check())
   handle("updater-install", () => deps.updater.install())
   handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
-  handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) =>
-    runBrowserAgent(event, input),
+  handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) => {
+    if (input.command === "setVisible" && !coverViews(event, input.visible !== false)) return undefined
+    return runBrowserAgent(event, input)
+  })
+  handle("browser-window-open", (event: IpcMainInvokeEvent, input: { contextId: string; route: string }) =>
+    openBrowserWindow(event, input),
+  )
+  handle("browser-window-close", (_event: IpcMainInvokeEvent, contextId: string) => closeBrowserWindow(contextId))
+  handle("browser-window-list", () => browserWindows())
+  handle("browser-window-chat", (event: IpcMainInvokeEvent, href?: string) => showBrowserChat(event, href))
+  handle(
+    "browser-chat-card",
+    (event: IpcMainInvokeEvent, input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean }) =>
+      placeChatCard(event, input),
+  )
+  handle("browser-step-pill", (event: IpcMainInvokeEvent, pill?: BrowserStepPill) => placeStepPill(event, pill))
+  handle("browser-data-sites", () => browserSites())
+  handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) =>
+    clearWithImported(() => clearBrowserData(site), site),
+  )
+  handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))
+  handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
+    readBrowserAgentLogs(contextId, tabId),
+  )
+  handle("preview-inspect-command", (event: IpcMainInvokeEvent, input: PreviewReport.Input) =>
+    runPreviewInspect(event, input),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(
@@ -642,22 +680,29 @@ export function registerIpcHandlers(deps: Deps) {
   handle("parallel-workspaces-stop", (_event: IpcMainInvokeEvent, id: string) => stopParallelWorkspace(id))
   handle(
     "parallel-workspaces-merge",
-    (_event: IpcMainInvokeEvent, id: string, force?: boolean, commit?: { message: string }) =>
-      mergeParallelWorkspace(id, Boolean(force), commit),
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, commit?: { message: string }, expected?: ExpectedMerge) =>
+      mergeParallelWorkspace(id, Boolean(force), commit, expected),
   )
   handle("parallel-workspaces-main-diff", (_event: IpcMainInvokeEvent, sourcePath: string) =>
     mainWorkingTreeDiff(sourcePath),
   )
-  handle("parallel-workspaces-pull-request", (_event: IpcMainInvokeEvent, id: string) =>
-    openParallelWorkspacePullRequest(id),
+  handle("parallel-workspaces-pull-request", (_event: IpcMainInvokeEvent, id: string, expected?: ExpectedMerge) =>
+    openParallelWorkspacePullRequest(id, expected),
   )
   handle(
     "parallel-workspaces-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeParallelWorkspaceSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: ExpectedMerge,
+    ) => mergeParallelWorkspaceSelection(id, selection, Boolean(force), expected),
   )
   handle("parallel-workspaces-discard", (_event: IpcMainInvokeEvent, id: string) => discardParallelWorkspace(id))
-  handle("parallel-workspaces-remove", (_event: IpcMainInvokeEvent, id: string) => removeParallelWorkspaceRecord(id))
+  handle("parallel-workspaces-remove", (_event: IpcMainInvokeEvent, id: string, shown?: { question: string }) =>
+    removeParallelWorkspaceRecord(id, shown),
+  )
   handle("swarm-runs-list", (_event: IpcMainInvokeEvent, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listSwarmRuns(scope),
   )
@@ -670,13 +715,20 @@ export function registerIpcHandlers(deps: Deps) {
     return resumeSwarmRun(id, engine)
   })
   handle("swarm-runs-stop", (_event: IpcMainInvokeEvent, id: string) => stopSwarmRun(id))
-  handle("swarm-runs-merge", (_event: IpcMainInvokeEvent, id: string, force?: boolean) =>
-    mergeSwarmRun(id, Boolean(force)),
+  handle(
+    "swarm-runs-merge",
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, expected?: { branch?: string }) =>
+      mergeSwarmRun(id, Boolean(force), expected),
   )
   handle(
     "swarm-runs-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeSwarmRunSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => mergeSwarmRunSelection(id, selection, Boolean(force), expected),
   )
   handle("swarm-runs-discard", (_event: IpcMainInvokeEvent, id: string) => discardSwarmRun(id))
   initScheduledAgents(() => deps.awaitInitialization())
@@ -726,30 +778,6 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("failure-memory-read", (_event: IpcMainInvokeEvent, projectPath: string) => readFailureMemory(projectPath))
   handle("failure-memory-clear", (_event: IpcMainInvokeEvent, projectPath: string) => clearFailureMemory(projectPath))
-  handle("publish-targets", () => detectPublishTargets())
-  handle("publish-project", (event: IpcMainInvokeEvent, input: PublishProjectInput) =>
-    publishProject(input, (progress) => {
-      if (!event.sender.isDestroyed()) event.sender.send("cloud-publish-progress", progress)
-    }).then((result) => {
-      // A first deployment reaches production whatever was asked.
-      recordPublishAttempt(
-        input.scopeProjectPath ?? input.projectPath,
-        input.production === true || result.environment === "production",
-        result,
-      )
-      return result
-    }),
-  )
-  // Every window's Cloud card refreshes when cloud state changes, whether a
-  // Cloud screen, the preview panel or the agent changed it.
-  watchCloudChanges(() =>
-    BrowserWindow.getAllWindows().forEach((window) => {
-      if (!window.isDestroyed() && !isComputerOverlay(window)) window.webContents.send("cloud-changed")
-    }),
-  )
-  handle("cloud-overview", (_event: IpcMainInvokeEvent, directory: string) =>
-    cloudOverview(directory, parallelWorkspaceCloudScopes()),
-  )
   handle("github-detect", (_event, options?: { refresh?: boolean }) =>
     detectGithub(options?.refresh === true ? refreshAgentEnvironment() : undefined),
   )
@@ -834,110 +862,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("external-agents-prepare-workspace", (_event: IpcMainInvokeEvent, projectPath: string) =>
     prepareWorkspace(projectPath),
   )
-  handle("cloud-connections-list", () => listCloudProviderConnections())
-  handle("cloud-connections-connect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
-    connectCloudProvider(provider),
-  )
-  handle("cloud-connections-cancel", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
-    cancelCloudProviderConnect(provider),
-  )
-  handle("cloud-connections-connect-token", (_event: IpcMainInvokeEvent, provider: CloudProviderId, token: string) =>
-    connectCloudProviderWithToken(provider, token),
-  )
+  handle("cloud-connections-saved", () => savedCloudConnections())
   handle("cloud-connections-disconnect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
     disconnectCloudProvider(provider),
-  )
-  handle("cloud-provider-resources-list", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
-    listCloudProviderResources(provider),
-  )
-  handle("cloud-provider-links-list", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    listCloudProviderProjectLinks(projectPath, taskId),
-  )
-  // The Vercel controls in Vector Cloud (window.api.cloud.vercel), one
-  // channel each; the agent's vector_cloud actions call the same functions.
-  for (const [name, listener] of Object.entries(vercelIpc)) {
-    const call = listener as (...args: unknown[]) => unknown
-    handle(`${VERCEL_IPC_PREFIX}${name}`, (_event: IpcMainInvokeEvent, ...args: unknown[]) => call(...args))
-  }
-
-  // Every Supabase control in the console, through the same commands the agent uses.
-  handle("cloud-supabase", (event: IpcMainInvokeEvent, command: unknown, input: unknown) =>
-    runSupabaseCommand(command, input, {
-      caller: "console",
-      workspaces: parallelWorkspaceCloudScopes,
-      progress: (progress) => {
-        if (!event.sender.isDestroyed()) event.sender.send("cloud-supabase-progress", progress)
-      },
-    }),
-  )
-  handle("cloud-deployments-list", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    listDeployments(projectPath, taskId),
-  )
-  handle(
-    "cloud-deployments-remove",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, id: string) =>
-      removeDeployment(projectPath, taskId, id),
-  )
-  handle(
-    "cloud-deployments-check",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, id: string) =>
-      checkDeploymentHealth({ projectPath, taskId, id }),
-  )
-  handle("cloud-deployments-check-all", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    checkAllDeploymentHealth(projectPath, taskId),
-  )
-  handle(
-    "cloud-deployments-rerun-checks",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, id: string) =>
-      rerunDeploymentChecks({ projectPath, taskId, id }),
-  )
-  handle("cloud-env-list", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    listEnv(projectPath, taskId),
-  )
-  handle(
-    "cloud-env-set",
-    (
-      _event: IpcMainInvokeEvent,
-      projectPath: string,
-      taskId: string | undefined,
-      key: string,
-      value: string,
-      visibility?: "public" | "server",
-    ) =>
-      setEnv(
-        projectPath,
-        taskId,
-        key,
-        value,
-        visibility === "public" || visibility === "server" ? visibility : undefined,
-      ),
-  )
-  handle(
-    "cloud-env-remove",
-    (_event: IpcMainInvokeEvent, projectPath: string, taskId: string | undefined, key: string) =>
-      removeEnv(projectPath, taskId, key),
-  )
-  handle("cloud-env-apply", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    applyEnv(projectPath, taskId),
-  )
-
-  handle("cloud-db-get", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    getDatabase(projectPath, taskId),
-  )
-  handle("cloud-build-get", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    getBuildSettings(projectPath, taskId),
-  )
-  handle("cloud-build-detect", (_event: IpcMainInvokeEvent, projectPath: string, taskId?: string) =>
-    detectBuildSettings(projectPath, taskId),
-  )
-  handle(
-    "cloud-build-set",
-    (
-      _event: IpcMainInvokeEvent,
-      projectPath: string,
-      taskId: string | undefined,
-      input: Parameters<typeof setBuildSettings>[2],
-    ) => setBuildSettings(projectPath, taskId, input),
   )
   handle("background-tasks-list", (_event: IpcMainInvokeEvent, scope?: { projectPath?: string; taskId?: string }) =>
     listBackgroundTasks(scope),
@@ -958,7 +885,8 @@ export function registerIpcHandlers(deps: Deps) {
     try {
       return readServerCredential(url) ?? null
     } catch {
-      return null
+      // The app tells this from "none saved"; what went wrong stays here.
+      throw new Error("The saved password could not be read.")
     }
   })
   handle("server-credential-set", (_event: IpcMainInvokeEvent, url: string, credential: ServerCredential) =>
@@ -1158,12 +1086,9 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   handle("get-zoom-factor", (event: IpcMainInvokeEvent) => event.sender.getZoomFactor())
-  handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number) => {
-    event.sender.setZoomFactor(factor)
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win) return
-    updateTitlebar(win)
-  })
+  handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number, scale?: boolean) =>
+    setPageZoom(BrowserWindow.fromWebContents(event.sender), event.sender, factor, scale === true),
+  )
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
   // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),
@@ -1184,12 +1109,16 @@ export function registerIpcHandlers(deps: Deps) {
     if (!win) return
     setTitlebar(win, theme)
   })
+  handle("set-window-design", (event: IpcMainInvokeEvent, design: unknown) => setWindowDesign(event.sender, design))
   handle("run-desktop-menu-action", (event: IpcMainInvokeEvent, action: DesktopMenuAction) => {
     runDesktopMenuAction(BrowserWindow.fromWebContents(event.sender), action, {
       checkForUpdates: () => void deps.showUpdater(),
-      relaunch: deps.relaunch,
+      relaunch: deps.restart,
     })
   })
+  registerSigninImport(handle, deps.awaitInitialization)
+  // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
+  handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }
 
 function requireRendererStore(name: unknown) {

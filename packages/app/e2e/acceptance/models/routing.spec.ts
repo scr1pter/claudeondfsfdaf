@@ -1,5 +1,16 @@
-import type { Locator, Page } from "@playwright/test"
-import { expect, newSession, openProject, openSettings, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import type { Page } from "@playwright/test"
+import {
+  expect,
+  newSession,
+  openProject,
+  openSettings,
+  restartEngine,
+  sendPrompt,
+  setSwitch,
+  settingsSwitch,
+  test,
+  waitForReply,
+} from "../helpers"
 import { modelButton, scriptedModel, setModelShown } from "./support"
 
 // Feature 19: automatic model routing (Settings > General, off by default). On, a prompt the app judges complex (one
@@ -27,23 +38,17 @@ test.afterAll(async () => {
 })
 
 function toast(page: Page, title: string) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
-function routingRow(settings: Locator) {
-  return settings
-    .locator(".settings-v2-row-modern")
-    .filter({ has: settings.page().locator(".settings-v2-row-title", { hasText: /^Automatic model routing$/ }) })
-}
+const ROUTING = "Automatic model routing"
 
 async function setRouting(page: Page, on: boolean) {
   const settings = await openSettings(page, "General")
-  const row = routingRow(settings)
-  await expect(row).toBeVisible()
-  const input = row.getByRole("switch")
-  if ((await input.isChecked()) !== on) await row.locator('[data-slot="switch-control"]').click()
-  if (on) await expect(input).toBeChecked()
-  else await expect(input).not.toBeChecked()
+  await setSwitch(settings, ROUTING, on)
   await page.keyboard.press("Escape")
   await expect(settings).toBeHidden()
 }
@@ -62,7 +67,7 @@ test("routing is off by default: a complex prompt stays on the model picked", as
   await openProject(page)
   await newSession(page)
   const settings = await openSettings(page, "General")
-  await expect(routingRow(settings).getByRole("switch")).not.toBeChecked()
+  await expect(settingsSwitch(settings, ROUTING)).not.toBeChecked()
   await page.keyboard.press("Escape")
 
   await sendPrompt(page, COMPLEX)
@@ -84,7 +89,7 @@ test("routing on: a complex prompt goes to the strongest model at high effort, t
   expect(await storedRouting(page)).toBe(true)
   await page.reload()
   const kept = await openSettings(page, "General")
-  await expect(routingRow(kept).getByRole("switch")).toBeChecked()
+  await expect(settingsSwitch(kept, ROUTING)).toBeChecked()
   await page.keyboard.press("Escape")
 
   // A plain request is not complex: it stays where it is.

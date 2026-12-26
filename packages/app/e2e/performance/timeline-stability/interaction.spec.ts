@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../../utils/test"
 import {
   defineVisualRegions,
   reportVisualStability,
@@ -113,7 +113,7 @@ test("expands and collapses a completed context group without overlap", async ({
   }
 })
 
-test("expands and collapses an edit diff without moving twice", async ({ page }, testInfo) => {
+test("expands and collapses an edit diff without moving twice", async ({ page, design }, testInfo) => {
   const editID = "prt_interaction_edit"
   const followingID = "prt_interaction_edit_following"
   await setupTimeline(page, {
@@ -133,6 +133,7 @@ test("expands and collapses an edit diff without moving twice", async ({ page },
                 deletions: 40,
                 before: source(40, false),
                 after: source(40, true),
+                patch: `@@ -1,40 +1,40 @@\n${source(40, false).replace(/^(?=.)/gm, "-")}${source(40, true).replace(/^(?=.)/gm, "+")}`,
               },
             },
           },
@@ -144,10 +145,15 @@ test("expands and collapses an edit diff without moving twice", async ({ page },
     cpuRate: 4,
     seedHistory: true,
   })
-  const trigger = page.locator(`[data-timeline-part-id="${editID}"] [data-slot="collapsible-trigger"]`).first()
-  await waitForVisualSettle(page, [`[data-timeline-part-id="${editID}"]`, `[data-timeline-part-id="${followingID}"]`])
+  // The new design shows a finished edit as a card that names its file; the name opens the change.
+  const edit = design === "new" ? `[data-timeline-part-ids="${editID}"]` : `[data-timeline-part-id="${editID}"]`
+  const trigger =
+    design === "new"
+      ? page.locator(edit).getByRole("button", { name: "src/edit.ts", exact: true })
+      : page.locator(`${edit} [data-slot="collapsible-trigger"]`).first()
+  await waitForVisualSettle(page, [edit, `[data-timeline-part-id="${followingID}"]`])
   const regions = defineVisualRegions({
-    edit: { selector: `[data-timeline-part-id="${editID}"]`, closest: '[data-timeline-row="AssistantPart"]' },
+    edit: { selector: edit, closest: '[data-timeline-row="AssistantPart"]' },
     following: { selector: `[data-timeline-part-id="${followingID}"]`, closest: '[data-timeline-row="AssistantPart"]' },
   })
   await startVisualProbe(page, regions)
@@ -208,9 +214,12 @@ test("shows all and expands historical diff summary without overlap", async ({ p
     following: { selector: `[data-message-id="${nextUserID}"]` },
   })
   await startVisualProbe(page, regions)
-  await page.getByText(/show all/i).click()
+  await page.getByRole("button", { name: "Show 9 more files", exact: true }).click()
   await page.waitForTimeout(500)
-  await diff.locator('[data-slot="session-turn-diff-trigger"]').first().click()
+  await diff
+    .getByRole("button", { name: /diff-0\.ts/ })
+    .first()
+    .click()
   await page.waitForTimeout(900)
   const trace = await stopVisualProbe<keyof typeof regions>(page)
   await reportVisualStability(

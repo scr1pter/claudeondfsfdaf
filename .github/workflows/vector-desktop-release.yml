@@ -16,7 +16,7 @@ on:
         default: false
         type: boolean
       dry_run:
-        description: "Artifacts-only unsigned preview from the authorized hands branch"
+        description: "Artifacts-only unsigned preview from the main or redesign branch; with prerelease it is Vector Beta, beside the installed Vector"
         required: false
         default: false
         type: boolean
@@ -27,6 +27,7 @@ on:
         type: boolean
 
 concurrency:
+  # One queue for releases and practice runs: the helper workflow cancels its own earlier run, so they must not overlap.
   group: vector-desktop-release-publisher
   cancel-in-progress: false
 
@@ -39,6 +40,8 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   RELEASE_PRERELEASE: ${{ inputs.prerelease || false }}
   RELEASE_DRY_RUN: ${{ inputs.dry_run || false }}
+  # A practice build never looks for an update.
+  VECTOR_PRACTICE_BUILD: ${{ inputs.dry_run || false }}
   VECTOR_CHANNEL: ${{ inputs.prerelease && 'beta' || 'prod' }}
   VECTOR_PRODUCT_NAME: ${{ inputs.prerelease && 'Vector Beta' || 'Vector' }}
   HELPER_ARTIFACT_SUFFIX: ${{ inputs.tag || github.ref_name }}${{ inputs.prerelease && '-beta' || '' }}
@@ -71,8 +74,8 @@ jobs:
           set -euo pipefail
           # HANDS_DRY_RUN_GUARD_BEGIN
           if [ "$DRY_RUN" = "true" ]; then
-            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$GITHUB_REF" != "refs/heads/hands" ] || [ "$REQUESTED_UNSIGNED" != "true" ] || [ "$PRERELEASE" = "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
-              echo "An artifacts-only preview requires same-repository workflow_dispatch on hands with explicit allow_unsigned and the stable channel."
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || { [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/redesign" ]; } || [ "$REQUESTED_UNSIGNED" != "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+              echo "An artifacts-only preview requires same-repository workflow_dispatch on main or redesign with explicit allow_unsigned."
               exit 1
             fi
           fi
@@ -95,15 +98,20 @@ jobs:
             exit 1
           }
 
-          jq -e --arg tag "$TAG" '.releases[] | select(.tag == $tag)' packages/web/public/changelog.json >/dev/null || {
-            echo "packages/web/public/changelog.json has no entry for $TAG"
+          # The notes are public words that are approved before a release. A practice run, which publishes nothing, may
+          # come before them.
+          missing_notes() {
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::warning::$1 This practice run goes on. A release stops here."
+              return 0
+            fi
+            echo "$1"
             exit 1
           }
-
-          grep -Fq "version: \"$version\"" packages/web/src/data/vector-releases.ts || {
-            echo "packages/web/src/data/vector-releases.ts has no entry for $version"
-            exit 1
-          }
+          jq -e --arg tag "$TAG" '.releases[] | select(.tag == $tag)' packages/web/public/changelog.json >/dev/null ||
+            missing_notes "packages/web/public/changelog.json has no entry for $TAG."
+          grep -Fq "version: \"$version\"" packages/web/src/data/vector-releases.ts ||
+            missing_notes "packages/web/src/data/vector-releases.ts has no entry for $version."
 
           if [ "$DRY_RUN" != "true" ]; then
             tag_commit=$(git ls-remote --tags origin "refs/tags/$TAG^{}" | awk 'NR == 1 { print $1 }')
@@ -431,8 +439,10 @@ jobs:
     name: Test (${{ matrix.name }})
     needs: prepare
     runs-on: ubuntu-24.04
-    # The engine suite runs in four shards: whole, it took past 30 minutes for 1.99.111, and Bun 1.3.14 crashed twice
-    # (a segmentation fault in Bun itself) after 25 minutes of it in one process.
+    # The engine suite runs in eight shards: whole, it took past 30 minutes for 1.99.111, and Bun 1.3.14 crashed twice
+    # (a segmentation fault in Bun itself) after 25 minutes of it in one process. The first of four had grown to 35
+    # minutes in December 2026. These are the test workflow's eight, so a release runs the files of a shard together as
+    # every run of main does.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -446,22 +456,34 @@ jobs:
             command: bun run test
           - name: core
             directory: packages/core
-            command: bun test --timeout 30000 --only-failures
+            command: bun run test --only-failures
           - name: desktop
             directory: packages/desktop
             command: bun run test
-          - name: vector 1/4
+          - name: vector 1/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=1/4
-          - name: vector 2/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=1/8
+          - name: vector 2/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=2/4
-          - name: vector 3/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=2/8
+          - name: vector 3/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=3/4
-          - name: vector 4/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=3/8
+          - name: vector 4/8
             directory: packages/engine
-            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=4/4
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=4/8
+          - name: vector 5/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=5/8
+          - name: vector 6/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=6/8
+          - name: vector 7/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=7/8
+          - name: vector 8/8
+            directory: packages/engine
+            command: bun test --timeout 30000 --only-failures --max-concurrency 4 --shard=8/8
           - name: sdk-next
             directory: packages/sdk-next
             command: bun run test
@@ -494,9 +516,13 @@ jobs:
       - name: Run package tests
         working-directory: ${{ matrix.directory }}
         env:
-          GITHUB_ACTIONS: "false"
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
-        run: ${{ matrix.command }}
+        # As in the test workflow: GitHub keeps its own GITHUB_ACTIONS whatever `env` says, so the command sets it, and the
+        # names that choose what this release builds are not the tests'.
+        run: >-
+          env -u VECTOR_CHANNEL -u VECTOR_PRODUCT_NAME -u VECTOR_PRACTICE_BUILD
+          -u RELEASE_TAG -u RELEASE_PRERELEASE -u RELEASE_DRY_RUN -u HELPER_ARTIFACT_SUFFIX
+          GITHUB_ACTIONS=false ${{ matrix.command }}
 
   build:
     name: Build smoke (${{ matrix.name }})
@@ -842,6 +868,19 @@ jobs:
       - build
       - computer-helper
       - windows-holder-build
+    # GitHub can be short of Macs for hours, and one unfinished Mac helper ends the whole helper workflow. A trial run
+    # then still makes the Windows installer: it restores the tested Windows helper, or stops there when there is none.
+    # A release needs every part.
+    if: >-
+      ${{ !cancelled() &&
+      needs.catalog.result == 'success' &&
+      needs.credentials.result == 'success' &&
+      needs.prepare.result == 'success' &&
+      needs.typecheck.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs['windows-holder-build'].result == 'success' &&
+      (needs['computer-helper'].result == 'success' || inputs.dry_run) }}
     runs-on: windows-2025
     timeout-minutes: 60
     outputs:
@@ -1121,6 +1160,7 @@ jobs:
   windows-arm64-helper:
     name: Verify the final ARM64 helper and actual packed Main pins
     needs: [prepare, windows]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.windows.result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 15
     permissions:

@@ -25,8 +25,9 @@ import { render } from "solid-js/web"
 import pkg from "../../package.json"
 import { t } from "./i18n"
 import { initializationData, initializationReady } from "./initialization"
+import { createStoreSync, readSurface, surfaceStorage } from "./surface"
 import { subscribeUpdater } from "./updater-state"
-import { resetZoom, setPinchZoomEnabled, webviewZoom, zoomIn, zoomOut } from "./webview-zoom"
+import { resetZoom, setPinchZoomEnabled, setWebviewZoom, webviewZoom, zoomIn, zoomOut } from "./webview-zoom"
 import { availableStartupServer, readyWslConnections } from "./wsl/connections"
 import { openPathApplication } from "../main/open-path"
 import { settingsFromWire } from "../main/computer-wire"
@@ -94,6 +95,11 @@ const updater = subscribeUpdater(window.api.updater.subscribe)
 
 const deepLinkEvent = "vector:deep-link"
 
+// The browser in its own window, or the chat over the page: the same app with everything else left out.
+const surface = readSurface(location.search)
+const syncStore = createStoreSync(!!surface)
+if (surface) document.documentElement.dataset.vxsSurface = surface.kind
+
 type DesktopWindowState = {
   id?: string
 }
@@ -133,6 +139,15 @@ function setLastActiveUrl(windowID: string, value: string) {
 
 function DesktopMemoryRouter(props: BaseRouterProps & { windowID: string }) {
   const history = createMemoryHistory()
+  if (surface) {
+    history.set({ value: surface.route, replace: true, scroll: false })
+    // This copy stays with its one session: a link to anywhere else opens in the window with the chat.
+    const set: typeof history.set = (next) => {
+      if (next.value.split(/[?#]/)[0] === surface.route) return history.set(next)
+      void window.api.browserWindow.showChat(next.value).catch(() => undefined)
+    }
+    return <MemoryRouter {...props} history={{ ...history, set }} />
+  }
   const initialUrl = getLastActiveUrl(props.windowID)
   if (initialUrl !== "/") history.set({ value: initialUrl, replace: true, scroll: false })
   onCleanup(history.listen((value) => setLastActiveUrl(props.windowID, value)))
@@ -186,7 +201,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     return (name = "default.dat") => {
       const cached = cache.get(name)
       if (cached) return cached
-      const api = createStorage(name)
+      const api = surface ? surfaceStorage(name, createStorage(name)) : createStorage(name)
       cache.set(name, api)
       return api
     }
@@ -205,6 +220,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     onEngineExited: (cb) => window.api.onEngineExited(cb),
     version: pkg.version,
     windowID: windowState.id,
+    surface: surface?.kind,
+    syncStore,
 
     async openDirectoryPickerDialog(opts) {
       return window.api.openDirectoryPicker({
@@ -277,6 +294,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     hosted: window.api.hosted,
     // The main process's answer says whether the alert went (remote-notify.ts); sendPhoneAlert reads it.
     phoneAlerts: window.api.phoneAlerts,
+    usageAlerts: window.api.usageAlerts,
     serverCredentials: window.api.serverCredentials,
 
     exportDebugLogs: () => window.api.exportDebugLogs(),
@@ -291,6 +309,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     deepLinksHandled: (urls) => window.api.deepLinksHandled(urls),
 
     notify: async (title, description, href, options) => {
+      // The main window says it once.
+      if (surface) return
       const focused = await window.api.getWindowFocused().catch(() => document.hasFocus())
       if (focused && !options?.force) return
 
@@ -327,6 +347,9 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     parseMarkdown: (markdown: string) => window.api.parseMarkdownCommand(markdown),
 
     webviewZoom,
+    setWebviewZoom,
+    // A second copy of the app is no main window and never sees through. Older preloads do not expose this API.
+    windowMaterial: surface ? undefined : window.api.windowMaterial,
 
     getPinchZoomEnabled: () => window.api.getPinchZoomEnabled(),
 
@@ -334,6 +357,11 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
     setUsageSharing: (enabled) => window.api.setUsageSharing(enabled),
 
+    browserProfile: {
+      remembers: () => window.api.browserData.sites().then((kept) => kept.remember),
+      setRemember: (remember) => window.api.browserData.remember(remember).then(() => {}),
+      clear: () => window.api.browserData.clear().then(() => {}),
+    },
     getBackgroundMode: () => window.api.getBackgroundMode(),
 
     setBackgroundMode: (mode) => window.api.setBackgroundMode(mode),
@@ -375,6 +403,7 @@ function desktopComputer(api: ElectronAPI["computer"]): NonNullable<Platform["co
     recheck: () => api.recheck(),
     inputSetup: (action) =>
       api.inputSetup ? api.inputSetup(action) : Promise.reject(new Error("Input setup is unavailable.")),
+    onSetupRequest: (cb) => api.onSetupRequest?.(cb) ?? (() => {}),
     openPane: (id) => api.openPane(id),
     reset: (id) => api.reset(id),
     apps: (query) => api.apps(query),
@@ -383,6 +412,7 @@ function desktopComputer(api: ElectronAPI["computer"]): NonNullable<Platform["co
     block: (app) => api.block(app),
     unblock: (key) => api.unblock(key),
     deleteScreenshots: () => api.deleteScreenshots(),
+    appearance: (skin) => (api.appearance ? api.appearance(skin) : Promise.resolve()),
   }
 }
 
@@ -396,7 +426,7 @@ let menuTrigger = null as null | ((id: string) => void)
 window.api.onMenuCommand((id) => {
   menuTrigger?.(id)
 })
-listenForDeepLinks()
+if (!surface) listenForDeepLinks()
 
 function LoadingSplash() {
   return (
@@ -429,6 +459,8 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
   )
 
   function handleClick(e: MouseEvent) {
+    // A citation, or a link its own screen has opened already.
+    if (e.defaultPrevented) return
     const link = (e.target as HTMLElement).closest("a.external-link") as HTMLAnchorElement | null
     if (link?.href) {
       e.preventDefault()
@@ -438,7 +470,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
 
   function Inner() {
     const cmd = useCommand()
-    menuTrigger = (id) => cmd.trigger(id)
+    menuTrigger = (id) => cmd.menu(id)
 
     const theme = useTheme()
 
@@ -517,6 +549,8 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
 
 render(() => {
   const [windowState] = createResource(async () => {
+    // A second copy is no main window, and the chat card would be told the id of the window it floats in.
+    if (surface) return { id: `surface-${surface.kind}` }
     const api = window.api as typeof window.api & {
       getWindowID?: () => Promise<string>
     }

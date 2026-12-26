@@ -922,6 +922,12 @@ describe("background shell commands", () => {
       yield* dead(pid, "disposing the instance must kill the command")
       const [after] = yield* store.forParent(root.id)
       expect(after).toMatchObject({ id: shell.id, status: "interrupted" })
+      // What the agent is told next: Vector itself stopped it, as the folder reloaded.
+      const [stopped] = yield* store.candidates(ctx.directory)
+      const text = ShellJobs.interrupted(stopped!)
+      expect(text).toContain("when it reloaded this folder (a settings change, or the end of a run)")
+      expect(text).toContain("Vector confirmed that the owned command process group stopped then.")
+      expect(text).not.toContain(`pid ${pid}`)
       yield* Effect.sleep("200 millis")
       expect(prompts).toEqual([])
     }),

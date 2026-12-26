@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js"
+import { createSignal, For, Show } from "solid-js"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { Icon } from "@vectordevai/ui/icon"
 import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
@@ -11,10 +11,16 @@ export function PromptWorkspaceSelector(props: {
   workspaces: string[]
   branch?: string
   onChange: (value: string) => void
+  onReset: (workspace: string) => void
+  onDelete: (workspace: string) => void
   onDone: () => void
 }) {
   const language = useLanguage()
   let pending: string | undefined
+  // Reset or Delete, run once the menu has closed.
+  let action: (() => void) | undefined
+  // The workspace whose Reset and Delete the list shows: a right click, or the keyboard's menu key, on its row.
+  const [managed, setManaged] = createSignal<string>()
   const selected = () => (props.value === props.projectRoot ? "main" : props.value)
   const icon = () => {
     if (selected() === "main") return "monitor"
@@ -26,8 +32,13 @@ export function PromptWorkspaceSelector(props: {
   }
   const onOpenChange = (open: boolean) => {
     if (open) return
+    setManaged(undefined)
     const value = pending
+    const run = action
     pending = undefined
+    action = undefined
+    // Its dialog takes the focus the composer would get.
+    if (run) return run()
     if (value) props.onChange(value)
     props.onDone()
   }
@@ -76,13 +87,29 @@ export function PromptWorkspaceSelector(props: {
                   <MenuV2.SubContent class="max-w-[200px]">
                     <For each={props.workspaces}>
                       {(workspace) => (
-                        <MenuV2.Item onSelect={() => select(workspace)}>
-                          <IconV2 name="workspace-isolated" />
-                          <span class="min-w-0 flex-1 truncate">{getFilename(workspace)}</span>
-                          <Show when={selected() === workspace}>
-                            <Icon name="check" size="small" class="shrink-0" />
+                        <>
+                          <MenuV2.Item
+                            onSelect={() => select(workspace)}
+                            onContextMenu={(event: MouseEvent) => {
+                              event.preventDefault()
+                              setManaged((current) => (current === workspace ? undefined : workspace))
+                            }}
+                          >
+                            <IconV2 name="workspace-isolated" />
+                            <span class="min-w-0 flex-1 truncate">{getFilename(workspace)}</span>
+                            <Show when={selected() === workspace}>
+                              <Icon name="check" size="small" class="shrink-0" />
+                            </Show>
+                          </MenuV2.Item>
+                          <Show when={managed() === workspace}>
+                            <MenuV2.Item onSelect={() => (action = () => props.onReset(workspace))}>
+                              {language.t("workspace.reset.title")}
+                            </MenuV2.Item>
+                            <MenuV2.Item onSelect={() => (action = () => props.onDelete(workspace))}>
+                              {language.t("workspace.delete.title")}
+                            </MenuV2.Item>
                           </Show>
-                        </MenuV2.Item>
+                        </>
                       )}
                     </For>
                   </MenuV2.SubContent>

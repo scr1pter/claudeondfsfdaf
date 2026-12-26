@@ -1,6 +1,7 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
+import { agentRows, showAgents } from "../utils/multiagent"
 import { expectSessionTitle } from "../utils/waits"
 
 const directory = "C:/Vector/SubagentNavigation"
@@ -52,7 +53,7 @@ for (const status of ["completed", "error"] as const) {
     await expect(chip).toHaveCount(1)
     await expect(chip).toContainText("3 agents")
     await chip.click()
-    const rows = page.locator("#vector-bg-tasks .vector-bg-tasks-row")
+    const rows = agentRows(page.getByRole("complementary", { name: "Background tasks", exact: true }))
     await expect(rows).toHaveCount(3)
     await expect(rows.nth(0)).toBeVisible()
     await expect(rows.nth(0)).toHaveAttribute("data-status", "done")
@@ -97,9 +98,7 @@ test("surfaces a blocked subagent alongside running siblings and opens its quest
   await panel.getByRole("button", { name: `Respond to ${taskDescription}`, exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/server/.+/session/${childID}$`))
   await expectSessionTitle(page, childTitle)
-  await expect(page.locator('[data-component="dock-prompt"][data-kind="question"]')).toContainText(
-    "Which module should I inspect?",
-  )
+  await expect(page.locator('[data-component="session-question-dock"]')).toContainText("Which module should I inspect?")
 })
 
 test("manages a background subagent without leaving the parent or replacing its draft", async ({ page }) => {
@@ -169,25 +168,45 @@ test("manages a background subagent without leaving the parent or replacing its 
   await composer.fill("Keep my existing draft")
   await page.getByRole("button", { name: /Background tasks, 1 running/ }).click()
   const panel = page.getByRole("complementary", { name: "Background tasks", exact: true })
+  await showAgents(panel.getByRole("article", { name: taskDescription }))
   await expect(panel.getByText("Reading navigation routes", { exact: false })).toBeVisible()
   await expect(panel.getByText("Subagent spend · $0.12", { exact: true })).toBeVisible()
   await panel.getByRole("button", { name: "Details", exact: true }).click()
   await expect(panel.getByText("Navigation findings are available.")).toBeVisible()
   await expect(panel.getByText("Owned paths: src/routes")).toBeVisible()
-  await panel.getByRole("button", { name: "Ask Vector about this", exact: true }).click()
+  // The second press of a double Enter was meant for the button: the message is the person's to finish. On a busy
+  // computer it comes before the page has drawn anything.
+  const question = panel.getByRole("button", { name: "Ask Vector about this", exact: true })
+  await question.focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Shift+Tab")
+  await expect(question).toBeFocused()
+  await question.evaluate((ask: HTMLElement) => {
+    ask.click()
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    )
+  })
+  await expect(composer).toBeFocused()
+  await page.waitForTimeout(300)
   await expect(composer).toContainText("Keep my existing draft")
   await expect(composer).toContainText(`task ${childID}`)
   await panel.getByRole("button", { name: "Talk to this subagent", exact: true }).click()
   await panel.getByLabel(`Message ${taskDescription}`, { exact: true }).fill("Check redirects too")
   await panel.getByRole("button", { name: "Close background tasks", exact: true }).click()
   await page.getByRole("button", { name: /Background tasks, 1 running/ }).click()
+  await showAgents(panel.getByRole("article", { name: taskDescription }))
   await panel.getByRole("button", { name: "Talk to this subagent", exact: true }).click()
   await expect(panel.getByLabel(`Message ${taskDescription}`, { exact: true })).toHaveValue("Check redirects too")
   await panel.getByRole("button", { name: "Send message", exact: true }).click()
   await expect(panel.getByText("Message queued for the next safe step.")).toBeVisible()
   expect(messages).toEqual([{ text: "Check redirects too", delivery: "steer" }])
   await expect(page).toHaveURL(new RegExp(`/session/${parentID}$`))
-  await page.screenshot({ path: test.info().outputPath("subagent-active-controls.png"), fullPage: true, animations: "disabled" })
+  await page.screenshot({
+    path: test.info().outputPath("subagent-active-controls.png"),
+    fullPage: true,
+    animations: "disabled",
+  })
   await panel.getByRole("button", { name: "Stop", exact: true }).click()
   await expect.poll(() => stops.length).toBe(1)
   expect(stops[0]).toMatchObject({ taskIDs: [childID], reason: "Stopped by the user" })

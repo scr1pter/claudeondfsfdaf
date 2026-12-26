@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Duration, Effect, Exit, Fiber, Scope, Stream } from "effect"
 import * as TestClock from "effect/testing/TestClock"
 import { Credential } from "@vectordevai/core/credential"
@@ -6,6 +6,7 @@ import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { Integration } from "@vectordevai/core/integration"
+import { ModelCatalog } from "@vectordevai/schema/model-catalog"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Integration.node, Credential.node, EventV2.node])))
@@ -218,6 +219,40 @@ describe("Integration", () => {
     }),
   )
 
+  it.effect("says what to do when a saved sign-in cannot be renewed, without repeating the provider's answer", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("fixture-oauth")
+      const methodID = Integration.MethodID.make("fixture-sign-in")
+      yield* integrations.transform((editor) =>
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Fixture OAuth" },
+          authorize: () => Effect.die("unexpected sign-in"),
+          refresh: () => Effect.fail(new Error("invalid_grant for synthetic-refresh")),
+        }),
+      )
+      yield* credentials.create({
+        integrationID,
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID,
+          access: "synthetic-access",
+          refresh: "synthetic-refresh",
+          expires: 0,
+        }),
+      })
+      const connection = yield* integrations.connection.active(integrationID)
+
+      const error = yield* integrations.connection.resolve(connection!).pipe(Effect.flip)
+
+      expect(error).toBeInstanceOf(Integration.AuthorizationError)
+      expect(error.message).toContain("sign in again")
+      expect(error.message).not.toContain("synthetic")
+    }),
+  )
+
   it.effect("keeps code attempts open when the code is missing and closes them on cancel", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
@@ -374,6 +409,42 @@ describe("Integration", () => {
           if (previous === undefined) delete process.env.INTEGRATION_TEST_ACME_KEY
           else process.env.INTEGRATION_TEST_ACME_KEY = previous
         }),
+    )
+  })
+
+  // Every other name is a key. A name the catalog adds that is neither has to be added to Integration.PLACE.
+  test("tells the keys apart from the places a provider lists beside them", async () => {
+    const shipped = await Bun.file(new URL("../../web/public/models/api.json", import.meta.url)).json()
+    const unknown = Object.entries(ModelCatalog.normalizePackages(shipped)).flatMap(([id, provider]) =>
+      provider.env.length < 2
+        ? []
+        : provider.env
+            .filter((name) => !Integration.PLACE.test(name) && !/(KEY|KEY_ID|TOKEN|TOKEN_BEDROCK|PAT)$/.test(name))
+            .map((name) => `${id}: ${name}`),
+    )
+    expect(unknown).toEqual([])
+    expect(
+      ["GEMINI_API_KEY", "NEON_AI_GATEWAY_TOKEN", "AWS_ACCESS_KEY_ID"].filter((name) => Integration.PLACE.test(name)),
+    ).toEqual([])
+  })
+
+  it.effect("takes the key of the environment before what says where the provider is", () => {
+    const integrationID = Integration.ID.make("azure")
+    const names = ["INTEGRATION_TEST_RESOURCE_NAME", "INTEGRATION_TEST_API_KEY"]
+    return Effect.acquireUseRelease(
+      Effect.sync(() => names.forEach((name) => (process.env[name] = "set"))),
+      () =>
+        Effect.gen(function* () {
+          const integrations = yield* Integration.Service
+          yield* integrations.transform((editor) =>
+            editor.method.update({ integrationID, method: { type: "env", names } }),
+          )
+          expect(yield* integrations.connection.active(integrationID)).toEqual({
+            type: "env",
+            name: "INTEGRATION_TEST_API_KEY",
+          })
+        }),
+      () => Effect.sync(() => names.forEach((name) => delete process.env[name])),
     )
   })
 })

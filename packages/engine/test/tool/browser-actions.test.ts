@@ -4,6 +4,7 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { ResearchOutbound } from "@vectordevai/core/research/outbound"
 import { ResearchProvenance } from "@vectordevai/core/research/provenance"
 import { ResearchStore } from "@vectordevai/core/research/store"
+import { Config } from "../../src/config/config"
 import { Permission } from "../../src/permission"
 import { Question } from "../../src/question"
 import { Session } from "@/session/session"
@@ -261,6 +262,54 @@ it.instance(
 )
 
 it.instance(
+  "a tab the user opened is told by its host until its site is allowed, also when a handoff fails",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const sessions = yield* Session.Service
+      const site = "https://mail.example.com"
+      const tabs = [
+        { id: "tab_1", url: LOGIN, title: "Sign in", active: true, loading: false },
+        { id: "tab_2", url: `${site}/salary/7`, title: "Your salary", active: false, loading: false, by: "user" },
+      ]
+      const mine = { ...FakeBridge.visible({ url: LOGIN, title: "Sign in" }), tabs }
+      const theirs = {
+        ...FakeBridge.visible({ url: `${site}/salary/7`, title: "Your salary" }),
+        tabs: tabs.map((tab) => ({ ...tab, active: tab.id === "tab_2" })),
+        ok: false,
+        error: `Browser Agent did not follow ${site}/salary/8.`,
+      }
+      yield* answer(CONTINUE)
+      const told = (rule: PermissionV1.Rule["action"]) =>
+        Effect.gen(function* () {
+          const session = yield* sessions.create({
+            title: rule,
+            permission: [{ permission: "browser_interact", pattern: site, action: rule }],
+          })
+          // The list, a handoff whose page does not open, and one the user continues whose page cannot be looked at.
+          bridge.answer((call) => (call.body.command === "listTabs" ? { ...mine, ok: true } : theirs))
+          yield* test.llm.tool("browser", { action: "list_tabs" })
+          yield* test.llm.tool("browser", { action: "handoff", url: LOGIN, reason: "Sign in." })
+          yield* test.llm.tool("browser", { action: "handoff", reason: "Sign in." })
+          yield* test.llm.text("Done.")
+          yield* send({ sessionID: session.id, agent: "build", text: "Look at my tabs." })
+          return yield* calls(session.id, "browser")
+        })
+
+      const asking = yield* told("ask")
+      expect(asking).toHaveLength(3)
+      expect(output(asking[0])).toContain("- tab_2 mail.example.com, opened by the user\n")
+      expect(output(asking[1])).toContain("Not done: Browser Agent did not follow https://mail.example.com.")
+      expect(output(asking[2])).toContain("Page: mail.example.com, opened by the user")
+      expect(JSON.stringify(asking)).not.toMatch(/salary/i)
+
+      const allowed = yield* told("allow")
+      for (const call of allowed) expect(output(call)).toContain("Your salary — https://mail.example.com/salary/7")
+    }),
+  90_000,
+)
+
+it.instance(
   "observe gives ref handles, a click by ref uses trusted input, and screenshots wait for a model that reads images",
   () =>
     Effect.gen(function* () {
@@ -357,6 +406,74 @@ it.instance(
       yield* test.llm.text("Done.")
       yield* send({ sessionID: session.id, agent: "research", text: "Carry on." })
       expect(output((yield* calls(session.id, "browser")).at(-1))).toBe(AFTER_HANDOFF)
+    }),
+  120_000,
+)
+
+it.instance(
+  "in Deep research a page handed over asks again once its sign-in was imported, and is not read where it is blocked",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const sessions = yield* Session.Service
+      const permission = yield* Permission.Service
+      const config = yield* Config.Service
+      const session = yield* sessions.create({
+        title: "Research",
+        permission: [{ permission: "research_read", pattern: "*", action: "allow" }],
+      })
+      const paywall = web.url("paywall", "/")
+      const browser = visible("about:blank")
+      // The desktop says whether what was allowed for the page still counts, and how often it was taken back.
+      const said = { approved: true, forgotten: 0 }
+      bridge.answer((call) => ({
+        ...(browser.handler(call) as object),
+        ...(call.body.command === "inspectDom" ? said : {}),
+      }))
+      const asked = yield* answer(CONTINUE)
+      const read = () =>
+        Effect.gen(function* () {
+          const before = { asks: asked.permissions.length, calls: bridge.calls().length }
+          yield* test.llm.tool("browser", { action: "read" })
+          yield* test.llm.text("Done.")
+          yield* send({ sessionID: session.id, agent: "research", text: "Carry on." })
+          return {
+            asks: asked.permissions.slice(before.asks).map((request) => [request.permission, ...request.patterns]),
+            sent: FakeBridge.sent(bridge, before.calls).map((body) => [body.command, body.expectForgotten]),
+          }
+        })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.tool("browser", { action: "handoff", url: paywall, reason: "The article is for subscribers." })
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: session.id, agent: "research", text: `Research heat pump supply prices: ${paywall}` })
+      expect(yield* read()).toEqual({
+        asks: [],
+        sent: [
+          ["inspectDom", undefined],
+          ["readPage", 0],
+        ],
+      })
+      Object.assign(said, { approved: false, forgotten: 1 })
+      const origin = new URL(paywall).origin
+      expect(yield* read()).toEqual({
+        asks: [["browser_interact", origin]],
+        sent: [
+          ["inspectDom", undefined],
+          ["readPage", 1],
+        ],
+      })
+      // Blocked in Settings since, whatever was approved before.
+      said.approved = true
+      const settings = (action: "deny" | "ask") =>
+        Effect.gen(function* () {
+          yield* config.updateGlobal({ permission: { browser_interact: { [origin]: action } } })
+          const rules = [{ permission: "browser_interact", pattern: origin, action }]
+          yield* permission.settle(rules, rules)
+        })
+      yield* Effect.addFinalizer(() => settings("ask").pipe(Effect.ignore))
+      yield* settings("deny")
+      expect(yield* read()).toEqual({ asks: [], sent: [["inspectDom", undefined]] })
+      expect(output((yield* calls(session.id, "browser")).at(-1))).not.toContain("nine percent")
     }),
   120_000,
 )

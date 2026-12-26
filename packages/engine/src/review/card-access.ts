@@ -74,10 +74,8 @@ export const privateRoutes = Effect.fn("ReviewCardAccess.privateRoutes")(functio
   config: ReviewConfig,
 ) {
   if (!models.length) return
-  const rule: ReviewRoutes.Policy = {
-    privacy: "zdr",
-    attested: structuredClone(config.privacy === "zdr" ? ReviewRoutes.policyOf(config).attested : []),
-  }
+  const rule: ReviewRoutes.Policy =
+    config.privacy === "zdr" ? structuredClone(ReviewRoutes.policyOf(config)) : { privacy: "zdr", attested: [] }
   const key = (policy: ReviewRoutes.Policy, route: ReviewRoutes.Decided) =>
     JSON.stringify([policy, route.key, route.decidedOn, route.decision])
   const approved = new Map<string, string>()

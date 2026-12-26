@@ -487,7 +487,8 @@ it.instance(
         agent: "build",
         model: auto,
         size: "thorough",
-        parts: [{ type: "text", text: "Rework the cache layer" }],
+        // Long enough for a summary to shorten it.
+        parts: [{ type: "text", text: `Rework the cache layer ${"and more ".repeat(2_500)}` }],
       })
       const messages = yield* sessions.messages({ sessionID: session.id })
       const marker = messages.find((message) => message.parts.some((part) => part.type === "compaction"))
@@ -911,7 +912,7 @@ free.instance(
 )
 
 free.instance(
-  "a compaction agent set to Codium Auto stops with Auto's notice and sends nothing while Auto cannot pick",
+  "a compaction agent set to Codium Auto writes the summary on the session's model while Auto cannot pick",
   () =>
     Effect.gen(function* () {
       const prompt = yield* SessionPrompt.Service
@@ -928,11 +929,11 @@ free.instance(
       answered.length = 0
       state.catalog = withoutAuto
       yield* compaction.create({ sessionID: session.id, agent: "build", model: elsewhere, auto: false })
-      const { errors } = yield* errorsDuring(session.id, prompt.loop({ sessionID: session.id }))
-      expect(errors.map((error) => ModelPlanStatus.failureAction(error))).toEqual(["unavailable"])
-      expect(JSON.stringify(errors[0])).toContain("Codium Auto is not available")
-      // No summary was requested, on Auto, on the session's own model or on any other.
-      expect(answered).toEqual([])
+      const { result, errors } = yield* errorsDuring(session.id, prompt.loop({ sessionID: session.id }))
+      expect(Exit.isSuccess(result)).toBe(true)
+      expect(errors).toEqual([])
+      // Nothing went to Auto or to another model than the conversation's own.
+      expect(answered).toEqual([{ agent: "compaction", ...elsewhere }])
     }),
   onAuto({ compaction: { model: autoSelector } }),
 )

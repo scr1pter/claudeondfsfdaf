@@ -227,6 +227,9 @@ function SessionView(props: { remote: PhoneRemote; computer: string; session: Se
     }),
   )
 
+  // Nothing here asks what zero data retention allows first, as the app's message box does: the computer lets a phone ask
+  // for no settings (remote-routes.ts), and this names no model. The engine checks the conversation's own before it
+  // answers, so a prompt it refuses is neither saved nor sent to a model, and stays in the box with the reason.
   const send = async () => {
     const prompt = text().trim()
     if (!prompt || sending()) return

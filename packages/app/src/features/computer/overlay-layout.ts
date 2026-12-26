@@ -12,7 +12,7 @@ export type Edge = "top" | "right" | "bottom" | "left"
 
 /** Glow strip thickness. */
 export const STRIP = 24
-export const BANNER = Object.freeze({ height: 40, gap: 8, min: 420, max: 640, share: 0.92 })
+export const BANNER = Object.freeze({ height: 40, gap: 8, min: 420, max: 640, share: 0.92, signature: 560 })
 /** Stepping aside: enter within 24 px of the banner, return after 3 steps clear of 48 px, or after 5 s. */
 export const ASIDE = Object.freeze({ enterPx: 24, leavePx: 48, clearSteps: 3, ms: 5000 })
 

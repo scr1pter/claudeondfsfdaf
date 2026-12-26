@@ -35,6 +35,46 @@ export const workspaceScenarios: Scenario[] = [
       }),
     ),
   http.protected
+    .post("/file/undo", "workspace.file.undo")
+    .mutating()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        check(ctx.directory !== undefined, "undoing a block needs an isolated Git workspace")
+        yield* ctx.file("undo.txt", "one\ntwo\nthree\n")
+        yield* git(ctx.directory, "add", "undo.txt")
+        yield* git(ctx.directory, "commit", "-m", "before")
+        yield* ctx.file("undo.txt", "ONE\ntwo\nTHREE\n")
+        return { directory: ctx.directory }
+      }),
+    )
+    .at((ctx) => ({
+      path: "/file/undo",
+      headers: ctx.headers(),
+      body: { file: "undo.txt", source: "git", block: { line: 1, before: "one\n", after: "ONE\n" } },
+    }))
+    .jsonEffect(200, (body, ctx) =>
+      Effect.gen(function* () {
+        object(body)
+        check(body.file === "undo.txt" && body.change === "block", "undo should name the file and what it changed")
+        check(typeof body.id === "string" && body.id.length > 0, "undo should return the id that puts the block back")
+        const content = yield* Effect.promise(() => Bun.file(path.join(ctx.state.directory, "undo.txt")).text())
+        check(content === "one\ntwo\nTHREE\n", "undo should put back its own block and no other")
+      }),
+    ),
+  http.protected
+    .post("/file/undo/restore", "workspace.file.undoRestore")
+    .mutating()
+    .at((ctx) => ({
+      path: "/file/undo/restore",
+      headers: ctx.headers(),
+      body: { id: "not-an-undo", file: "undo.txt" },
+    }))
+    .json(400, (body) => {
+      object(body)
+      object(body.data)
+      check(body.data.reason === "expired", "an unknown undo should be refused as gone")
+    }),
+  http.protected
     .post("/vcs/commit", "workspace.vcs.commit")
     .mutating()
     .seeded((ctx) =>

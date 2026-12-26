@@ -19,6 +19,7 @@ import { Database } from "@vectordevai/core/database/database"
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
+import { Billing } from "@vectordevai/schema/billing"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import type { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
@@ -759,6 +760,54 @@ const layer = Layer.effect(
           ),
         )
 
+    // Whether everything the request launched, at any depth, runs on Codium. A request that launched nothing yet goes by
+    // what the conversation launched before; else an earlier request's agents spend under that one's ceiling. A workflow
+    // run answers for the stages that have not started (`codium`, kept beside its progress). What says nothing, or cannot
+    // be read, may be on any account.
+    const codiumAlone = (conversationID: string, requestID: string) =>
+      db
+        .all<{ mine: number; agent: number; provider: string | null; role: string | null; codium: number | null }>(
+          sql`WITH RECURSIVE roots(id) AS (
+            SELECT id FROM session WHERE id = ${conversationID}
+            UNION
+            SELECT id FROM session
+            WHERE parent_id IS NULL
+              AND project_id = (SELECT project_id FROM session WHERE id = ${conversationID})
+              AND json_extract(metadata, '$.vector.kind') = 'parallel-agent'
+              AND json_extract(metadata, '$.vector.parentSessionId') = ${conversationID}
+          ),
+          tree(id, mine) AS (
+            SELECT id, json_extract(metadata, '$.subagent.requestID') IS ${requestID}
+            FROM session WHERE parent_id IN (SELECT id FROM roots)
+            UNION
+            SELECT child.id, tree.mine OR json_extract(child.metadata, '$.subagent.requestID') IS ${requestID}
+            FROM session AS child JOIN tree ON child.parent_id = tree.id
+          )
+          SELECT DISTINCT
+            tree.mine AS mine,
+            json_type(metadata, '$.subagent') IS NOT NULL AS agent,
+            json_extract(metadata, '$.subagent.model.providerID') AS provider,
+            json_extract(metadata, '$.subagent.workflow.role') AS role,
+            json_extract(metadata, '$.subagent.workflow.progress.codium') AS codium
+          FROM tree JOIN session ON session.id = tree.id`,
+        )
+        .pipe(
+          Effect.map((rows) => {
+            const launched = rows.filter((row) => row.mine)
+            return Billing.onlyCodium(
+              (launched.length > 0 ? launched : rows.filter((row) => row.agent)).map((row) => {
+                if (row.role === "run") return { model: row.codium ? Billing.CODIUM_PROVIDER_ID : undefined }
+                return { model: row.provider ?? undefined }
+              }),
+            )
+          }),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("TaskLimits.status: reading the request's models failed", { cause }).pipe(
+              Effect.as(false),
+            ),
+          ),
+        )
+
     // Runs `f` on the pool with the request counted from the database first, once per key while it is kept. When the
     // count cannot be read, `f` sees a request with nothing counted that is not kept, and `seeded` is false.
     const withSeed = <B>(
@@ -915,16 +964,15 @@ const layer = Layer.effect(
       const budget = snapshot?.budget ?? effective.budget
       const spentUsd = snapshot?.spentUsd ?? request.seed.spentUsd
       const limitUsd = budget.usd
+      const unknownSteps = snapshot?.unpricedSteps ?? request.seed.unpricedSteps
       const warn = limitUsd !== undefined && spentUsd >= limitUsd * (budget.warnAt ?? SpendGuard.WARN_AT)
+      const stopped = snapshot ? snapshot.stopped !== undefined : limitUsd !== undefined && spentUsd >= limitUsd
+      // Codium's usage is a share of the month: a ceiling in dollars says nothing while the request pays none.
+      if (spentUsd === 0 && unknownSteps === 0 && !stopped && (yield* codiumAlone(conversationID, requestID)))
+        return result
       return {
         ...result,
-        spend: {
-          spentUsd,
-          ...(limitUsd !== undefined && { limitUsd }),
-          unknownSteps: snapshot?.unpricedSteps ?? request.seed.unpricedSteps,
-          warned: warn,
-          stopped: snapshot ? snapshot.stopped !== undefined : limitUsd !== undefined && spentUsd >= limitUsd,
-        },
+        spend: { spentUsd, ...(limitUsd !== undefined && { limitUsd }), unknownSteps, warned: warn, stopped },
       }
     })
 

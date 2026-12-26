@@ -139,8 +139,8 @@ export type Status = {
    */
   purchased: { bought: boolean; state?: "available" | "low" | "used" }
   /**
-   * Too few credits are left for any Codium request, including a subscriber's monthly credits before they renew: the
-   * gateway serves a request only when the credits available cover the model's largest request, whatever its size.
+   * Too few credits are left for the largest request of even the cheapest model, including a subscriber's monthly
+   * credits before they renew. The gateway may still serve a shorter one.
    */
   empty: boolean
   /** Less than a tenth of this month's usage is left. */
@@ -644,6 +644,7 @@ export type Listing = {
   lab?: string
   role?: string
   manualOnly?: boolean
+  minPlan?: string
   locked?: { plan: string; name: string; previewUntil?: number }
   preview?: { until: number }
   auto?: unknown

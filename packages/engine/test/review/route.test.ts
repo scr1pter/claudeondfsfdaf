@@ -65,6 +65,13 @@ describe("ReviewRoutes.policyOf", () => {
     expect(ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: ["anthropic"] })).toEqual({
       privacy: "zdr",
       attested: ["anthropic"],
+      unpinned: true,
+    })
+    // Only an entry that names no project needs the exception for one.
+    const named = { id: "azure", operator: "Microsoft", project: "beta" }
+    expect(ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: [named] })).toEqual({
+      privacy: "zdr",
+      attested: [named],
     })
   })
 })
@@ -917,6 +924,7 @@ describe("ReviewRoutes.serverPolicy, known and adopt (SF-15)", () => {
     expect(ReviewRoutes.serverPolicy({ privacy: "zdr", zdrAttested: [{ id: "acme", operator: "acme" }] })).toEqual({
       privacy: "zdr",
       attested: [{ id: "acme", operator: "acme" }],
+      unpinned: true,
     })
     // No environment is read: the desktop reads none either.
     const previous = process.env.REVIEW_PRIVACY
@@ -1179,6 +1187,98 @@ describe("ReviewRoutes.sendBody", () => {
     ).toEqual({ refusal: "unchecked-request" })
   })
 
+  test("an OpenAI, Azure or Mantle request off this computer is held to OpenAI's own allowlists (ZDR-4)", () => {
+    for (const [npm, id, base, query] of [
+      ["@ai-sdk/openai", "openai", "https://api.openai.com/v1", ""],
+      ["@ai-sdk/azure", "azure", "https://acme.openai.azure.com/openai/v1", "?api-version=v1"],
+      ["@ai-sdk/amazon-bedrock/mantle", "amazon-bedrock", "https://bedrock-mantle.us-east-1.api.aws/openai/v1", ""],
+    ] as const) {
+      const route = {
+        kind: "attested-provider" as const,
+        npm,
+        modelID: "gpt-5.2",
+        attestations: [{ id, operator: "Operator", project: "acme" }],
+      }
+      const responses = { model: "gpt-5.2", input: [{ role: "user", content: "Hi" }], store: false }
+      const completions = { model: "gpt-5.2", messages: [{ role: "user", content: "Hi" }], store: false }
+      const sent = (body: object, path = "/responses") =>
+        send({ ...route, url: `${base}${path}${query}`, body: JSON.stringify(body) })
+      // Sent, with the shortest prompt cache the model has.
+      const kept = { prompt_cache_retention: "in_memory" }
+      expect(sent(responses)).toEqual({ body: JSON.stringify({ ...responses, ...kept }) })
+      expect(sent(completions, "/chat/completions")).toEqual({ body: JSON.stringify({ ...completions, ...kept }) })
+      for (const extra of [
+        { background: true },
+        { prompt: { id: "pmpt_1" } },
+        { metadata: { note: "x" } },
+        { invented: 1 },
+        { include: ["web_search_call.action.sources"] },
+      ]) {
+        expect(sent({ ...responses, ...extra }), `${npm} ${JSON.stringify(extra)}`).toEqual({
+          refusal: "unchecked-request",
+        })
+        expect(sent({ ...completions, ...extra }, "/chat/completions"), `${npm} ${JSON.stringify(extra)}`).toEqual({
+          refusal: "unchecked-request",
+        })
+      }
+      for (const tool of [
+        { type: "web_search" },
+        { type: "file_search", vector_store_ids: ["vs_1"] },
+        { type: "code_interpreter", container: { type: "auto" } },
+        { type: "mcp", server_label: "x", server_url: "https://example.invalid/mcp" },
+      ])
+        expect(sent({ ...responses, tools: [tool] }), `${npm} ${tool.type}`).toEqual({ refusal: "server-tool" })
+      for (const item of [
+        { role: "user", content: [{ type: "input_file", file_id: "file-1" }] },
+        { type: "item_reference", id: "msg_1" },
+      ])
+        expect(sent({ ...responses, input: [item] }), npm).toEqual({ refusal: "server-tool" })
+      expect(sent({ ...responses, previous_response_id: "resp_1" })).toEqual({ refusal: "provider-options" })
+      for (const path of ["/assistants", "/threads/runs", "/conversations", "/responses/resp_1/cancel", "/completions"])
+        expect(sent(responses, path), `${npm} ${path}`).toEqual({ refusal: "unchecked-request" })
+      // The model answers under its own name alone.
+      expect(sent({ ...responses, model: "gpt-5.2-other" })).toEqual({ refusal: "fallback-models" })
+    }
+    // Only Azure's version may follow the endpoint.
+    expect(
+      send({
+        kind: "attested-provider",
+        npm: "@ai-sdk/openai",
+        modelID: "gpt-5.2",
+        url: "https://api.openai.com/v1/responses?user=1",
+        body: JSON.stringify({ model: "gpt-5.2", input: [] }),
+      }),
+    ).toEqual({ refusal: "unchecked-request" })
+  })
+
+  test("an Anthropic or Google request off this computer carries only fields Vector sends (ZDR-4)", () => {
+    const anthropic = {
+      kind: "attested-provider" as const,
+      npm: "@ai-sdk/anthropic",
+      modelID: "claude",
+      url: "https://api.anthropic.com/v1/messages",
+    }
+    const messages = { model: "claude", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }
+    expect(send({ ...anthropic, body: JSON.stringify(messages) })).toEqual({ body: JSON.stringify(messages) })
+    expect(send({ ...anthropic, body: JSON.stringify({ ...messages, invented: 1 }) })).toEqual({
+      refusal: "unchecked-request",
+    })
+    const google = {
+      kind: "attested-provider" as const,
+      npm: "@ai-sdk/google",
+      modelID: "gemini",
+      url: "https://generativelanguage.googleapis.com/v1beta/models/gemini:streamGenerateContent?alt=sse",
+    }
+    const contents = { contents: [], generationConfig: {} }
+    expect(send({ ...google, body: JSON.stringify(contents) })).toEqual({ body: JSON.stringify(contents) })
+    expect(send({ ...google, body: JSON.stringify({ ...contents, invented: 1 }) })).toEqual({
+      refusal: "unchecked-request",
+    })
+    // A server on this computer keeps the rules it had.
+    const local = { kind: "loopback" as const, body: JSON.stringify({ ...messages, invented: 1 }) }
+    expect(send({ ...anthropic, ...local, url: "http://127.0.0.1:1234/v1/messages" })).toEqual({ body: local.body })
+  })
+
   test("a request to Google Vertex or Azure goes to the project its agreement names", () => {
     const vertex = {
       kind: "attested-provider" as const,
@@ -1241,6 +1341,20 @@ describe("ReviewRoutes.sendBody", () => {
     expect(
       send({ ...vertex, kind: "attested-host", url: pinned, hosts: ["us-central1-aiplatform.googleapis.com"] }),
     ).toEqual({ refusal: "account-unpinned" })
+    // A review's own list may name no account, as before one was checked; one that names another is still refused, also
+    // beside an entry that names none.
+    expect(send({ ...vertex, url: pinned, unpinned: true })).toEqual({ body: vertex.body })
+    expect(send({ ...azure, attestations: [{ id: "azure", operator: "Microsoft" }], unpinned: true })).toEqual(stored)
+    expect(
+      send({
+        ...azure,
+        attestations: [
+          { id: "azure", operator: "Microsoft" },
+          { ...resource, project: "gamma" },
+        ],
+        unpinned: true,
+      }),
+    ).toEqual({ refusal: "account-mismatch" })
     // On this computer nothing pins an account, as before.
     expect(
       send({ ...vertex, kind: "loopback", url: "http://127.0.0.1:1234/v1/publishers/google/models/x:generateContent" }),

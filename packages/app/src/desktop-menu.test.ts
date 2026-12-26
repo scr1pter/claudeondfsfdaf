@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
 import { DESKTOP_MENU } from "./desktop-menu"
+import { normalizeKeybind, type CommandDefinition } from "./signature/registry/commands"
 
 describe("desktop menu", () => {
   test("exports logs through the desktop command registry", () => {
@@ -22,6 +23,22 @@ describe("desktop menu", () => {
       command: "project.openGithub",
       accelerator: { macos: "Shift+Cmd+O" },
     })
+  })
+
+  test("in the new design the Mac's menu shows the keys Settings lists", async () => {
+    const files = await Array.fromAsync(new Bun.Glob("signature/commands/*.command.ts").scan({ cwd: import.meta.dir }))
+    const commands = (
+      await Promise.all(files.map((file) => import(path.join(import.meta.dir, file)) as Promise<{ default: unknown }>))
+    ).flatMap((file) => file.default as CommandDefinition | CommandDefinition[])
+    const items = DESKTOP_MENU.flatMap((menu) => menu.items ?? []).flatMap((item) => {
+      if (item.type !== "item" || !item.command) return []
+      const command = commands.find((def) => def.id === item.command || def.replaces === item.command)
+      const shown = item.signatureAccelerator?.macos ?? item.accelerator?.macos
+      if (!command?.keybind || !shown) return []
+      return [{ id: item.command, listed: normalizeKeybind(command.keybind)[0], shown: shown.replace("Cmd", "mod") }]
+    })
+    expect(items.map((item) => item.id)).toContain("session.new")
+    for (const item of items) expect(normalizeKeybind(item.shown), item.id).toEqual([item.listed])
   })
 
   test("Help reports and feedback use the public Vector support form", () => {

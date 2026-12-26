@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
+  answerCutOff,
+  answerText,
   applyExactReplacements,
   boundInlineCompletionContext,
   collectPatchFiles,
@@ -15,13 +17,39 @@ describe("Codespace AI", () => {
       { path: "src/app.ts", language: "typescript", prefix: "123456", suffix: "abcdef", cursorLine: 4 },
       { prefix: 4, suffix: 3 },
     )
-    expect(result.prefix).toBe("3456")
-    expect(result.suffix).toBe("abc")
+    expect(result?.prefix).toBe("3456")
+    expect(result?.suffix).toBe("abc")
+  })
+
+  test("gives autocomplete nothing of a file that holds secrets by its name", () => {
+    const sent = (path: string) =>
+      boundInlineCompletionContext({ path, language: "plaintext", prefix: "TOKEN=1", suffix: "", cursorLine: 1 })
+    for (const path of [".env", "apps/web/.env.local", "/repo/certs/server.pem", "server.key", ".ssh/config", "/home/me/.aws/credentials"])
+      expect([path, sent(path)]).toEqual([path, undefined])
+    for (const path of [".env.example", "src/env.ts", "notes.txt"]) expect(sent(path)?.prefix).toBe("TOKEN=1")
   })
 
   test("cleans fenced completions and rejects duplicated suffixes", () => {
     expect(sanitizeInlineCompletion("```ts\nreturn true\n```", "")).toBe("return true")
     expect(sanitizeInlineCompletion("return true", "return true\n}")).toBeUndefined()
+  })
+
+  test("reads an answer's words without the thinking around them", () => {
+    expect(
+      answerText([
+        { type: "step-start" },
+        { type: "reasoning", text: "The user wants a rename." },
+        { type: "text", text: "  const b = 1\n" },
+        { type: "step-finish" },
+      ]),
+    ).toBe("  const b = 1\n")
+    expect(answerText([{ type: "reasoning", text: "Only thinking" }])).toBe("")
+    expect(answerText(undefined)).toBe("")
+  })
+
+  test("knows an answer that was cut off, and takes one whose provider never says how it ended", () => {
+    expect(["length", "content-filter", "tool-calls", "error"].filter(answerCutOff)).toHaveLength(4)
+    expect(["stop", "end_turn", "unknown", undefined].filter(answerCutOff)).toEqual([])
   })
 
   test("applies only unambiguous exact replacements", () => {

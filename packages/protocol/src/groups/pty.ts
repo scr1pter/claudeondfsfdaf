@@ -69,7 +69,24 @@ export const PtyGroup = HttpApiGroup.make("server.pty")
         OpenApi.annotations({
           identifier: "v2.pty.update",
           summary: "Update PTY session",
-          description: "Update the title or viewport size of one PTY session.",
+          description: "Update the title or viewport size of one PTY session, or dismiss its failed command.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.get("pty.failure", "/api/pty/:ptyID/failure", {
+      params: { ptyID: Pty.ID },
+      query: LocationQuery,
+      success: Location.response(Pty.FailureOutput),
+      error: PtyNotFoundError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "v2.pty.failure",
+          summary: "Get a terminal's failed command",
+          description:
+            "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
         }),
       ),
   )

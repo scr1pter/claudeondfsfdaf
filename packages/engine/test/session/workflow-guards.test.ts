@@ -33,6 +33,7 @@ it.instance("workflow coordinators refuse direct execution and revert before cha
       prompt.admit(run.id),
       revert.revert({ sessionID: run.id, messageID: MessageID.ascending() }),
       revert.unrevert({ sessionID: run.id }),
+      revert.changed({ sessionID: run.id }),
     ]
     for (const action of actions) {
       const exit = yield* action.pipe(Effect.exit)

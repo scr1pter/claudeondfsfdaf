@@ -11,7 +11,9 @@ import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { LocalCommand } from "@vectordevai/core/local-mode/command"
-import { attachedMemory, links, type Asking } from "./instruction"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
+import { attachedMemory, links, loadedMemory, type Asking } from "./instruction"
+import { MessageV2 } from "./message-v2"
 import { SessionTaskSize } from "./task-size"
 
 // What the session runtime and the memory tool read from a conversation to use and to grow Vector's memory: the user's
@@ -20,7 +22,7 @@ import { SessionTaskSize } from "./task-size"
 // user then). All of it is read from the history, so it holds across restarts and is the same in every engine.
 
 /** Metadata key of the synthetic part that carries a request message's recalled memory. */
-export const RECALL = "vector.memory.recall"
+export const RECALL = MemoryWords.RECALL
 
 /**
  * Metadata key of a text part a slash command wrote: its template, an MCP server's prompt, a skill, or what its shell
@@ -33,9 +35,17 @@ export const COMMAND = "vector.command"
 export const PERSONAL = "vector.memory.personal"
 
 /** How a memory tool result stands in for a personal entry; each request fills the line in while that is allowed. */
-export function withheld(id: string) {
-  return `[${id}] (personal memory)`
-}
+export const withheld = MemoryWords.personal
+
+/**
+ * Metadata key of the repository's entries a tool result showed: `{ id, status, detail }[]`. The transcript keeps a
+ * placeholder for each, never its words, so that what is forgotten does not stay in the session. Each request fills in
+ * what the entry says by then. `status` is what it had when it was shown, `detail` whether its evidence came with it.
+ */
+export const ENTRIES = MemoryWords.ENTRIES
+
+/** How a tool result stands in for one of the repository's entries. */
+export { entry } from "./instruction"
 
 /**
  * Metadata key of the text part that marks an attachment for Vector to keep as a document: `{ mode, part }`, where
@@ -62,12 +72,19 @@ export const SKILL = "vector.memory.skill"
 /**
  * A client's part metadata without the keys only the engine writes. Recall, document knowledge, personal ids and learned
  * skill loads record what a request was given; a client's copy of them would skip recall for its request, or pass off
- * ids it was never shown as delivered (and so as verified citations).
+ * ids it was never shown as delivered (and so as verified citations). With the mark of a question asked again, a new
+ * question would not be listed when a public copy is made.
  */
 export function admitted(metadata: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(metadata).filter(
-      ([key]) => key !== RECALL && key !== KNOWLEDGE && key !== PERSONAL && key !== SKILL,
+      ([key]) =>
+        key !== RECALL &&
+        key !== KNOWLEDGE &&
+        key !== PERSONAL &&
+        key !== ENTRIES &&
+        key !== SKILL &&
+        key !== MessageV2.REPLAY,
     ),
   )
 }
@@ -332,7 +349,7 @@ export function knowledge(part: SessionV1.Part) {
 }
 
 // Tools whose output is written by Vector or by the user's own repository. Anything else (web fetch and search, the
-// browser, Vector Cloud logs, MCP servers, a subagent's report of its own work) brings in content from outside.
+// browser, MCP servers, a subagent's report of its own work) brings in content from outside.
 const LOCAL_TOOLS = new Set([
   "bash",
   "read",
@@ -349,15 +366,18 @@ const LOCAL_TOOLS = new Set([
   "lsp",
   "plan_enter",
   "plan_exit",
+  "plan_write",
+  "plan_step",
   "invalid",
   "StructuredOutput",
 ])
 
 const DELEGATION_TOOLS = new Set(["task", "workflow", "task_manage", "send_teammate_message"])
 
-// Tools whose output contains outside content: pages, search results, the screen, Vector Cloud's logs, and research
+// Tools whose output contains outside content: pages, search results, the screen, and research
 // (a research run reads the web by design, and its notes and reports quote pages; research_browser is the research
-// agents' own browser, and research is the build agent's way to start a run).
+// agents' own browser, and research is the build agent's way to start a run). Vector offers no vector_cloud tool, but an
+// older conversation can hold its results, which quote what a hosted app logged.
 const WEB_TOOLS = new Set([
   "webfetch",
   "websearch",
@@ -531,6 +551,29 @@ export function personal(part: SessionV1.Part) {
   return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === "string") : []
 }
 
+/** The repository's entries a tool result stands in for, or a file the user attached, whose memory came with it. */
+export function entries(part: SessionV1.Part) {
+  const read = part.type === "text" && part.synthetic ? part.metadata?.read : undefined
+  const loaded =
+    part.type === "tool" && part.tool === "read" && part.state.status === "completed"
+      ? part.state.metadata?.loaded
+      : read?.loaded
+  if (loaded !== undefined) return loadedMemory(loaded).map((id) => ({ id, status: "active", detail: false }))
+  if (part.type !== "tool" || part.state.status !== "completed") return []
+  const shown = part.state.metadata?.[ENTRIES]
+  return (Array.isArray(shown) ? (shown as unknown[]) : []).flatMap((item) =>
+    item && typeof item === "object" && "id" in item && typeof item.id === "string"
+      ? [
+          {
+            id: item.id,
+            status: "status" in item && typeof item.status === "string" ? item.status : "active",
+            detail: "detail" in item && item.detail === true,
+          },
+        ]
+      : [],
+  )
+}
+
 /** The files a message attached, as paths. */
 export function files(message: SessionV1.WithParts) {
   return message.parts.flatMap((part) => {
@@ -544,8 +587,8 @@ export function files(message: SessionV1.WithParts) {
 }
 
 /**
- * The memory a part recalled: every entry's id, and which of them are the user's personal memory. Personal lines are
- * not saved with the part, so each request fills them in again while personal memory is allowed.
+ * The memory a part recalled: every entry's id, and which of them are the user's personal memory. What the entries say
+ * is not saved with the part (sessions from before hold the repository's lines), so each request fills it in again.
  */
 export function recall(part: SessionV1.Part) {
   if (part.type !== "text" || !part.synthetic) return undefined
@@ -562,6 +605,17 @@ export function recall(part: SessionV1.Part) {
     /** How the owner reviews, for a Vectorscope reviewer: rendered as its own fenced block. */
     review: "review" in value && value.review === true,
   }
+}
+
+/** The kind of each repository entry recalled, which the timeline names: `- [m3k2a7] lesson (src): …` is a lesson. */
+export const kinds = MemoryWords.kinds
+
+/**
+ * The message without the memory recalled into it or written by the agent, for a request that must not repeat what may
+ * since be forgotten.
+ */
+export function withoutRecall(message: SessionV1.WithParts): SessionV1.WithParts {
+  return { ...message, parts: message.parts.filter((part) => !recall(part)).map(MemoryWords.leaving) }
 }
 
 /**
@@ -912,7 +966,7 @@ export function touched(messages: readonly SessionV1.WithParts[], file: string, 
  * Why memory learned in this conversation has to wait for the user: it read the web (with a web tool, a shell command
  * that is not a local one, a skill pulled from a skills URL, or a slash command whose snippets reached outside or whose
  * skill came from the web), holds
- * text from outside (an imported transcript, an issue or pull request), used the browser or Vector Cloud, ran an MCP
+ * text from outside (an imported transcript, an issue or pull request), used the browser, ran an MCP
  * tool or an MCP server's prompt, or took a subagent's report. Memory poisoning works by planting text the agent later
  * saves as its own, so once outside content is in the history, every write is held for review. A research session is
  * held as web throughout, and a subagent that read the web or ran an MCP tool passes that up: its parent is held as web

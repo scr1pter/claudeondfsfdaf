@@ -2,6 +2,7 @@ import path from "path"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Effect } from "effect"
 import { Agent } from "@/agent/agent"
+import { Plan } from "@vectordevai/core/session/plan"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -11,6 +12,7 @@ import { Session } from "./session"
 import PROMPT_PLAN from "./prompt/plan.txt"
 import BUILD_SWITCH from "./prompt/build-switch.txt"
 import PLAN_MODE from "./prompt/plan-mode.txt"
+import PLAN_WRITE from "./prompt/plan-write.txt"
 
 // Later messages of a planning stretch point back to the full reminder its first message carries, rather than repeating
 // it on every message of the history.
@@ -54,7 +56,9 @@ export const apply = Effect.fn("SessionReminders.apply")(function* (input: {
   const userMessage = input.messages.findLast((msg) => msg.info.role === "user")
   if (!userMessage) return input.messages
 
-  if (!flags.experimentalPlanMode) {
+  // Vector's Plan pane replaces the plan file and plan_exit of the experimental plan mode.
+  const pane = input.messages.some((message) => message.info.role === "user" && Plan.opOf(message.parts))
+  if (!flags.experimentalPlanMode || pane) {
     // Each user message gets the reminder for its own agent, worked out from the history before it, so every earlier
     // message renders the same on every request. Attaching it only to the latest one changed the previous message on
     // each turn and invalidated the provider's prompt cache from there on.
@@ -70,18 +74,27 @@ export const apply = Effect.fn("SessionReminders.apply")(function* (input: {
             : input.explore === false
               ? PROMPT_PLAN.replace("delegate explore agents", "delegate to specialists from the task tool's list")
               : PROMPT_PLAN
-          : agent === "build" && afterPlan
+          : afterPlan && (agent === "build" || Plan.opOf(message.parts) !== undefined)
             ? BUILD_SWITCH
             : undefined
-      if (!text) return
-      message.parts.push({
-        id: PartID.ascending(),
-        messageID: message.info.id,
-        sessionID: message.info.sessionID,
-        type: "text",
-        text,
-        synthetic: true,
-      })
+      // Read from the message's own marker, so it says the same on every request.
+      const texts = [text, Plan.opOf(message.parts)?.op === "request" ? PLAN_WRITE.trim() : undefined]
+      message.parts.push(
+        ...texts.flatMap((text) =>
+          text
+            ? [
+                {
+                  id: PartID.ascending(),
+                  messageID: message.info.id,
+                  sessionID: message.info.sessionID,
+                  type: "text" as const,
+                  text,
+                  synthetic: true,
+                },
+              ]
+            : [],
+        ),
+      )
     })
     return input.messages
   }

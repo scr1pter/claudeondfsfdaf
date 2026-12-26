@@ -1,33 +1,20 @@
-import { For, Show, createMemo, onCleanup, onMount } from "solid-js"
-import { createStore } from "solid-js/store"
+import { For, Show } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
-import { Hands } from "@vectordevai/schema/hands"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { SelectV2 } from "@vectordevai/ui/v2/select-v2"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { ComputerMainCopy } from "@/features/computer/main-copy"
-import { ComputerOnboarding } from "@/features/computer/onboarding-model"
 import { ComputerInputSetup } from "@/features/computer/input-setup"
-import { requestComposerPrompt } from "@/utils/composer-handoff"
-import { createComputerSettings, type AppResult } from "./computer-controller"
 import { ComputerSettings } from "./computer-model"
+import { PERMISSION_STATUS, useComputerSettings } from "./use-computer-settings"
 import "./settings-v2.css"
 
 // The Hands Settings page (section 1.5 K): the status pill, the Use switch, the permission rows from onboarding,
 // how it works, the stop shortcut, the app lists and screenshots. Controls a company sets are disabled and say so.
 // The page reads permissions on open, on window focus and on Check again, never on a timer (D6b.7).
 
-type Key = Parameters<ReturnType<typeof useLanguage>["t"]>[0]
-
-const PERMISSION_STATUS = {
-  granted: "computer.status.granted",
-  denied: "computer.status.denied",
-  unknown: "computer.status.unknown",
-  "reset-after-update": "computer.status.resetAfterUpdate",
-} as const satisfies Record<Computer.PermissionsView["rows"][number]["status"], Key>
 const MODES = [
   { id: "background", title: "computer.mode.background", description: "computer.mode.background.description" },
   { id: "foreground", title: "computer.mode.foreground", description: "computer.mode.foreground.description" },
@@ -39,67 +26,26 @@ const POINTERS = [
 
 export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform }) {
   const language = useLanguage()
-  const dialog = useDialog()
   const platform = usePlatform()
-  const controller = createComputerSettings(props.computer)
-  const [store, setStore] = createStore({
-    state: controller.state,
-    recording: false,
-    chord: undefined as "keys" | "reserved" | undefined,
-    confirming: false,
-    blocking: false,
-    query: "",
-    results: undefined as AppResult[] | undefined,
-  })
-  const ui = { mounted: true, timer: undefined as ReturnType<typeof setTimeout> | undefined }
-  onMount(() => {
-    const unsubscribe = controller.subscribe((state) => setStore("state", state))
-    void controller.start()
-    onCleanup(unsubscribe)
-  })
-  onCleanup(() => {
-    ui.mounted = false
-    clearTimeout(ui.timer)
-    controller.dispose()
-  })
-
-  const t = (key: Key, params?: Record<string, string | number>) => language.t(key, { name: Hands.NAME, ...params })
-  const settings = () => store.state.settings
-  const os = () => ComputerSettings.platformOf(store.state.backend)
-  const busy = () => store.state.loading || store.state.saving
-  const locked = (field: keyof Computer.ComputerPrefs) => {
-    const current = settings()
-    return !current || ComputerSettings.locked(field, current)
-  }
-  const pill = createMemo(() => ComputerSettings.status(store.state, props.computer.supported))
-  const effective = createMemo(() => {
-    const current = settings()
-    return current && ComputerSettings.effective(current)
-  })
-  const rows = createMemo(() => ComputerOnboarding.rowsFor(store.state.permissions, settings()?.prefs ?? {}))
-  const always = createMemo(() => ComputerSettings.alwaysRows(settings()?.always ?? []))
-  const company = createMemo(() => {
-    const current = settings()
-    return current && ComputerSettings.companyRows(current.policy)
-  })
-  const blocked = createMemo(() => {
-    const current = settings()
-    return current && ComputerSettings.blockedRows(current, store.state.status)
-  })
-  const retention = createMemo(() => ComputerSettings.retentionOptions(settings()?.policy.maxRetentionDays))
+  const page = useComputerSettings(props.computer)
+  const store = page.store
+  const setStore = page.setStore
+  const controller = page.controller
+  const t = page.t
+  const settings = page.settings
+  const os = page.os
+  const busy = page.busy
+  const locked = page.locked
+  const pill = page.pill
+  const effective = page.effective
+  const rows = page.rows
+  const always = page.always
+  const company = page.company
+  const blocked = page.blocked
+  const retention = page.retention
+  const date = page.date
   let retentionControl: HTMLDivElement | undefined
-  const date = (at: number) => new Intl.DateTimeFormat(language.intl(), { dateStyle: "medium" }).format(at)
 
-  const use = async (next: boolean) => {
-    if (!next) return void controller.setPrefs({ enabled: false })
-    // Only onboarding's Finish turns Hands on (D6a.1). It replaces the Settings dialog, as every dialog.show does.
-    const { showComputerOnboarding } = await import("@/features/computer/onboarding")
-    if (!ui.mounted) return
-    showComputerOnboarding(dialog, {
-      computer: props.computer,
-      onTry: (text) => requestComposerPrompt({ text, send: false, mention: "computer" }),
-    })
-  }
   // A native radio checks itself when clicked. A refused save publishes no settings, so nothing would uncheck the
   // choice that was not saved: once the save settles, the whole group shows what main holds again.
   const choose = (input: HTMLInputElement, patch: Partial<Computer.ComputerPrefs>, saved: () => string | undefined) =>
@@ -109,36 +55,6 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
         ?.querySelectorAll("input")
         .forEach((radio) => (radio.checked = radio.value === saved())),
     )
-  const record = (event: KeyboardEvent) => {
-    event.preventDefault()
-    event.stopPropagation()
-    const result = ComputerSettings.recordChord(event, os())
-    if (result.type === "pending") return
-    if (result.type === "cancel") return setStore({ recording: false, chord: undefined })
-    if (result.type === "invalid") return setStore("chord", result.reason)
-    setStore({ recording: false, chord: undefined })
-    if (result.accelerator !== settings()?.prefs.stopChord) void controller.setPrefs({ stopChord: result.accelerator })
-  }
-  const search = (query: string) => {
-    setStore("query", query)
-    clearTimeout(ui.timer)
-    controller.cancelSearch()
-    if (!query.trim()) return setStore("results", undefined)
-    ui.timer = setTimeout(() => {
-      void controller.searchApps(query.trim()).then((results) => {
-        if (results && ui.mounted) setStore("results", results)
-      })
-    }, 150)
-  }
-  const closeSearch = () => {
-    clearTimeout(ui.timer)
-    controller.cancelSearch()
-    setStore({ blocking: false, query: "", results: undefined })
-  }
-  const remove = () => {
-    setStore("confirming", false)
-    void controller.deleteScreenshots()
-  }
   const managed = (field: keyof Computer.ComputerPrefs) => (
     <Show when={settings() && locked(field)}>
       <p data-slot="computer-locked">{t("computer.settings.managed")}</p>
@@ -201,7 +117,7 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                 <Switch
                   checked={current().prefs.enabled === true && current().policy.enabled === true}
                   disabled={busy() || locked("enabled") || locked("consentedAt")}
-                  onChange={(next) => void use(next)}
+                  onChange={(next) => void page.use(next)}
                   hideLabel
                 >
                   {t("computer.settings.use")}
@@ -393,6 +309,23 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                     </Switch>
                   </div>
                 </div>
+                <div class="settings-v2-row-modern" data-row="training">
+                  <div class="settings-v2-row-copy">
+                    <div class="settings-v2-row-title">{t("computer.settings.training")}</div>
+                    <div class="settings-v2-row-description">{t("computer.settings.training.description")}</div>
+                    {managed("training")}
+                  </div>
+                  <div class="settings-v2-row-control settings-v2-row-control--compact">
+                    <Switch
+                      checked={current().prefs.training !== true}
+                      disabled={busy() || locked("training")}
+                      onChange={(next) => void controller.setPrefs({ training: !next })}
+                      hideLabel
+                    >
+                      {t("computer.settings.training")}
+                    </Switch>
+                  </div>
+                </div>
                 <div class="settings-v2-row-modern" data-row="stop">
                   <div class="settings-v2-row-copy">
                     <div class="settings-v2-row-title">{t("computer.settings.stop")}</div>
@@ -412,7 +345,7 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                           // A listener on the input itself, not Solid's document-level delegation, so stopping the
                           // event keeps it from the dialog's own Escape handling (the dialog stack skips it by the
                           // data attribute above).
-                          element.addEventListener("keydown", record)
+                          element.addEventListener("keydown", page.record)
                           queueMicrotask(() => element.focus())
                         }}
                         onBlur={() => setStore({ recording: false, chord: undefined })}
@@ -653,9 +586,9 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                             placeholder={t("computer.settings.blocked.search")}
                             value={store.query}
                             ref={(element) => queueMicrotask(() => element.focus())}
-                            onInput={(event) => search(event.currentTarget.value)}
+                            onInput={(event) => page.search(event.currentTarget.value)}
                           />
-                          <ButtonV2 size="small" variant="ghost" onClick={closeSearch}>
+                          <ButtonV2 size="small" variant="ghost" onClick={page.closeSearch}>
                             {t("common.cancel")}
                           </ButtonV2>
                         </div>
@@ -677,7 +610,7 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                                         variant="outline"
                                         disabled={busy()}
                                         aria-label={`${t("computer.action.block")} ${app.name}`}
-                                        onClick={() => void controller.block(app).then((done) => done && closeSearch())}
+                                        onClick={() => void controller.block(app).then((done) => done && page.closeSearch())}
                                       >
                                         {t("computer.action.block")}
                                       </ButtonV2>
@@ -752,7 +685,7 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                       <ButtonV2 size="small" variant="ghost" onClick={() => setStore("confirming", false)}>
                         {language.t("common.cancel")}
                       </ButtonV2>
-                      <ButtonV2 size="small" variant="danger" disabled={store.state.deleting} onClick={remove}>
+                      <ButtonV2 size="small" variant="danger" disabled={store.state.deleting} onClick={page.remove}>
                         {language.t("common.delete")}
                       </ButtonV2>
                     </div>

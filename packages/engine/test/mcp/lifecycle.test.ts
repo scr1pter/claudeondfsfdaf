@@ -1,6 +1,6 @@
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { expect, mock, beforeEach } from "bun:test"
+import { afterAll, expect, mock, beforeEach } from "bun:test"
 import {
   ListRootsRequestSchema,
   PromptListChangedNotificationSchema,
@@ -10,6 +10,7 @@ import {
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Effect, Exit, Fiber } from "effect"
 import type { MCP as MCPNS } from "../../src/mcp/index"
+import { restoreMcpSdk } from "../fixture/mcp-sdk"
 import { testEffect } from "../lib/effect"
 import { TestInstance } from "../fixture/fixture"
 import { Global } from "@vectordevai/core/global"
@@ -286,6 +287,8 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
     }
   },
 }))
+
+afterAll(restoreMcpSdk)
 
 beforeEach(() => {
   clientStates.clear()

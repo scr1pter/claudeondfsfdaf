@@ -5,6 +5,8 @@ import { Tag } from "@vectordevai/ui/v2/badge-v2"
 import { KeybindV2 } from "@vectordevai/ui/v2/keybind-v2"
 import { getDirectory, getFilename } from "@vectordevai/core/util/path"
 import type { ComputerMention } from "@/features/computer/mention"
+import { SignaturePromptPopover } from "@/signature/composer/popover"
+import { useSignature } from "@/signature/flag"
 
 export type AtOption =
   | ComputerMention.FeatureOption
@@ -20,7 +22,13 @@ export type AtOption =
       mime?: string
     }
   | { type: "reference"; name: string; path: string; display: string; description: string }
-  | { type: "file"; path: string; display: string; recent?: boolean }
+  | {
+      type: "file"
+      path: string
+      display: string
+      recent?: boolean
+      /** Found for the letters before. */ earlier?: boolean
+    }
 
 /** The palette command behind `/workflow`, registered by the session page (use-session-commands.tsx). */
 export const WORKFLOW_COMMAND = "workflow.open"
@@ -35,7 +43,9 @@ export interface SlashCommand {
   source?: "command" | "mcp" | "skill"
 }
 
-type PromptPopoverProps = {
+export type PromptPopoverProps = {
+  /** The list's id, for the editor's `aria-controls`. */
+  id?: string
   popover: "at" | "slash" | null
   setSlashPopoverRef: (el: HTMLDivElement) => void
   atFlat: AtOption[]
@@ -71,7 +81,17 @@ function VectorSubagentMark() {
   )
 }
 
+/** The "/" and "@" lists above the composer. Under the Signature shell signature/composer/popover.tsx draws them. */
 export const PromptPopover: Component<PromptPopoverProps> = (props) => {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<LegacyPopover {...props} />}>
+      <SignaturePromptPopover {...props} />
+    </Show>
+  )
+}
+
+const LegacyPopover: Component<PromptPopoverProps> = (props) => {
   return (
     <Show when={props.popover}>
       <div

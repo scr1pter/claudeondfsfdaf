@@ -119,10 +119,17 @@ export function createSessionComposerController(options?: { closeMs?: number | (
         })
     }
 
+    // Answered already: the engine's word that the question is settled is on its way.
+    if (store.accepted === perm.id) return
     setStore("responding", perm.id)
     sdk()
       .client.permission.respond({ sessionID: perm.sessionID, permissionID: perm.id, response })
+      .then(() => {
+        if (permissionRequest()?.id === perm.id) setStore("accepted", perm.id)
+      })
       .catch((err: unknown) => {
+        // Another window, a phone or Stop answered it first, and that answer counts.
+        if (isStatus(err, 404)) return void showToast({ title: language.t("session.permission.answered") })
         const description = err instanceof Error ? err.message : String(err)
         showToast({ title: language.t("common.requestFailed"), description })
       })
@@ -243,3 +250,9 @@ export function createSessionComposerController(options?: { closeMs?: number | (
 }
 
 export type SessionComposerController = ReturnType<typeof createSessionComposerController>
+
+/** Whether the engine answered a call with this status (the SDK keeps it in the error's cause). */
+function isStatus(error: unknown, status: number) {
+  if (!(error instanceof Error) || typeof error.cause !== "object" || error.cause === null) return false
+  return "status" in error.cause && error.cause.status === status
+}

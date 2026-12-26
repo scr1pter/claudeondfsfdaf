@@ -1,0 +1,1024 @@
+/*
+ * Sidebar tree, rail and the hidden sidebar's chrome (U09): the scroller with Pinned and the host groups, project and
+ * session rows, child connectors, "Show N more"; the collapsed rail; Show sidebar, Back and Forward at the window's
+ * top left. FRAME 3.5-3.8, 3.10-3.12; values are the boards' (More 190-298, Chat 215-300 and 348-388). Every selector
+ * starts with html[data-shell="signature"]; px and --vxs-* only.
+ */
+
+/* The legacy sheets set geometricPrecision on every element, which lifts text a pixel against the boards. */
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"] *,
+html[data-shell="signature"] [data-vxs-sidebar][data-mode="rail"] *,
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] *,
+html[data-shell="signature"] [data-vxs="dialog"].vxs-sidebar-dialog,
+html[data-shell="signature"] [data-vxs="dialog"].vxs-sidebar-dialog * {
+  text-rendering: auto;
+}
+
+/* Scroller (FRAME 3.5): Chat's fades, 12 px at the bottom and 12 px at the top once it has scrolled. */
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"] {
+  overflow-x: hidden;
+  padding-bottom: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vxs-connector) transparent;
+  mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 12px), transparent 100%);
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-scrolled] {
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+/* Pinned (FRAME 3.6) and host groups (3.7). */
+html[data-shell="signature"] [data-vxs-part="tree-pinned"],
+html[data-shell="signature"] [data-vxs-part="tree-host"] {
+  padding-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-host"] ~ [data-vxs-part="tree-host"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-heading"] {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 18px;
+  font: var(--vxs-type-section);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-host-head"] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin: 0 8px;
+}
+
+/* Every button in the tree: no border, no fill at rest, the boards' hover and pressed fills. */
+html[data-shell="signature"] [data-component^="vxs-tree-"] {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--vxs-font-ui);
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component^="vxs-tree-"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component^="vxs-tree-"]:active,
+html[data-shell="signature"] [data-component^="vxs-tree-"][aria-haspopup][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] [data-slot="glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] [data-slot="name"] {
+  font: var(--vxs-type-section);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] [data-slot="switch"] {
+  display: grid;
+  place-items: center;
+  margin-left: -4px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-dot"] {
+  flex: none;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-dot"][data-offline] {
+  border: 1.5px solid var(--vxs-text-3);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] [data-vxs-part="tree-dot"] {
+  margin-left: -2px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] [data-slot="offline"] {
+  font: var(--vxs-type-meta);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-host"] [data-slot="spacer"] {
+  flex: 1;
+}
+
+/* A collapsed host's counts (Chat 228): what needs you, then what is in motion. */
+html[data-shell="signature"] [data-vxs-part="tree-counts"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-needs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-needs"] [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+
+/*
+ * "View": drawn while the host row is hovered, holds the focus or has its menu open. At rest it is out of the row's
+ * flow and unseen, not `display: none` as on the board: its menu hands the focus back to it when it closes, and an
+ * element that is not rendered cannot take it.
+ */
+html[data-shell="signature"] [data-component="vxs-tree-view"] {
+  position: absolute;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-host-head"]:hover [data-component="vxs-tree-view"],
+html[data-shell="signature"] [data-vxs-part="tree-host-head"]:has(:focus-visible) [data-component="vxs-tree-view"],
+html[data-shell="signature"] [data-component="vxs-tree-view"][aria-expanded="true"] {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-view"]:hover {
+  color: var(--vxs-text);
+}
+
+/* The 24 px icon buttons: host "+", and a row's hover actions. */
+html[data-shell="signature"] [data-component="vxs-tree-action"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-note"] {
+  padding: 4px 18px 0 40px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+/* A repository without sessions (Onboarding 183): under its name. */
+html[data-shell="signature"] [data-vxs-part="tree-none"] {
+  padding: 2px 18px 0 42px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+/* Project row. */
+html[data-shell="signature"] [data-vxs-part="tree-project"],
+html[data-shell="signature"] [data-vxs-part="tree-label"] {
+  position: relative;
+  padding: 4px 8px 0;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="chevron"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="turn"] {
+  display: grid;
+  place-items: center;
+  transition: transform var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"][aria-expanded="false"] [data-slot="turn"] {
+  transform: rotate(-90deg);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="name"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="branch"] {
+  flex: none;
+  margin-left: -2px;
+  font: var(--vxs-type-mono-chip);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="spacer"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="meta"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="meta"] [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+
+/*
+ * A repository that is dragged (Sidebar board, "Dragging"): the row is lifted 6 px to the right over the list, its place
+ * stays open, and a line with a node shows where it goes.
+ */
+html[data-shell="signature"] [data-vxs-part="tree-host"] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] {
+  z-index: 2;
+  padding-right: 2px;
+  padding-left: 14px;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] [data-component="vxs-tree-project"] {
+  background: color-mix(in srgb, var(--vxs-raised) 96%, transparent);
+  box-shadow:
+    0 0 0 1px var(--vxs-hairline-strong),
+    0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] [data-vxs-part="tree-actions"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-drop"] {
+  position: absolute;
+  z-index: 1;
+  right: 12px;
+  left: 12px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--vxs-accent);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-drop"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--vxs-accent);
+}
+
+/* Says where a repository went to screen readers only. */
+html[data-shell="signature"] [data-vxs-part="tree-moved"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Hover actions take the meta's place: on a project (right 12, top 8) and on a session row (right 12, top 4). */
+html[data-shell="signature"] [data-vxs-part="tree-actions"] {
+  position: absolute;
+  z-index: 2;
+  top: 4px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  /* Not display: none, so the "More" button can take the focus back when its menu closes. */
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"] [data-vxs-part="tree-actions"] {
+  top: 8px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-vxs-part="tree-row"]
+  [data-vxs-part="tree-actions"] {
+  top: 2px;
+}
+
+/* The keyboard brings them too. A press with the mouse leaves the focus on its row, which then shows its time again. */
+html[data-shell="signature"] [data-vxs-part="tree-project"]:hover [data-vxs-part="tree-actions"],
+html[data-shell="signature"] [data-vxs-part="tree-project"]:has(:focus-visible) [data-vxs-part="tree-actions"],
+html[data-shell="signature"] [data-vxs-part="tree-row"]:hover [data-vxs-part="tree-actions"],
+html[data-shell="signature"] [data-vxs-part="tree-row"]:has(:focus-visible) [data-vxs-part="tree-actions"],
+html[data-shell="signature"] [data-vxs-part="tree-actions"][data-open] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"]:hover [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-project"]:has(:focus-visible) [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-open] [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:hover [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:has(:focus-visible) [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-open] [data-slot="meta"] {
+  visibility: hidden;
+}
+
+/* A dragged repository keeps its count (Sidebar board). */
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] [data-slot="meta"] {
+  visibility: visible;
+}
+
+/* Label group ("Morning queue"). */
+html[data-shell="signature"] [data-vxs-part="tree-label"] [data-slot="row"] {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  font: var(--vxs-type-section);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-label"] [data-slot="name"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-label"] [data-slot="count"] {
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Session row (FRAME 3.8). The Live strip draws its rows with it on insets of its own (sidebar.css). */
+html[data-shell="signature"] [data-vxs-part="tree-row"] {
+  position: relative;
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: var(--vxs-type-row-comfortable);
+  color: var(--vxs-text-row);
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-level="1"] {
+  padding-left: 28px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-lines="2"] {
+  min-height: 48px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-component="vxs-tree-row"] {
+  min-height: 28px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  font: var(--vxs-type-row);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-component="vxs-tree-row"][data-lines="2"] {
+  min-height: 44px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="comfortable"]
+  [data-component="vxs-tree-row"] {
+  min-height: 36px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="comfortable"]
+  [data-component="vxs-tree-row"][data-lines="2"] {
+  min-height: 56px;
+}
+
+/* Larger click targets: the one line of a 42 px row stands in its middle. */
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-component="vxs-tree-row"]:not([data-lines="2"], [data-level="1"]) {
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-emphasis] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-archived] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][aria-current="page"],
+html[data-shell="signature"] [data-component="vxs-tree-row"][aria-current="page"]:hover {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 1lh;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-state="running"] [data-slot="glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-state="needs"] [data-slot="glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-state="failed"] [data-slot="glyph"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-state="ready"] [data-slot="glyph"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="body"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="line1"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 1lh;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="title"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="meta"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"][aria-current="page"] [data-slot="meta"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="diff"] {
+  display: inline-flex;
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="add"] {
+  color: var(--vxs-diff-add);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="del"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="unread"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-row"] [data-slot="line2"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"] [data-vxs-orbit],
+html[data-shell="signature"] [data-vxs-rail-tile] [data-vxs-orbit] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+/* Child connectors: the trunk, the elbow and the node. */
+html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="trunk"] {
+  position: absolute;
+  left: 25px;
+  width: 1px;
+  background: var(--vxs-connector);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="elbow"] {
+  position: absolute;
+  top: 10px;
+  left: 25px;
+  box-sizing: border-box;
+  width: 7px;
+  height: 6.5px;
+  border-bottom: 1px solid var(--vxs-connector);
+  border-left: 1px solid var(--vxs-connector);
+  border-bottom-left-radius: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"] [data-slot="node"] {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 31px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--vxs-connector);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-state="running"] [data-slot="node"] {
+  background: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-state="needs"] [data-slot="node"] {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-state="failed"] [data-slot="node"] {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-state="ready"] [data-slot="node"] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-state="queued"] [data-slot="node"] {
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-row"][data-selected] [data-slot="node"] {
+  background: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="compact"] [data-slot="elbow"] {
+  top: 8px;
+}
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="compact"] [data-slot="node"] {
+  top: 12px;
+}
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="comfortable"] [data-slot="elbow"] {
+  top: 12px;
+}
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="comfortable"] [data-slot="node"] {
+  top: 16px;
+}
+
+/* "Show N more". */
+html[data-shell="signature"] [data-vxs-part="tree-more"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tree-more"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 34px;
+  border-radius: 8px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+/* Sidebar menus (FRAME 3.10): the Hosts rows' counts, the offline word, the legend. */
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-host"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-host"] [data-slot="name"] {
+  flex: none;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-host"] [data-slot="offline"] {
+  font: var(--vxs-type-meta);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-counts"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-count"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-count"] [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"]
+  [data-vxs-sidebar-menu]
+  [data-vxs-part="menu-count"][data-kind="needs"]
+  [data-slot="mark"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend] {
+  display: grid;
+  place-items: center;
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="running"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="needs"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="failed"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="ready"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="queued"],
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="stopped"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="paused"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-legend="unread"] [data-slot="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text);
+}
+
+/* Edit repository (More 904-926): two fields and their labels. */
+html[data-shell="signature"] .vxs-sidebar-dialog [data-vxs="dialog-body"] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* The board draws the footer's line inside its 52 px, where the recipe adds a border above them. */
+html[data-shell="signature"] .vxs-sidebar-dialog [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-sidebar-dialog label {
+  display: block;
+  margin: 0 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  outline: none;
+}
+
+/* One line of it is as tall as the field above. */
+html[data-shell="signature"] .vxs-sidebar-dialog textarea {
+  height: auto;
+  padding: 4px 10px;
+  resize: none;
+}
+
+html[data-shell="signature"] .vxs-sidebar-dialog [data-mono] {
+  font: 400 12px/18px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea)::placeholder {
+  color: var(--vxs-text-3);
+}
+
+/* The focus changes the border only, as in the text field recipe (More board); in high contrast the ring stays. */
+html[data-shell="signature"] .vxs-sidebar-dialog :is(input, textarea):focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    .vxs-sidebar-dialog
+    :is(input, textarea):focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] .vxs-sidebar-dialog [data-slot="help"] {
+  margin: 6px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+/* Collapsed rail (FRAME 3.12). */
+html[data-shell="signature"] [data-vxs-rail-button],
+html[data-shell="signature"] [data-vxs-rail-tile] {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vxs-icon);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-rail-button]:hover,
+html[data-shell="signature"] [data-vxs-rail-tile]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+/* The Live button keeps its plain fill while its popover is open, as the board draws it (Chat 353). */
+html[data-shell="signature"] [data-vxs-rail-button]:active,
+html[data-shell="signature"] [data-vxs-rail-tile]:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-rail-tile][aria-current="page"],
+html[data-shell="signature"] [data-vxs-rail-tile][aria-current="page"]:hover {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+
+/* An update that waits: the colour of the open sidebar's Update. */
+html[data-shell="signature"] [data-vxs-rail-button][data-rail="update"] {
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-rail-button][data-rail="settings"] {
+  margin: 2px 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-rail-button] [data-slot="badge"] {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-rail-button] [data-slot="badge-mark"] {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--vxs-needs);
+  box-shadow: 0 0 0 1.5px var(--vxs-sidebar);
+  transform: rotate(45deg);
+}
+
+html[data-shell="signature"] [data-vxs-rail-button] [data-slot="badge-count"] {
+  position: relative;
+  font: 700 8px/8px var(--vxs-font-ui);
+  color: var(--vxs-main);
+}
+
+html[data-shell="signature"] [data-vxs-rail-button] [data-slot="avatar"] {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--vxs-avatar);
+  color: var(--vxs-avatar-text);
+  font: 500 11px/14px var(--vxs-font-ui);
+  object-fit: cover;
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-rule"] {
+  flex: none;
+  width: 20px;
+  height: 1px;
+  margin: 8px 0;
+  background: var(--vxs-hairline);
+}
+
+/*
+ * The tiles give way and scroll, with the fades of the open sidebar; the buttons above and below them keep their size.
+ * The 4 px at the top are for the focus ring of the first tile.
+ */
+html[data-shell="signature"]
+  [data-vxs-sidebar][data-mode="rail"]
+  > :not([data-vxs-part="rail-tiles"], [data-vxs-part="rail-fill"]) {
+  flex-shrink: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-tiles"] {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  gap: 4px;
+  min-height: 0;
+  margin-top: -4px;
+  padding: 4px 0 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 12px), transparent 100%);
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-tiles"][data-scrolled] {
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-tiles"] > [data-vxs-rail-tile] {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-rail-tile] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-rail-tile][data-kind="needs"] [data-slot="glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-rail-tile][data-kind="running"] [data-slot="glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-rail-tile] [data-slot="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-fill"] {
+  flex: 1;
+}
+
+/*
+ * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the window's top left, beside the Mac's own buttons,
+ * where the header keeps the room of three 28 px buttons. The frame draws them, so they are there on every route; the header (header/index.tsx) only keeps their room, so there is one set of controls.
+ * They sit on the sidebar's layer (50): over the header (20), under dialogs, tooltips (70) and toasts (60).
+ */
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
+  position: fixed;
+  top: 8px;
+  left: max(12px, var(--vxs-window-left, 0px));
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  app-region: no-drag;
+}
+
+/* An update waits behind Show sidebar. */
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] [data-update] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] [data-update]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-accent-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="turn"] {
+    transition: none;
+  }
+  html[data-shell="signature"] [data-vxs-part="tree-row"] [data-vxs-orbit],
+  html[data-shell="signature"] [data-vxs-rail-tile] [data-vxs-orbit] {
+    animation: none;
+  }
+}

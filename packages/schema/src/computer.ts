@@ -29,6 +29,11 @@ export const BATCH_FAILURE = "Not executed: an earlier computer action in this t
 export const LIMITS = Object.freeze({
   /** Allow is inert this long after an ask appears. */
   askArmMs: 700,
+  /**
+   * Resume is inert this long after it takes the place of Take over. A hand that moves towards Take over pauses the run
+   * on its way, and the click that follows must not give the computer back.
+   */
+  resumeArmMs: 1500,
   /** The agent's words in an ask. */
   agentTextChars: 200,
   /** Verified accessibility labels in asks and banners. */
@@ -93,6 +98,37 @@ export function clean(text: string, max: number): string {
       .join("")
       .trimEnd() + "…"
   )
+}
+
+// What a quoted label turns into spaces, and what it drops: together they cover all that `Safe` refuses, and every
+// character that is there but cannot be seen.
+const BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\u2800\u{1d159}]/gu
+// Everything that looks like a double quotation mark, two single ones side by side included.
+const QUOTES = /[“”„‟ʺ˝ˮ˶״″‶❝❞〃〝〞〟＂]|[‘’‛ʹʼˈ′‵＇'`´]{2,}/g
+
+/**
+ * A label or a name that another program chose, as it stands in one of Vector's own sentences: in quotes it cannot
+ * close, and cut to `LIMITS.labelChars` with "…" at the end, so it never reads as Vector's words. Undefined when
+ * nothing of it can be seen.
+ */
+export function quoted(text: string | undefined) {
+  const label = text
+    ?.replace(BREAKS, " ")
+    .replace(INVISIBLE, "")
+    .replace(QUOTES, '"')
+    .replace(/\s+/g, " ")
+    // A mark with no letter before it would be drawn over Vector's own quotation mark.
+    .replace(/^[ \p{M}]+/u, "")
+    .trimEnd()
+  if (!label) return
+  if (label.length <= LIMITS.labelChars) return `“${label}”`
+  // Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
+  const start = label
+    .slice(0, LIMITS.labelChars - 1)
+    .replace(/[\ud800-\udbff]$/, "")
+    .trimEnd()
+  return `“${start}…”`
 }
 
 /** Bounded text with no control or bidi characters; what a person reads. */
@@ -449,6 +485,8 @@ export const SensitiveWhy = Schema.Literals([
   "new_destination",
   "ide_run",
   "disruptive",
+  /** Vector cannot tell what the press does, in an app where it may send something. */
+  "unclear",
   "provider_check",
   "flagged",
 ]).annotate({ identifier: "Computer.SensitiveWhy" })
@@ -758,6 +796,8 @@ export const ComputerPartMetadata = Schema.Struct({
   blocked: optional(Schema.Struct({ reason: BlockReason })),
   handoff: optional(Schema.Struct({ reason: HandoffReason })),
   setup: optional(Schema.Boolean),
+  /** A step was refused because the active model cannot see pictures; the app offers to choose one that can. */
+  needs: optional(Schema.Literal("vision")),
   code: optional(ComputerErrorCode),
   /**
    * How many of the call's steps ran, as its action log recorded them, on every exit: done, paused, handed off,
@@ -809,6 +849,12 @@ export const ComputerState = Schema.Struct({
   step: optional(Safe(256)),
   pause: optional(PauseReason),
   secureInputHolder: optional(Safe(256)),
+  /**
+   * What the person has to do first. `helper_restart`: Resume starts a fresh helper. `input_check` (Windows): the
+   * mouse and keyboard check has to pass before Resume. `turn_running`, on a stopped run: the engine did not take the
+   * Stop, so the person ends the turn in the conversation.
+   */
+  problem: optional(Schema.Literals(["helper_restart", "input_check", "stop_shortcut", "turn_running"])),
   ask: optional(
     Schema.Struct({
       requestID: RequestID,
@@ -1144,10 +1190,12 @@ export const ActResponse = Schema.Struct({
 export const BridgeCommands = {
   status: { request: command("status", {}), response: StatusResponse },
   acquire: {
-    request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean) }),
+    /** `asked` is when the person last wrote in this conversation, so that a stopped one cannot take it back alone. */
+    request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean), asked: optional(NonNegativeInt) }),
     response: AcquireResponse,
   },
-  release: { request: command("release", { lease: Lease }), response: Ok },
+  /** `stopped`: the person ended the run rather than Vector finishing it, so the desktop says so. */
+  release: { request: command("release", { lease: Lease, stopped: optional(Schema.Boolean) }), response: Ok },
   access: {
     /** `liftDeny` turns a recorded deny back into `ask`, never into a grant. */
     request: command("access", { lease: Lease, app: OpenTarget, liftDeny: optional(Schema.Boolean) }),
@@ -1298,12 +1346,13 @@ export const BridgeRequest = Schema.Union([
 ]).annotate({ identifier: "Computer.BridgeRequest" })
 export type BridgeRequest = typeof BridgeRequest.Type
 
-/** The 409 body: `{ok: false, code, error}`. */
+/** The 409 body: `{ok: false, code, error}`, and of an act that ended midway how many of its steps had run (`done`). */
 export interface BridgeFailure extends Schema.Schema.Type<typeof BridgeFailure> {}
 export const BridgeFailure = Schema.Struct({
   ok: Schema.Literal(false),
   code: ComputerErrorCode,
   error: Bounded(2000),
+  done: optional(NonNegativeInt),
 }).annotate({ identifier: "Computer.BridgeFailure" })
 
 /** `GET /computer/capabilities`. */
@@ -1324,9 +1373,16 @@ export const Capabilities = Schema.Struct({
   }),
 }).annotate({ identifier: "Computer.Capabilities" })
 
+/**
+ * Whether the person turned off keeping the screen from models that may train on it. Asked before every request to such
+ * a model, so it is a question of its own: the desktop answers it from its settings, without checking its helper.
+ */
+export const Training = Schema.Struct({ training: Schema.Boolean })
+
 /** Bridge HTTP surface (section 2.8). */
 export const BRIDGE = Object.freeze({
   capabilitiesPath: "/computer/capabilities",
+  trainingPath: "/computer/training",
   commandPath: "/computer",
   protocolHeader: "Vector-Computer-Protocol",
   urlEnv: "VECTOR_COMPUTER_BRIDGE_URL",
@@ -1394,6 +1450,14 @@ export const InputSetupStatus = Schema.Struct({
     }),
   )
   .annotate({ identifier: "Computer.InputSetupStatus" })
+
+/** The helper's own answer. With `detail` it names why the check was lost; "listener_lost" needs a fresh helper and
+ * any other value, known or not, asks only for the check. */
+const InputSetupReply = Schema.Struct({ ...InputSetupStatus.fields, lost: optional(Schema.Unknown) }).check(
+  Schema.makeFilter((value) => value.state !== "ready" || (value.mouse && value.keyboard), {
+    expected: "ready only after both raw input classes have calibrated",
+  }),
+)
 
 export function inputSetupReady(value: InputSetupStatus | undefined): boolean {
   return value?.state === "ready" && value.mouse === true && value.keyboard === true
@@ -1723,7 +1787,10 @@ export const HelperOps = {
   "permissions.request": { args: op("permissions.request", { service: Service }), result: PermissionsStatus },
   /** Resets only the helper's own entry. */
   "permissions.reset": { args: op("permissions.reset", { service: Service }), result: PermissionsStatus },
-  "input.setup": { args: op("input.setup", { action: InputSetupAction }), result: InputSetupStatus },
+  "input.setup": {
+    args: op("input.setup", { action: InputSetupAction, detail: optional(Schema.Literal(true)) }),
+    result: InputSetupReply,
+  },
   "session.begin": { args: op("session.begin", SessionBegin.fields), result: Schema.Struct({}) },
   "session.update": {
     args: op("session.update", {
@@ -1868,6 +1935,8 @@ export const HelperFailure = Schema.Struct({
   ok: Schema.Literal(false),
   code: ComputerErrorCode,
   error: Bounded(2000),
+  /** This helper process cannot recover and refuses input. The person's next Resume starts a fresh one. */
+  restart: optional(Schema.Literal(true)),
 }).annotate({ identifier: "Computer.HelperFailure" })
 
 /**
@@ -1969,6 +2038,8 @@ export type ComputerPrefs = {
   keepAwake: boolean
   notify: boolean
   reduceMotion: boolean
+  /** The person lets models that may train on what they get see the screen; absent, it is kept from them. */
+  training?: boolean
   granted?: { helperVersion: string; at: number }
 }
 
@@ -2010,6 +2081,8 @@ export type PermissionsView = {
   adhoc: boolean
   helperStart: "ok" | "failed"
   vectorHoldsGrant: { screen: boolean; accessibility: boolean }
+  /** Whether the Stop shortcut could be registered when setup last tried it. Absent before consent or during a run. */
+  stopShortcut?: "ok" | "taken"
   windows?: {
     captureBlocked: boolean
     elevated: boolean
@@ -2035,6 +2108,8 @@ export const OverlayAction = Schema.Literals([
   "stop",
   "takeover",
   "resume",
+  /** Opens the mouse and keyboard check in Vector's window. It never resumes the run. */
+  "check-input",
   "allow",
   "deny",
   "continue",
@@ -2057,6 +2132,10 @@ export const OVERLAY_ANSWERS: readonly OverlayAction[] = Object.freeze([
   "not-now",
 ])
 
+/** The look of the glow, banner and agent cursor. It never changes what they say, when they show or what they do. */
+export const Appearance = Schema.Literals(["classic", "signature"]).annotate({ identifier: "Computer.Appearance" })
+export type Appearance = typeof Appearance.Type
+
 /** Renderer IPC channels, each behind `assertTrustedRenderer`. */
 export const IPC_CHANNELS = Object.freeze([
   "computer-status",
@@ -2068,6 +2147,7 @@ export const IPC_CHANNELS = Object.freeze([
   "computer-permissions",
   "computer-recheck",
   "computer-input-setup",
+  "computer-setup-take",
   "computer-open-pane",
   "computer-reset",
   "computer-apps",
@@ -2076,18 +2156,27 @@ export const IPC_CHANNELS = Object.freeze([
   "computer-block",
   "computer-unblock",
   "computer-delete-screenshots",
+  "computer-appearance",
 ] as const)
 
 /** Banner page channels, accepted only from the banner's own webContents. */
 export const OVERLAY_CHANNELS = Object.freeze(["computer-overlay-act", "computer-overlay-hover"] as const)
 
 /** `window.api.computer`, exposed as `platform.computer`. */
+/** What main asks Vector's own window to open, from a banner button or a notification. */
+export const SetupRequest = Schema.Literals(["check-input", "stop-shortcut"]).annotate({
+  identifier: "Computer.SetupRequest",
+})
+export type SetupRequest = typeof SetupRequest.Type
+
 export interface ComputerPlatform {
   /** False on the Linux desktop. */
   supported: boolean
   status(): Promise<{
     available: boolean
     reason?: UnavailableReason
+    /** Desktop only: Vector could not check whether it runs as administrator, so everything waits for Try again. */
+    problem?: "elevation_unchecked"
     backend: string
     helper?: { version: string; protocol: number; signing: "developer-id" | "adhoc" | "unsigned" | "dev" }
   }>
@@ -2100,6 +2189,7 @@ export interface ComputerPlatform {
   recheck(): Promise<PermissionsView>
   /** Optional only for older fake platforms. Windows callers must treat absence as unavailable. */
   inputSetup?(action: InputSetupAction): Promise<InputSetupStatus>
+  onSetupRequest?(cb: (request: SetupRequest) => void): () => void
   openPane(id: "screen" | "accessibility" | "windows-capture"): Promise<void>
   reset(id: "screen" | "accessibility"): Promise<PermissionsView>
   apps(
@@ -2117,6 +2207,8 @@ export interface ComputerPlatform {
   block(app: { key: string; name: string }): Promise<void>
   unblock(key: string): Promise<void>
   deleteScreenshots(): Promise<{ removed: number }>
+  /** Which look the overlays take from the next run on. Main starts every launch with "classic". */
+  appearance?(skin: Appearance): Promise<void>
 }
 
 // Runtime key lists for the plain types, so tests can inspect their shape. The extra parameter makes the call fail
@@ -2141,6 +2233,7 @@ export const PREFS_KEYS = keysOf<ComputerPrefs>()([
   "keepAwake",
   "notify",
   "reduceMotion",
+  "training",
   "granted",
 ])
 
@@ -2177,6 +2270,7 @@ export const PLATFORM_KEYS = keysOf<ComputerPlatform>()([
   "permissions",
   "recheck",
   "inputSetup",
+  "onSetupRequest",
   "openPane",
   "reset",
   "apps",
@@ -2185,4 +2279,5 @@ export const PLATFORM_KEYS = keysOf<ComputerPlatform>()([
   "block",
   "unblock",
   "deleteScreenshots",
+  "appearance",
 ])

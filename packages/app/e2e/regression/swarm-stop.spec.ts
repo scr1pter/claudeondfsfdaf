@@ -1,5 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "/tmp/vector-swarm-stop"
@@ -115,7 +115,7 @@ test("a closed coordinated run reopens from the sidebar and its Stop waits for t
   await page.goto(
     `/server/${base64Encode(server)}/session/${parentSessionId}?${new URLSearchParams({ project: directory })}`,
   )
-  const entry = page.locator("[data-vector-nav-coordinated-runs]")
+  const entry = await runsEntry(page)
   await expect(entry).toContainText("Coordinated runs")
   await expect(entry).toContainText("1 running")
   await page.screenshot({ path: testInfo.outputPath("coordinated-runs-entry.png"), animations: "disabled" })
@@ -124,6 +124,7 @@ test("a closed coordinated run reopens from the sidebar and its Stop waits for t
   const overlay = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Multi-agent orchestration" }) })
+    .or(page.getByRole("dialog", { name: "Coordinated runs", exact: true }))
   await expect(overlay.getByRole("heading", { name: "Ship the search page", exact: true })).toBeVisible()
   const stop = overlay.getByRole("button", { name: "Stop run", exact: true })
   await expect(stop).toBeEnabled()
@@ -143,8 +144,20 @@ test("a closed coordinated run reopens from the sidebar and its Stop waits for t
   await expect(overlay.getByRole("button", { name: /^(Stop run|Stopping…)$/ })).toHaveCount(0)
   expect(await calls()).toEqual([`stop:${runId}`])
 
-  await overlay.getByRole("button", { name: "Close orchestration", exact: true }).click()
+  await overlay.getByRole("button", { name: /^Close (orchestration|coordinated runs)$/ }).click()
+  await runsEntry(page)
   await expect(entry).not.toContainText("running")
   await entry.click()
   await expect(overlay.getByRole("button", { name: "Resume", exact: true })).toBeVisible()
 })
+
+/** The sidebar's way back to coordinated runs. In the new design it is a row of the More menu, which this opens. */
+async function runsEntry(page: Page) {
+  const entry = page.locator("[data-vector-nav-coordinated-runs]")
+  const more = page
+    .getByRole("navigation", { name: "Vector sidebar", exact: true })
+    .getByRole("button", { name: "More", exact: true })
+  await expect(entry.or(more)).toBeVisible()
+  if (await more.isVisible()) await more.click()
+  return entry
+}

@@ -96,7 +96,7 @@ describe("connected tool presentation", () => {
       oneTimePermissionReply({
         ...request,
         permission: "connect_cloud",
-        metadata: { runID: "cr_1", description: "Send code to Vector Cloud.", destination: "Vector Cloud" },
+        metadata: { runID: "cr_1", description: "Send code to Vector's servers.", destination: "Vector's servers" },
       }),
     ).toBeUndefined()
   })

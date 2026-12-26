@@ -50,7 +50,8 @@ export function createComputerPermissions(input: {
     isTrustedAccessibilityClient(prompt: false): boolean | Promise<boolean>
   }
   openExternal(url: string): void | Promise<void>
-  elevated?(): boolean | Promise<boolean>
+  /** undefined: the check gave no answer. */
+  elevated?(): boolean | undefined | Promise<boolean | undefined>
   resetVerified?: boolean
   now?(): number
 }) {

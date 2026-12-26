@@ -1,0 +1,20 @@
+// Settings › Hands (U39A). Today's sentences come from the `computer.*` words; only what the board words anew is here.
+export const settingsHands = {
+  "vxs.settings.hands.subtitle": "Let Vector use apps on your computer.",
+  "vxs.settings.hands.desktop": "Open the Vector desktop app to change this.",
+  "vxs.settings.hands.permissions": "Permissions",
+  "vxs.settings.hands.screen": "So it can see the app it’s using.",
+  "vxs.settings.hands.accessibility": "So it can click, type and use menus.",
+  "vxs.settings.hands.working": "While it works",
+  "vxs.settings.hands.mode": "Mode",
+  "vxs.settings.hands.always": "Always-allowed apps",
+  "vxs.settings.hands.remove": "Remove {{app}}",
+  "vxs.settings.hands.company": "Your company’s rules",
+  "vxs.settings.hands.blocked": "Blocked apps",
+  "vxs.settings.hands.blocked.text": "{{name}} never uses a blocked app, and it never types passwords.",
+  "vxs.settings.hands.allowed": "Allowed",
+  "vxs.settings.hands.allow": "Allow {{app}}",
+  "vxs.settings.hands.block": "Block {{app}}",
+  "vxs.settings.hands.unblock": "Unblock {{app}}",
+  "vxs.settings.hands.screenshots": "Screenshots",
+}

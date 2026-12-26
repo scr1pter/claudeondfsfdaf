@@ -1,8 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "workspace-redesign": false,
-      "vector-only": false
+      "**": false,
+      "main": true
     }
   },
   "installCommand": "bun install",
@@ -185,7 +185,12 @@
     },
     {
       "source": "/docs/follow",
-      "destination": "/docs/multiplayer#follow",
+      "destination": "/docs/desktop-app#follow",
+      "permanent": true
+    },
+    {
+      "source": "/docs/multiplayer",
+      "destination": "/docs/desktop-app#follow",
       "permanent": true
     },
     {

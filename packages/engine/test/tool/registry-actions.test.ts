@@ -1,5 +1,5 @@
-// INV-S13: with GITHUB_ACTIONS=true no tool reaches the user's browser, the Vector Cloud bridge or a computer, even with
-// their bridge variables set: not the registry's own tools, not a plugin's `computer` (a stand-in for Vector Hands' tool,
+// INV-S13: with GITHUB_ACTIONS=true no tool reaches the user's browser or a computer, even with its bridge
+// variables set: not the registry's own tools, not a plugin's `computer` (a stand-in for Vector Hands' tool,
 // so the guard is proven before Hands merges), not the tools, resources or instructions of an MCP server named for
 // computer use or listing a `computer` tool, and not the research tools that drive the desktop's research browser. An MCP
 // server that only shares a bridged tool's name (`browser`) is offered whole. The desktop is a fake one on loopback, whose
@@ -34,7 +34,7 @@ import { FakeWeb } from "../../../core/test/lib/fake-web"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 
 // Tool ids that must never be offered on Actions, and look-alikes that must stay.
-const WITHHELD = ["browser", "vector_cloud", "research_browser", "computer", "computer-x", "Computer_use"]
+const WITHHELD = ["browser", "research_browser", "computer", "computer-x", "Computer_use"]
 const KEPT = ["read", "bash", "research_search", "computers", "computerize", "my_computer"]
 // What a plugin registers: the computer-use stand-ins and the look-alikes.
 const PLUGIN_TOOLS = ["computer", "computer-x", "Computer_use", "computers", "computerize", "my_computer"]
@@ -66,7 +66,6 @@ const INSTRUCTIONS = {
 const COMPUTER_TOOLS = ["computer-x_click", "computer_screenshot", "desktop_computer", "desktop_type"]
 // The servers whose resource the model reads.
 const READ = ["computer", "desktop", "browser"] as const
-const CLOUD_BRIDGE = { VECTOR_CLOUD_BRIDGE_URL: "http://127.0.0.1:9", VECTOR_CLOUD_BRIDGE_TOKEN: "test-cloud-bridge" }
 
 const guard = NetworkGuard.use()
 const web = FakeWeb.start({ sites: FakeWeb.sites() })
@@ -140,6 +139,7 @@ const registryLayer = (input: { connect?: boolean; computer?: boolean } = {}) =>
               unavailable: () => Effect.succeed(undefined),
               capabilities: () => Effect.succeed({ available: true, protocol: 1 }),
               actions: () => Effect.succeed(["read_ui"] as const),
+              training: () => Effect.succeed(false),
             }),
           ] as const,
         ]
@@ -172,7 +172,7 @@ describe("the registry on GitHub Actions", () => {
 
   registryIt.instance("bridged and computer tools never register in Actions", () =>
     Effect.gen(function* () {
-      yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "true" })
+      yield* environment({ GITHUB_ACTIONS: "true" })
       const tools = yield* offered
       expect(withheld(tools.ids)).toEqual([])
       expect(tools.ids).toEqual(expect.arrayContaining(KEPT))
@@ -188,10 +188,10 @@ describe("the registry on GitHub Actions", () => {
     "outside Actions bridged tools stay offered, but unavailable computer and opt-out Connect do not",
     () =>
       Effect.gen(function* () {
-        yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "false" })
+        yield* environment({ GITHUB_ACTIONS: "false" })
         const tools = yield* offered
         expect(tools.ids).toEqual(expect.arrayContaining([...WITHHELD, ...KEPT]))
-        expect(tools.build).toEqual(expect.arrayContaining(["browser", "vector_cloud", "computer-x"]))
+        expect(tools.build).toEqual(expect.arrayContaining(["browser", "computer-x"]))
         expect(tools.build).not.toContain("computer")
         expect(tools.ids).not.toContain("connect")
         expect(tools.build).not.toContain("connect")
@@ -203,10 +203,8 @@ describe("the registry on GitHub Actions", () => {
     "a synthetic ready computer is offered outside Actions but its readiness cannot bypass Actions fences",
     () =>
       Effect.gen(function* () {
-        yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "false" })
-        expect((yield* offered).build).toEqual(
-          expect.arrayContaining(["browser", "vector_cloud", "computer", "computer-x"]),
-        )
+        yield* environment({ GITHUB_ACTIONS: "false" })
+        expect((yield* offered).build).toEqual(expect.arrayContaining(["browser", "computer", "computer-x"]))
         const actions = yield* Effect.scoped(
           Effect.gen(function* () {
             yield* environment({ GITHUB_ACTIONS: "true" })
@@ -220,7 +218,7 @@ describe("the registry on GitHub Actions", () => {
 
   connectedIt.instance("explicit Connect opt-in offers it to build without changing private GitHub tool fences", () =>
     Effect.gen(function* () {
-      yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "false" })
+      yield* environment({ GITHUB_ACTIONS: "false" })
       const local = yield* offered
       expect(local.ids).toContain("connect")
       expect(local.build).toContain("connect")
@@ -237,7 +235,7 @@ describe("the registry on GitHub Actions", () => {
 
   registryIt.instance("a registry built outside Actions withholds them once on Actions, and offers them after", () =>
     Effect.gen(function* () {
-      yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "false" })
+      yield* environment({ GITHUB_ACTIONS: "false" })
       expect((yield* offered).ids).toEqual(expect.arrayContaining(WITHHELD))
       // The same instance, whose registry state is already built and cached.
       const actions = yield* Effect.scoped(
@@ -429,7 +427,7 @@ describe("a session on GitHub Actions", () => {
     "a computer MCP server's tools, resources and instructions and the bridged tools never reach the model in Actions",
     () =>
       Effect.gen(function* () {
-        yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "true" })
+        yield* environment({ GITHUB_ACTIONS: "true" })
         const run = yield* buildRun
         expect(run.names).toEqual(
           expect.arrayContaining([
@@ -464,11 +462,9 @@ describe("a session on GitHub Actions", () => {
     "outside Actions the same session offers them",
     () =>
       Effect.gen(function* () {
-        yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "false" })
+        yield* environment({ GITHUB_ACTIONS: "false" })
         const run = yield* buildRun
-        expect(run.names).toEqual(
-          expect.arrayContaining([...MCP_TOOLS, "browser", "vector_cloud", "read_mcp_resource"]),
-        )
+        expect(run.names).toEqual(expect.arrayContaining([...MCP_TOOLS, "browser", "read_mcp_resource"]))
         expect(run.system).toContain(INSTRUCTIONS.computer)
         expect(run.system).toContain(INSTRUCTIONS.desktop)
         expect(run.listed).toContain(RESOURCES.computer.uri)

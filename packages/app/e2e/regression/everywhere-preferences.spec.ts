@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 
 test("mounted Everywhere settings wait for owner acknowledgement and use the current sidecar revision", async ({
@@ -9,6 +9,7 @@ test("mounted Everywhere settings wait for owner acknowledgement and use the cur
     directory,
     project: { id: "fixture", worktree: directory, vcs: "git", name: "Fixture" },
     provider: { all: [], connected: [], default: {} },
+    sessions: [],
     pageMessages: () => ({ items: [] }),
     globalConfig: { everywhere: { enabled: true } },
   })

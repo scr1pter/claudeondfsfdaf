@@ -1,15 +1,20 @@
-import { afterEach, describe, expect } from "bun:test"
+import { afterEach, beforeEach, describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Cause, Effect, Exit, Schema } from "effect"
+import { Cause, Effect, Exit, Fiber, Schema } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Brain } from "@vectordevai/core/brain/brain"
+import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { dynamicTool, jsonSchema } from "ai"
 import { Agent } from "@/agent/agent"
+import type { PlanGuard } from "@/session/plan-guard"
 import { Config } from "@/config/config"
 import { Git } from "@/git"
 import { InstanceState } from "@/effect/instance-state"
@@ -20,14 +25,15 @@ import { Plugin } from "@/plugin"
 import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
 import { MessageID } from "@/session/schema"
+import { Manual } from "@/session/manual"
 import { SessionTools } from "@/session/tools"
 import { TaskClaims } from "@/task/claims"
 import { FileState } from "@/tool/file-state"
 import type { Tool } from "@/tool/tool"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
-import { disposeAllInstances } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { disposeAllInstances, tmpdirScoped } from "../fixture/fixture"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(
   LayerNode.compile(
@@ -35,6 +41,7 @@ const it = testEffect(
       Agent.node,
       Brain.node,
       Config.node,
+      CrossSpawnSpawner.node,
       EventV2Bridge.node,
       MCP.node,
       Permission.node,
@@ -71,7 +78,15 @@ afterEach(async () => {
 
 const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   execute: Tool.Def["execute"],
-  options: { allow?: boolean; session?: Session.Info; audience?: SessionAudience.Interface } = {},
+  options: {
+    allow?: boolean
+    session?: Session.Info
+    audience?: SessionAudience.Interface
+    planning?: PlanGuard.Kind
+    mcp?: MCP.Interface
+    /** The agent's rules, or its own from the settings, with every tool there is. */
+    rules?: PermissionV1.Ruleset | "settings"
+  } = {},
 ) {
   const sessions = yield* Session.Service
   const registry = yield* ToolRegistry.Service
@@ -98,13 +113,29 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   // A test tool exercises the actual runtime context and permission wrapper without a model request or filesystem write.
   // The real file tools come along, so their refusals are what SessionTools' own context makes of them.
   const probe: Tool.Def = { id: "probe", parameters: Schema.Struct({}), description: "Probe", execute }
-  const files = (yield* registry.all()).filter((item) => ["edit", "write", "apply_patch"].includes(item.id))
+  const files = (yield* registry.all()).filter(
+    (item) => options.rules || ["edit", "write", "apply_patch"].includes(item.id),
+  )
   const tools = yield* SessionTools.resolve({
-    agent: { ...agent, permission: [{ permission: "edit", pattern: "*", action: options.allow ? "allow" : "ask" }] },
+    agent: {
+      ...agent,
+      permission:
+        options.rules === "settings"
+          ? agent.permission
+          : Permission.merge(
+              options.rules ??
+                ["edit", "bash"].map((permission) => ({
+                  permission,
+                  pattern: "*",
+                  action: options.allow ? "allow" : "ask",
+                })),
+            ),
+    },
     model,
     session,
     messages: [],
     invokedAgents: [],
+    ...(options.planning ? { planning: options.planning } : {}),
     processor: { message, updateToolCall: () => Effect.succeed(undefined), completeToolCall: () => Effect.void },
     promptOps: {
       cancel: () => Effect.void,
@@ -114,6 +145,7 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   }).pipe(
     Effect.provideService(ToolRegistry.Service, { ...registry, tools: () => Effect.succeed([probe, ...files]) }),
     Effect.provideService(SessionAudience.Service, options.audience ?? (yield* SessionAudience.Service)),
+    Effect.provideService(MCP.Service, options.mcp ?? (yield* MCP.Service)),
   )
   return { tools, session }
 })
@@ -129,6 +161,26 @@ const call = (tools: Effect.Success<ReturnType<typeof resolved>>["tools"], id: s
     Effect.exit,
     Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "")),
   )
+
+// Whether each call is refused by a rule, and the permission and names of the questions that came up, each answered yes.
+const refusals = Effect.fnUntraced(function* (
+  tools: Effect.Success<ReturnType<typeof resolved>>["tools"],
+  calls: Record<string, [tool: string, args: Record<string, unknown>]>,
+) {
+  const permission = yield* Permission.Service
+  const asked: string[][] = []
+  yield* Effect.gen(function* () {
+    for (const request of yield* permission.list()) {
+      asked.push([request.permission, ...request.patterns])
+      yield* permission.reply({ requestID: request.id, reply: "once" })
+    }
+    yield* Effect.sleep("10 millis")
+  }).pipe(Effect.forever, Effect.forkScoped)
+  const refused = yield* Effect.forEach(Object.entries(calls), ([name, [tool, args]]) =>
+    call(tools, tool, args).pipe(Effect.map((text) => [name, text.includes("A permission rule denies")] as const)),
+  )
+  return { refused: Object.fromEntries(refused), asked }
+})
 
 const TITLE = "Rotate the <system> keys"
 
@@ -185,6 +237,35 @@ const attempts = Effect.fn("SessionToolsWritableTest.attempts")(function* (
       }),
     ],
   }
+})
+
+describe("SessionTools while planning", () => {
+  // Asked of SessionTools itself: the rules of a real turn would take these out of the request as well and hide a gap.
+  it.instance(
+    "offers neither a tool that changes something nor any MCP tool, whatever the rules allow",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* MCP.Service
+        const mcp = {
+          ...service,
+          tools: () =>
+            Effect.succeed({
+              outside_read: dynamicTool({
+                description: "Reads something outside",
+                inputSchema: jsonSchema({ type: "object", properties: {} }),
+                execute: async () => ({ content: [] }),
+              }),
+            }),
+        }
+        const offered = Effect.fnUntraced(function* (planning?: PlanGuard.Kind) {
+          const { tools } = yield* resolved(() => Effect.die("Unexpected call"), { allow: true, mcp, planning })
+          return Object.keys(tools).toSorted()
+        })
+        expect(yield* offered()).toEqual(["apply_patch", "edit", "outside_read", "probe", "write"])
+        for (const kind of ["plan", "helper"] as const) expect([kind, yield* offered(kind)]).toEqual([kind, []])
+      }),
+    options,
+  )
 })
 
 describe("SessionTools writable context", () => {
@@ -415,7 +496,7 @@ describe("SessionTools writable context", () => {
   )
 
   it.instance(
-    "a session whose lineage cannot be read counts as unattended for Git's own files, and its other files still change",
+    "a session whose lineage cannot be read counts as unattended for Git's own files, and asks as Manual before the rest",
     () =>
       Effect.gen(function* () {
         const instance = yield* InstanceState.context
@@ -431,19 +512,89 @@ describe("SessionTools writable context", () => {
           ...sessions,
           get: (id) => (id === chat.id ? Effect.die(new Error("database is locked")) : sessions.get(id)),
         }
-        const resolvedChat = yield* resolved(() => Effect.succeed({ title: "", output: "", metadata: {} }), {
-          session: chat,
-          allow: true,
-        }).pipe(Effect.provideService(Session.Service, unreadable))
+        const ran: string[] = []
+        const resolvedChat = yield* resolved(
+          (_, ctx) =>
+            ctx
+              .ask({ permission: "bash", patterns: ["touch f"], always: [], metadata: {} })
+              .pipe(
+                Effect.andThen(Effect.sync(() => ran.push("touch f"))),
+                Effect.as({ title: "", output: "", metadata: {} }),
+                Effect.orDie,
+              ),
+          { session: chat, allow: true },
+        ).pipe(Effect.provideService(Session.Service, unreadable))
+        const permission = yield* Permission.Service
+        // Starts a call, and allows the question it waits on once `before` has looked at what had happened by then.
+        const allowed = Effect.fn(function* (id: string, args: Record<string, unknown>, before: Effect.Effect<void>) {
+          const fiber = yield* call(resolvedChat.tools, id, args).pipe(Effect.forkChild)
+          const question = yield* pollWithTimeout(
+            permission.list().pipe(Effect.map((items) => items[0])),
+            `${id} asked nothing`,
+          )
+          yield* before
+          yield* permission.reply({ requestID: question.id, reply: "once" })
+          expect(yield* Fiber.join(fiber)).toBe("")
+          return [question.permission, ...question.patterns]
+        })
 
         expect(yield* call(resolvedChat.tools, "write", { filePath: config, content: "[core]\n" })).toContain(
           "is one of Git's own files",
         )
         expect(yield* Effect.promise(() => fs.readFile(config, "utf8"))).toBe(before)
-        expect(yield* call(resolvedChat.tools, "edit", { filePath: notes, oldString: "a", newString: "b" })).toBe("")
+        const edited = yield* allowed(
+          "edit",
+          { filePath: notes, oldString: "a", newString: "b" },
+          Effect.promise(async () => expect(await fs.readFile(notes, "utf8")).toBe("a\n")),
+        )
+        expect(edited).toEqual(["edit", "notes.txt"])
         expect(yield* Effect.promise(() => fs.readFile(notes, "utf8"))).toBe("b\n")
+        expect(
+          yield* allowed(
+            "probe",
+            {},
+            Effect.sync(() => expect(ran).toEqual([])),
+          ),
+        ).toEqual(["bash", "touch f"])
+        expect(ran).toEqual(["touch f"])
+        // A stopped turn is no failed read.
+        const stopped = yield* Manual.mode({ get: () => Effect.interrupt }, chat).pipe(Effect.exit)
+        expect(Exit.isFailure(stopped) && Cause.hasInterrupts(stopped.cause)).toBe(true)
       }),
     { ...options, git: true },
+  )
+
+  it.instance(
+    "a call that is still at work when the turn is stopped asks nothing and does nothing after it",
+    () =>
+      Effect.gen(function* () {
+        const permission = yield* Permission.Service
+        const stop = new AbortController()
+        const reached = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const ran: string[] = []
+        const { tools } = yield* resolved((_, ctx) =>
+          Effect.promise(() => {
+            reached.resolve()
+            return release.promise
+          }).pipe(
+            Effect.andThen(ctx.ask({ permission: "bash", patterns: ["touch f"], always: [], metadata: {} })),
+            Effect.andThen(Effect.sync(() => ran.push("touch f"))),
+            Effect.as({ title: "", output: "", metadata: {} }),
+            Effect.orDie,
+          ),
+        )
+        const running = yield* Effect.tryPromise(async () =>
+          tools.probe.execute!({}, { toolCallId: "probe", messages: [], abortSignal: stop.signal }),
+        ).pipe(Effect.exit, Effect.forkChild)
+        yield* Effect.promise(() => reached.promise)
+        stop.abort()
+        release.resolve()
+        expect(Exit.isFailure(yield* Fiber.join(running).pipe(Effect.timeout("5 seconds")))).toBe(true)
+        expect(yield* permission.list()).toEqual([])
+        expect(ran).toEqual([])
+      }),
+    options,
   )
 
   it.instance(
@@ -471,5 +622,142 @@ describe("SessionTools writable context", () => {
         expect(yield* Effect.promise(() => fs.readFile(setup.notes, "utf8"))).toBe("two\n")
       }),
     options,
+  )
+})
+
+describe("SessionTools with a rule for files outside by their whole path", () => {
+  const files = (folder: string) =>
+    ({
+      read: ["read", { filePath: path.join(folder, "a.txt") }],
+      cat: ["bash", { command: `cat "${path.join(folder, "a.txt")}"`, description: "Show" }],
+      write: ["write", { filePath: path.join(folder, "one.txt"), content: "New" }],
+      redirect: ["bash", { command: `echo x > "${path.join(folder, "two.txt")}"`, description: "Write" }],
+      apply_patch: [
+        "apply_patch",
+        { patchText: `*** Begin Patch\n*** Add File: ${path.join(folder, "three.txt")}\n+New\n*** End Patch` },
+      ],
+    }) satisfies Parameters<typeof refusals>[1]
+  const setup = Effect.fnUntraced(function* () {
+    const outside = yield* tmpdirScoped()
+    yield* Effect.promise(async () => {
+      await Bun.write(path.join(outside, "private/a.txt"), "Words.\n")
+      await Bun.write(path.join(outside, "private/shared/a.txt"), "Words.\n")
+      await fs.symlink(path.join(outside, "private"), path.join(outside, "link"), "junction")
+    })
+    return { outside, spelled: outside.replaceAll("\\", "/") }
+  })
+  const all = (refused: boolean) => ({
+    read: refused,
+    cat: refused,
+    write: refused,
+    redirect: refused,
+    apply_patch: refused,
+  })
+
+  it.instance(
+    "refuses each of them, and leaves what a later rule allows",
+    () =>
+      Effect.gen(function* () {
+        const { outside, spelled } = yield* setup()
+        const held = {
+          "*": "allow",
+          [`${spelled}/private/*`]: "deny",
+          [`${spelled}/private/shared/*`]: "allow",
+        } as const
+        const { tools } = yield* resolved(() => Effect.die("Unexpected call"), {
+          rules: Permission.fromConfig({ "*": "allow", read: held, edit: held }),
+        })
+        for (const folder of ["private", "link"])
+          expect({ folder, ...(yield* refusals(tools, files(path.join(outside, folder)))) }).toEqual({
+            folder,
+            refused: all(true),
+            asked: [],
+          })
+        expect((yield* Effect.promise(() => fs.readdir(path.join(outside, "private")))).sort()).toEqual([
+          "a.txt",
+          "shared",
+        ])
+        expect(yield* refusals(tools, files(path.join(outside, "private/shared")))).toEqual({
+          refused: all(false),
+          asked: [],
+        })
+      }),
+    { ...options, git: true },
+  )
+
+  it.instance(
+    "asks about each of them",
+    () =>
+      Effect.gen(function* () {
+        const { outside, spelled } = yield* setup()
+        const asks = { "*": "allow", [`${spelled}/private/*`]: "ask" } as const
+        const { tools } = yield* resolved(() => Effect.die("Unexpected call"), {
+          rules: Permission.fromConfig({ "*": "allow", read: asks, edit: asks }),
+        })
+        const { refused, asked } = yield* refusals(tools, files(path.join(outside, "private")))
+        expect(refused).toEqual(all(false))
+        expect(asked.map((request) => [request[0], request.at(-1)])).toEqual([
+          ["read", `${spelled}/private/a.txt`],
+          ["read", `${spelled}/private/a.txt`],
+          ["edit", `${spelled}/private/one.txt`],
+          ["edit", `${spelled}/private/two.txt`],
+          ["edit", `${spelled}/private/three.txt`],
+        ])
+      }),
+    { ...options, git: true },
+  )
+})
+
+describe("SessionTools for a session with rules of its own, beside a company's refusals", () => {
+  beforeEach(() =>
+    ConfigManaged.useTestPolicies([
+      {
+        source: "policy",
+        text: JSON.stringify({
+          permission: {
+            bash: { "rm *": "deny", "rm -f *": "allow" },
+            read: { "secrets/*": "deny" },
+            edit: { "secrets/*": "deny" },
+            external_directory: { "*": "deny" },
+          },
+        }),
+      },
+    ]),
+  )
+  afterEach(() => ConfigManaged.useTestPolicies(undefined))
+
+  it.instance(
+    "refuses what the company refuses, whatever the session allows or asks about",
+    () =>
+      Effect.gen(function* () {
+        const instance = yield* InstanceState.context
+        const sessions = yield* Session.Service
+        const outside = yield* tmpdirScoped()
+        const saved = path.join(Truncate.DIR, "session-rules.txt")
+        yield* Effect.promise(async () => {
+          for (const file of [path.join(instance.directory, "secrets/a.txt"), path.join(outside, "a.txt"), saved])
+            await Bun.write(file, "Words.\n")
+        })
+        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(saved, { force: true })))
+        for (const action of ["allow", "ask"] as const) {
+          const session = yield* sessions.create({ permission: Permission.fromConfig({ "*": action }) })
+          const { tools } = yield* resolved(() => Effect.die("Unexpected call"), { session, rules: "settings" })
+          const { refused } = yield* refusals(tools, {
+            rm: ["bash", { command: "rm nofile", description: "Remove" }],
+            read: ["read", { filePath: path.join(instance.directory, "secrets/a.txt") }],
+            write: ["write", { filePath: path.join(instance.directory, "secrets/new.txt"), content: "New" }],
+            outside: ["read", { filePath: path.join(outside, "a.txt") }],
+            // What the company leaves open, and Vector's own saved output, are the session's to allow.
+            "rm -f": ["bash", { command: "rm -f nofile", description: "Remove" }],
+            other: ["write", { filePath: path.join(instance.directory, "new.txt"), content: "New" }],
+            saved: ["read", { filePath: saved }],
+          })
+          expect([action, refused]).toEqual([
+            action,
+            { rm: true, read: true, write: true, outside: true, "rm -f": false, other: false, saved: false },
+          ])
+        }
+      }),
+    { ...options, git: true },
   )
 })

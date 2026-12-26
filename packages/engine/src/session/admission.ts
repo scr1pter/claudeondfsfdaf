@@ -1,4 +1,4 @@
-import { Context } from "effect"
+import { Context, type Effect } from "effect"
 import type { Usage } from "@vectordevai/llm"
 import type { Provider } from "@/provider/provider"
 import type { MessageID, SessionID } from "./schema"
@@ -37,11 +37,15 @@ export interface Policy {
   readonly sessionID: SessionID
   // Synchronous admission and settlement keep shared reservations atomic across parallel session fibers.
   // An admitted invocation may fail before the transport sends it; incomplete usage remains conservative.
+  // An effect in place of a lease means the answer is about to change: nothing was admitted or refused, and the caller
+  // asks again once the effect is done.
   readonly admit: (input: {
     messageID: MessageID
     model: Provider.Model
     tools: readonly string[]
-  }) => Lease | undefined
+  }) => Lease | Effect.Effect<void> | undefined
+  // The pause before a failed request is sent again starts, after its settlement. The provider can ask for minutes.
+  readonly retrying?: () => void
 }
 
 // Internal, scoped to the owning prompt fiber. Ordinary sessions and V2 execution have no policy.

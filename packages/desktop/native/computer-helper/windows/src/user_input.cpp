@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace vector::computer {
 namespace {
@@ -98,6 +99,42 @@ std::wstring_view user_input_failure_stage(UserInputFailure failure)noexcept {
   const auto index=static_cast<size_t>(failure);return index<stages.size()?stages[index]:std::wstring_view{};
 }
 
+std::wstring_view user_input_loss_name(UserInputLoss loss)noexcept {
+  switch(loss) {
+    case UserInputLoss::none:return {};
+    case UserInputLoss::locked_or_prompt:return L"locked_or_prompt";
+    case UserInputLoss::elevated_app:return L"elevated_app";
+    case UserInputLoss::no_window:return L"no_window";
+    case UserInputLoss::device_changed:return L"device_changed";
+    case UserInputLoss::listener_lost:return L"listener_lost";
+    case UserInputLoss::check_expired:return L"check_expired";
+    case UserInputLoss::unknown:break;
+  }
+  return L"unknown";
+}
+UserInputLoss user_input_environment_loss(const UserInputEnvironment& value)noexcept {
+  switch(value.state) {
+    case WindowsSurfaceState::ready:return UserInputLoss::none;
+    case WindowsSurfaceState::secure_desktop:return UserInputLoss::locked_or_prompt;
+    case WindowsSurfaceState::elevated:return UserInputLoss::elevated_app;
+    case WindowsSurfaceState::unavailable:break;
+  }
+  return value.no_window?UserInputLoss::no_window:UserInputLoss::unknown;
+}
+JsonObject user_input_setup_fields(const UserInputSetupStatus& status,bool detail) {
+  const wchar_t* state=L"unavailable";
+  switch(status.state) {
+    case UserInputSetupState::needs_calibration:state=L"needs-calibration";break;
+    case UserInputSetupState::calibrating:state=L"calibrating";break;
+    case UserInputSetupState::ready:state=L"ready";break;
+    case UserInputSetupState::unavailable:break;
+  }
+  JsonObject fields;fields.Insert(L"state",JsonValue::CreateStringValue(state));
+  fields.Insert(L"mouse",JsonValue::CreateBooleanValue(status.mouse));fields.Insert(L"keyboard",JsonValue::CreateBooleanValue(status.keyboard));
+  if(detail && status.lost!=UserInputLoss::none)fields.Insert(L"lost",JsonValue::CreateStringValue(user_input_loss_name(status.lost)));
+  return fields;
+}
+
 bool UserInputRouteWriteWitness::valid(HWND target,const std::array<RAWINPUTDEVICE,2>& requested)noexcept {
   constexpr DWORD expected=RIDEV_INPUTSINK|RIDEV_DEVNOTIFY;
   return target && requested[0].usUsagePage==0x01 && requested[0].usUsage==0x02 && requested[1].usUsagePage==0x01 && requested[1].usUsage==0x06 &&
@@ -161,7 +198,7 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
   struct Scope {
     std::optional<ServerSession> session; bool setup=false;
     uint64_t ticket=0,listener=0,context=0,created=0;
-    std::optional<UserInputChord> chord; std::optional<UserInputCursor> cursor;
+    std::optional<UserInputChord> chord; std::optional<UserInputCursor> cursor,anchor;
     std::optional<uint64_t> pulse,last_health; std::optional<UserInputEnvironment> environment;
     bool revoked=false,failed=false; std::optional<bool> reported; std::wstring reason;
   };
@@ -170,10 +207,12 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
     uint64_t listener=0,context=0;
     bool mouse=false,keyboard=false; UserInputModifier shift=UserInputModifier::none;
     std::optional<UserInputCursor> cursor;
+    // The first cause since the last start or reset of the check. Later causes do not replace it.
+    UserInputLoss lost=UserInputLoss::none;
   } calibration;
   struct Challenge { std::shared_ptr<Scope> scope; UserInputHealthChallenge request; };
   struct Notice { enum Kind{physical,stop,detection,wake} kind; std::shared_ptr<Scope> scope; UserInputKind input=UserInputKind::pointer;
-    std::optional<double> dx,dy; bool flag=false; std::wstring reason; };
+    std::optional<double> dx,dy; bool flag=false; std::wstring reason; UserInputLoss lost=UserInputLoss::none; };
   UserInputCallbacks callbacks; UserInputBackend backend; Execute execute,observe; Schedule schedule; std::function<uint64_t()> now;
   std::shared_ptr<UserInputRuntime> runtime; mutable std::mutex mutex;
   bool started=false,closed=false,observation_busy=false;
@@ -225,23 +264,27 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
     const auto& session=*notice.scope->session;
     if(notice.kind==Notice::wake){if(callbacks.readiness_changed)callbacks.readiness_changed(session);return;}
     if(notice.kind==Notice::stop){(void)callbacks.stop(notice.reason,session);return;}
-    if(notice.kind==Notice::detection){(void)callbacks.detection(notice.flag,notice.reason,session);return;}
+    if(notice.kind==Notice::detection){(void)callbacks.detection(notice.flag,notice.reason,session,user_input_loss_name(notice.lost));return;}
     JsonObject fields;fields.Insert(L"kind",JsonValue::CreateStringValue(notice.input==UserInputKind::pointer?L"pointer":notice.input==UserInputKind::click?L"click":notice.input==UserInputKind::scroll?L"scroll":L"key"));
     if(notice.dx)fields.Insert(L"dx",JsonValue::CreateNumberValue(*notice.dx));if(notice.dy)fields.Insert(L"dy",JsonValue::CreateNumberValue(*notice.dy));
     (void)callbacks.physical(event_document(L"user_input",fields),session,notice.flag);
   }
+  void lose_locked(UserInputLoss cause)noexcept {
+    const auto lost=calibration.lost==UserInputLoss::none?cause:calibration.lost;
+    calibration={};calibration.state=UserInputSetupState::unavailable;calibration.lost=lost;
+  }
   void post(Notice notice)noexcept {
     try{execute([weak=weak_from_this(),notice=std::move(notice)]{if(const auto state=weak.lock())state->deliver(notice);});}
-    catch(...){std::lock_guard lock(mutex);calibration={};calibration.state=UserInputSetupState::unavailable;if(scope){scope->failed=true;scope->revoked=true;}}
+    catch(...){std::lock_guard lock(mutex);lose_locked(UserInputLoss::unknown);if(scope){scope->failed=true;scope->revoked=true;}}
   }
   std::optional<Notice> detection_locked(const std::shared_ptr<Scope>& value,bool alive,std::wstring reason) {
     if(!current_locked(value) || value->session->mode!=L"foreground")return {};
     if(!alive)value->revoked=true;
     if(value->reported==alive && value->reason==reason)return {};
-    value->reported=alive;value->reason=reason;return Notice{Notice::detection,value,UserInputKind::pointer,{},{},alive,std::move(reason)};
+    value->reported=alive;value->reason=reason;return Notice{Notice::detection,value,UserInputKind::pointer,{},{},alive,std::move(reason),alive?UserInputLoss::none:calibration.lost};
   }
-  void fail_locked(std::vector<Notice>& notices,std::wstring reason=L"probe_missing") {
-    calibration={};calibration.state=UserInputSetupState::unavailable;
+  void fail_locked(std::vector<Notice>& notices,UserInputLoss cause,std::wstring reason=L"probe_missing") {
+    lose_locked(cause);
     if(setup_scope){setup_scope->failed=true;setup_scope->revoked=true;}
     if(scope){scope->failed=true;if(auto notice=detection_locked(scope,false,std::move(reason)))notices.push_back(std::move(*notice));}
   }
@@ -259,14 +302,15 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
       if(!value.healthy || !healthy(listener) || request.listener_generation!=listener.generation || request.context_generation!=listener.context_generation ||
         time<request.sent_at_ms || time>=request.deadline_ms || request.deadline_ms-request.sent_at_ms!=500 || value.observed_at_ms<request.sent_at_ms || value.observed_at_ms>time ||
         value.environment.observed_at_ms<request.sent_at_ms || value.environment.observed_at_ms>value.observed_at_ms || !fresh_environment(value.environment,time,request.context_generation)) {
-        fail_locked(notices);retire=retire_locked();
+        const auto seen=user_input_environment_loss(value.environment);
+        fail_locked(notices,!healthy(listener)?UserInputLoss::listener_lost:seen!=UserInputLoss::none?seen:time>=request.deadline_ms?UserInputLoss::check_expired:UserInputLoss::unknown);retire=retire_locked();
       } else {
         expected->pulse=time;expected->environment=value.environment;environment=value.environment;retire=retire_locked();
         if(expected->setup)finish_calibration_locked(time);
         else {if(ready_locked(expected,time)==UserInputReadiness::ready)if(auto notice=detection_locked(expected,true,L""))notices.push_back(std::move(*notice));notices.push_back({Notice::wake,expected});}
       }
     }if(retire)retire();for(auto& notice:notices)post(std::move(notice));}
-    catch(...){std::lock_guard lock(mutex);calibration={};calibration.state=UserInputSetupState::unavailable;if(scope){scope->failed=true;scope->revoked=true;}}
+    catch(...){std::lock_guard lock(mutex);lose_locked(UserInputLoss::unknown);if(scope){scope->failed=true;scope->revoked=true;}}
   }
   void sample(UserInputSample value)noexcept {
     std::vector<Notice> notices;Cancel retire;
@@ -274,9 +318,9 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
       if(!started || closed || !value.listener_generation || value.listener_generation<listener.generation)return;
       if(value.listener_generation!=listener.generation || !value.context_generation || value.context_generation>listener.context_generation) {
         if(value.listener_generation==listener.generation && value.context_generation>listener.context_generation)listener.context_generation=value.context_generation;
-        fail_locked(notices);retire=retire_locked();
+        fail_locked(notices,value.listener_generation!=listener.generation?UserInputLoss::listener_lost:value.loss);retire=retire_locked();
       } else if(value.context_generation==listener.context_generation && value.observed_at_ms<=time && time-value.observed_at_ms<500) {
-        if(value.kind==UserInputKind::configuration || value.origin==UserInputOrigin::unknown){fail_locked(notices);retire=retire_locked();}
+        if(value.kind==UserInputKind::configuration || value.origin==UserInputOrigin::unknown){fail_locked(notices,value.loss);retire=retire_locked();}
         else {
           if(value.origin==UserInputOrigin::hardware && (value.kind==UserInputKind::key_down || value.kind==UserInputKind::key_up) && value.modifier!=UserInputModifier::none) {
             const auto index=static_cast<size_t>(value.modifier)-1;if(index<modifiers.size())modifiers[index]=value.kind==UserInputKind::key_down;
@@ -298,12 +342,19 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
           }
           const auto current=scope;
           if(!setup_event && current_locked(current) && value.observed_at_ms>=current->created) {
-            std::optional<double> dx,dy;
+            std::optional<double> dx,dy;const bool working=current->session->mode==L"foreground" && !current->session->paused;
             if(value.kind==UserInputKind::pointer || value.kind==UserInputKind::click || value.kind==UserInputKind::scroll) {
               if(value.cursor && valid_cursor(*value.cursor)) {
-                if(current->cursor && current->cursor->monitor==value.cursor->monitor && current->cursor->dpi_scale==value.cursor->dpi_scale){dx=(static_cast<double>(value.cursor->x)-static_cast<double>(current->cursor->x))/value.cursor->dpi_scale;dy=(static_cast<double>(value.cursor->y)-static_cast<double>(current->cursor->y))/value.cursor->dpi_scale;}
+                const bool measured=current->cursor && current->anchor && current->cursor->monitor==value.cursor->monitor && current->cursor->dpi_scale==value.cursor->dpi_scale;
+                if(measured) {
+                  const auto from=[&](const UserInputCursor& origin){return std::pair<double,double>{(static_cast<double>(value.cursor->x)-static_cast<double>(origin.x))/value.cursor->dpi_scale,(static_cast<double>(value.cursor->y)-static_cast<double>(origin.y))/value.cursor->dpi_scale};};
+                  // One step, or else the way since Vector last placed the pointer: a slow hand takes over too.
+                  const auto step=from(*current->cursor),way=from(*current->anchor);const auto moved=std::hypot(step.first,step.second)>=8?step:way;
+                  dx=moved.first;dy=moved.second;
+                }
+                if(!measured || !working || value.origin!=UserInputOrigin::hardware)current->anchor=value.cursor;
                 current->cursor=value.cursor;
-              }else current->cursor.reset();
+              }else {current->cursor.reset();current->anchor.reset();}
             }
             if(value.origin==UserInputOrigin::hardware) {
               uint32_t bits=0;for(size_t i=0;i<modifiers.size();++i)if(modifiers[i])bits|=1U<<(i/2);
@@ -311,7 +362,7 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
               const bool chord=down && current->chord && value.virtual_key==current->chord->key && bits==current->chord->modifiers;
               const bool escape=down && value.virtual_key==VK_ESCAPE && bits==0 && current->session->mode==L"foreground" && !current->session->paused && current->session->esc_stops;
               if(chord || escape){current->revoked=true;notices.push_back({Notice::stop,current,UserInputKind::pointer,{},{},false,chord?L"chord":L"esc"});}
-              else {const bool working=current->session->mode==L"foreground" && !current->session->paused;const bool takeover=working && (value.kind!=UserInputKind::pointer || !dx || !dy || std::hypot(*dx,*dy)>=8);
+              else {const bool takeover=working && (value.kind!=UserInputKind::pointer || !dx || !dy || std::hypot(*dx,*dy)>=8);
                 if(takeover)current->revoked=true;if(value.kind!=UserInputKind::pointer || !working || takeover)notices.push_back({Notice::physical,current,value.kind,dx,dy,takeover});}
               if(current->revoked && calibrated_locked()){retire=retire_locked();if(!setup_scope)setup_scope=make_scope_locked(true);}
             }
@@ -319,13 +370,13 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
         }
       }
     }if(retire)retire();for(auto& notice:notices)post(std::move(notice));}
-    catch(...){std::lock_guard lock(mutex);calibration={};calibration.state=UserInputSetupState::unavailable;if(scope){scope->failed=true;scope->revoked=true;}}
+    catch(...){std::lock_guard lock(mutex);lose_locked(UserInputLoss::unknown);if(scope){scope->failed=true;scope->revoked=true;}}
   }
   void challenge_expired(uint64_t expected_sequence) {
     std::vector<Notice> notices;std::shared_ptr<Scope> expected;
     {std::lock_guard lock(mutex);if(!challenge || challenge->request.sequence!=expected_sequence || !active_locked(challenge->scope))return;
       const auto time=now();if(time>=challenge->request.sent_at_ms && time<challenge->request.deadline_ms)return;
-      expected=challenge->scope;challenge.reset();cancel_challenge={};fail_locked(notices);
+      expected=challenge->scope;challenge.reset();cancel_challenge={};fail_locked(notices,UserInputLoss::check_expired);
     }for(auto& notice:notices)post(std::move(notice));if(expected && !expected->setup)post({Notice::wake,expected});
   }
   void cycle(const std::shared_ptr<Scope>& expected) {
@@ -339,10 +390,14 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
       if(!healthy(status) || !fresh_environment(observed_environment,time,status.context_generation) ||
         ((calibration.state==UserInputSetupState::calibrating || calibration.state==UserInputSetupState::ready) && (calibration.listener!=status.generation || calibration.context!=status.context_generation)) ||
         (expected && (expected->listener!=status.generation || expected->context!=status.context_generation))) {
-        fail_locked(notices,reason);retire=retire_locked();
+        const auto seen=user_input_environment_loss(observed_environment);
+        const bool moved=observed_environment.context_generation!=status.context_generation ||
+          ((calibration.state==UserInputSetupState::calibrating || calibration.state==UserInputSetupState::ready) && calibration.context!=status.context_generation) || (expected && expected->context!=status.context_generation);
+        fail_locked(notices,!healthy(status) || (expected && expected->listener!=status.generation)?UserInputLoss::listener_lost:seen!=UserInputLoss::none?seen:
+          moved?(observed_environment.moved==UserInputLoss::none?UserInputLoss::unknown:observed_environment.moved):UserInputLoss::check_expired,reason);retire=retire_locked();
       } else if(expected && !expected->failed && !expected->revoked && (expected->setup || calibrated_locked()) &&
         !challenge && (!expected->last_health || time<*expected->last_health || time-*expected->last_health>=2000)) {
-        if(sequence==std::numeric_limits<uint64_t>::max() || time>std::numeric_limits<uint64_t>::max()-500){fail_locked(notices);retire=retire_locked();}
+        if(sequence==std::numeric_limits<uint64_t>::max() || time>std::numeric_limits<uint64_t>::max()-500){fail_locked(notices,UserInputLoss::unknown);retire=retire_locked();}
         else {UserInputHealthChallenge request{status.generation,status.context_generation,expected->ticket,expected->session?expected->session->run_epoch:0,expected->session?expected->session->observation_epoch:0,expected->session?expected->session->revision.value_or(0):0,++sequence,time,time+500};
           challenge=Challenge{expected,request};expected->last_health=time;issued=request;}
       }
@@ -352,11 +407,11 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
     if(issued) {
       const auto time=now();const auto remaining=time>=issued->sent_at_ms && time<issued->deadline_ms?static_cast<uint32_t>(issued->deadline_ms-time):0U;
       Cancel timeout;try{timeout=schedule(remaining,[weak=weak_from_this(),ticket=issued->sequence]{if(const auto state=weak.lock())state->challenge_expired(ticket);});}
-      catch(...){std::vector<Notice> failures;{std::lock_guard lock(mutex);if(challenge && challenge->request==*issued){fail_locked(failures);challenge.reset();}}for(auto& notice:failures)post(std::move(notice));return;}
+      catch(...){std::vector<Notice> failures;{std::lock_guard lock(mutex);if(challenge && challenge->request==*issued){fail_locked(failures,UserInputLoss::unknown);challenge.reset();}}for(auto& notice:failures)post(std::move(notice));return;}
       bool retired=false;{std::lock_guard lock(mutex);retired=!challenge || challenge->request!=*issued;if(!retired)cancel_challenge=timeout;}
       if(retired){if(timeout)timeout();return;}
       bool submitted=false;try{submitted=backend.health(*issued);}catch(...){}
-      if(!submitted){std::vector<Notice> failures;Cancel cancel;{std::lock_guard lock(mutex);if(challenge && challenge->request==*issued){fail_locked(failures);cancel=retire_locked();}}if(cancel)cancel();for(auto& notice:failures)post(std::move(notice));}
+      if(!submitted){std::vector<Notice> failures;Cancel cancel;{std::lock_guard lock(mutex);if(challenge && challenge->request==*issued){fail_locked(failures,UserInputLoss::listener_lost);cancel=retire_locked();}}if(cancel)cancel();for(auto& notice:failures)post(std::move(notice));}
     }
   }
   void tick() {
@@ -365,15 +420,15 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
       if(deferred_notice){notices.push_back(std::move(*deferred_notice));deferred_notice.reset();}
       if((challenge && (time<challenge->request.sent_at_ms || time>=challenge->request.deadline_ms)) ||
         (environment && !fresh_environment(*environment,time,listener.context_generation) && (calibration.state==UserInputSetupState::ready || calibration.state==UserInputSetupState::calibrating))) {
-        fail_locked(notices);retire=retire_locked();
+        fail_locked(notices,UserInputLoss::check_expired);retire=retire_locked();
       }
       if(!observation_busy){observation_busy=true;sample_metadata=true;}
     }
     if(deferred)deferred();if(retire)retire();for(auto& notice:notices)post(std::move(notice));
     if(sample_metadata)try{observe([weak=weak_from_this(),expected]{if(const auto state=weak.lock())state->cycle(expected);});}
-      catch(...){std::lock_guard lock(mutex);observation_busy=false;calibration={};calibration.state=UserInputSetupState::unavailable;if(scope){scope->failed=true;scope->revoked=true;}}
+      catch(...){std::lock_guard lock(mutex);observation_busy=false;lose_locked(UserInputLoss::unknown);if(scope){scope->failed=true;scope->revoked=true;}}
     Cancel cancel;try{cancel=schedule(100,[weak=weak_from_this()]{if(const auto state=weak.lock())state->tick();});}
-      catch(...){std::lock_guard lock(mutex);calibration={};calibration.state=UserInputSetupState::unavailable;if(scope){scope->failed=true;scope->revoked=true;}return;}
+      catch(...){std::lock_guard lock(mutex);lose_locked(UserInputLoss::unknown);if(scope){scope->failed=true;scope->revoked=true;}return;}
     bool retired=false;{std::lock_guard lock(mutex);retired=closed;if(!retired)cancel_tick=cancel;}if(retired && cancel)cancel();
   }
   bool start() {
@@ -393,7 +448,10 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
     std::lock_guard lock(mutex);auto state=started && !closed && healthy(listener)?calibration.state:UserInputSetupState::unavailable;
     if(state==UserInputSetupState::ready){const auto selected=selected_locked();const auto time=now();if(!health_ready_locked(selected,time))
       state=selected && !selected->failed && !selected->revoked && !selected->pulse && time>=selected->created && time-selected->created<500?UserInputSetupState::calibrating:UserInputSetupState::unavailable;}
-    return {state,calibration.mouse,calibration.keyboard};
+    const bool gone=state==UserInputSetupState::unavailable || state==UserInputSetupState::needs_calibration;
+    // A dead listener comes before the first cause: a new check cannot repair it.
+    const auto lost=!gone?UserInputLoss::none:started && !closed && !healthy(listener)?UserInputLoss::listener_lost:calibration.lost;
+    return {state,calibration.mouse,calibration.keyboard,lost};
   }
   bool listener_health_ready()const {std::lock_guard lock(mutex);return health_ready_locked(selected_locked(),now());}
   UserInputDiagnostic diagnostic()const {std::lock_guard lock(mutex);return {started,start_succeeded,closed,start_failure!=UserInputFailure::none?start_failure:listener.failure,start_succeeded?listener:start_snapshot};}
@@ -402,8 +460,9 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
     // leave cancellation, native observation and user/Dispatcher callbacks to the timer.
     std::lock_guard lock(mutex);if(!started || closed || !healthy(listener))return false;
     if(cancel_challenge)deferred_cancel=std::move(cancel_challenge);challenge.reset();
+    calibration={}; // A person asked for a new check, so its notice below names no loss.
     if(scope){scope->failed=true;scope->revoked=true;if(auto notice=detection_locked(scope,false,L"probe_missing"))deferred_notice=std::move(*notice);}
-    calibration={};calibration.state=UserInputSetupState::calibrating;calibration.listener=listener.generation;calibration.context=listener.context_generation;
+    calibration.state=UserInputSetupState::calibrating;calibration.listener=listener.generation;calibration.context=listener.context_generation;
     setup_scope.reset();try{setup_scope=make_scope_locked(true);}catch(...){calibration.state=UserInputSetupState::unavailable;return false;}
     if(!setup_scope){calibration.state=UserInputSetupState::unavailable;return false;}return true;
   }

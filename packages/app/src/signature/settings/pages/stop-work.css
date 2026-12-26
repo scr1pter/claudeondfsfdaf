@@ -1,0 +1,10 @@
+/* The stop-work question (U39B, U42A), the Settings-More board. */
+/* The board draws this footer's line as an inset shadow, so it adds no height. */
+html[data-shell="signature"] .vxs-stop-work [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] .vxs-stop-work [data-vxs="dialog-header"] [data-part="description"] {
+  margin-top: 4px;
+}

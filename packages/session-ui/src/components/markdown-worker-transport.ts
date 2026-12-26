@@ -31,6 +31,8 @@ export function createWorkerTransport<T extends { id: number; key: string }>(inp
       if (request) input.supersede(request)
       queued.delete(key)
     },
+    /** Posts again what an earlier worker did not answer. */
+    resend: () => active.forEach(input.post),
     reset() {
       queued.forEach(input.supersede)
       queued.clear()

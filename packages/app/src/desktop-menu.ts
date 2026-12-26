@@ -50,6 +50,8 @@ export type DesktopMenuItem = {
   role?: DesktopMenuRole
   href?: string
   accelerator?: Partial<Record<DesktopMenuPlatform, string>>
+  /** The keys in the new design, where they are others. */
+  signatureAccelerator?: Partial<Record<DesktopMenuPlatform, string>>
   enabled?: "updater"
   platforms?: DesktopMenuPlatform[]
 }
@@ -97,6 +99,7 @@ export const DESKTOP_MENU: DesktopMenu[] = [
         label: "New Session",
         command: "session.new",
         accelerator: { macos: "Shift+Cmd+S" },
+        signatureAccelerator: { macos: "Cmd+N" },
       },
       { type: "item", label: "Open Repository...", command: "project.open", accelerator: { macos: "Cmd+O" } },
       {
@@ -151,7 +154,7 @@ export const DESKTOP_MENU: DesktopMenu[] = [
         label: "Actual Size",
         action: "view.resetZoom",
         role: "resetZoom",
-        accelerator: { windows: "Ctrl+0" },
+        accelerator: { macos: "Cmd+0", windows: "Ctrl+0" },
       },
       { type: "item", label: "Zoom In", action: "view.zoomIn", role: "zoomIn", accelerator: { windows: "Ctrl++" } },
       { type: "item", label: "Zoom Out", action: "view.zoomOut", role: "zoomOut", accelerator: { windows: "Ctrl+-" } },

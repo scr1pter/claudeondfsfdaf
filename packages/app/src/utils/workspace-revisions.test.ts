@@ -30,3 +30,9 @@ describe("samePolledRecords", () => {
     expect(samePolledRecords([], [])).toBe(true)
   })
 })
+
+test("a folder that went from the disk is a change without a new revision", () => {
+  const kept = [{ id: "a", revision: 3, folderKept: true }]
+  expect(sameWorkspaceRevisions(kept, [{ id: "a", revision: 3, folderKept: true }])).toBe(true)
+  expect(sameWorkspaceRevisions(kept, [{ id: "a", revision: 3 }])).toBe(false)
+})

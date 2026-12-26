@@ -6,38 +6,49 @@ export function basicAuthTokenFromCredentials(input: { username?: string; passwo
   return btoa(`${input.username ?? "vector"}:${input.password}`)
 }
 
-export function consumeInviteCredentials(
+/** Takes credentials an old link carries, in its query or its fragment, out of the address. Nobody is signed in by them. */
+export function clearAuthToken(
   location: Pick<Location, "hash" | "pathname" | "search">,
   replace: (url: string) => void,
 ) {
-  const params = new URLSearchParams(location.hash.replace(/^#/, ""))
-  if (!params.has("auth_token")) return
-  const token = params.get("auth_token")
-  params.delete("auth_token")
-  replace(`${location.pathname}${location.search}${params.size ? `#${params}` : ""}`)
-  if (!token) return
-
-  try {
-    const decoded = atob(token)
-    const separator = decoded.indexOf(":")
-    if (separator === -1) return
-    return {
-      username: decoded.slice(0, separator) || "vector",
-      password: decoded.slice(separator + 1),
-    }
-  } catch {
-    return
+  const search = new URLSearchParams(location.search)
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ""))
+  if (!search.has("auth_token") && !hash.has("auth_token")) return
+  const without = (params: URLSearchParams, text: string, mark: string) => {
+    if (!params.has("auth_token")) return text
+    params.delete("auth_token")
+    return params.size ? `${mark}${params}` : ""
   }
+  replace(`${location.pathname}${without(search, location.search, "?")}${without(hash, location.hash, "#")}`)
 }
 
 export function createSdkForServer({
   server,
+  login,
   ...config
 }: Omit<NonNullable<Parameters<typeof createVectorClient>[0]>, "baseUrl"> & {
   server: ServerConnection.HttpBase
+  /** The user name and password for each request, for a client that outlives a change of them. Default: `server`'s. */
+  login?: () => Pick<ServerConnection.HttpBase, "username" | "password">
 }) {
   const insecure = insecurePasswordReason(server)
   if (insecure) throw new Error(insecure)
+  if (login)
+    return createVectorClient({
+      ...config,
+      baseUrl: server.url,
+      fetch: async (request) => {
+        const present = login()
+        const refused = insecurePasswordReason({ url: server.url, password: present.password })
+        if (refused) throw new Error(refused)
+        if (present.password)
+          request.headers.set(
+            "Authorization",
+            `Basic ${basicAuthTokenFromCredentials({ username: present.username, password: present.password })}`,
+          )
+        return (config.fetch ?? globalThis.fetch)(request)
+      },
+    })
   const auth = (() => {
     if (!server.password) return
     return {

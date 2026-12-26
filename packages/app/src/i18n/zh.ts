@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -306,6 +307,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "此处仅能附加图片、PDF 或文本文件。",
   "prompt.toast.modelAgentRequired.title": "请选择智能体和模型",
   "prompt.toast.modelAgentRequired.description": "发送提示前请先选择智能体和模型。",
+  "prompt.zdr.waiting":
+    "尚未发送。Vector 正在检查零数据保留允许哪些内容，确认后会发送你的消息。如果你在此之前修改了消息，请重新发送。",
+  "prompt.zdr.unknown.title": "你的消息未发送",
+  "prompt.zdr.unknown.description": "Vector 无法确定零数据保留是否已开启，因此你的消息留在这里。再次发送即可重新检查。",
+  "prompt.zdr.dropped.description": "Vector 当时仍在进行发送前检查。它还在你编写时所在的消息框里，你可以再次发送。",
   "prompt.toast.worktreeCreateFailed.title": "创建工作树失败",
   "prompt.toast.sessionCreateFailed.title": "创建会话失败",
   "prompt.toast.shellSendFailed.title": "发送 shell 命令失败",
@@ -329,6 +335,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector 已在你的浏览器中打开登录页面。批准后，浏览器会跳转到一个无法加载的页面，因为 Vector 的引擎运行在另一台计算机上。请从地址栏复制该页面的完整地址并粘贴到这里。",
   "mcp.signIn.field": "未能加载的页面地址",
+  "mcp.signIn.noBrowser": "Vector 无法打开浏览器。请在这台计算机上打开此链接以登录：{{url}}",
+  "mcp.signIn.open": "打开登录页面",
   "mcp.signIn.openAgain": "重新打开登录页面",
   "mcp.signIn.finish": "完成登录",
   "mcp.signIn.problem.invalid": "这不是网址。请粘贴浏览器地址栏中的完整地址。",
@@ -441,10 +449,14 @@ export const dict = {
   "toast.workspace.disabled.title": "工作区已禁用",
   "toast.workspace.disabled.description": "侧边栏只显示主工作树",
   "toast.permissions.autoaccept.on.title": "正在自动接受权限",
-  "toast.permissions.autoaccept.on.description":
-    "权限请求将被自动批准。Vector Cloud 账户更改、敏感的浏览器操作、电脑操作和重复的工具调用仍会请求确认。",
+  "toast.permissions.autoaccept.on.description": `权限请求将被自动批准。Vercel 和 Supabase 账户更改、敏感的浏览器操作、${Hands.NAME}和重复的工具调用仍会请求确认。`,
   "toast.permissions.autoaccept.off.title": "已停止自动接受权限",
   "toast.permissions.autoaccept.off.description": "权限请求将需要批准",
+  "toast.permissions.mode.failed.title": "Vector 无法更改模式",
+  "toast.permissions.mode.unknown.description":
+    "Vector 无法确认此处在编辑和运行命令前是否会先询问。未发送或更改任何内容。请重试。",
+  "toast.permissions.mode.refused.description":
+    "此对话已在另一个窗口或另一台电脑上设为 Manual。请在那里更改，或开始新的对话。",
   "toast.model.none.title": "未选择模型",
   "toast.model.none.description": "请先连接提供商以总结此会话",
   "toast.file.loadFailed.title": "加载文件失败",
@@ -802,7 +814,7 @@ export const dict = {
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新权限失败",
   "settings.permissions.page.description":
-    "此文件夹中 {{agent}} 智能体的每个工具规则，来自你的设置和 Vector 的默认值。要更改规则，请编辑设置文件中的 permission。",
+    "此文件夹中 {{agent}} 智能体的每个工具规则，来自你的设置和 Vector 的默认值。要更改规则，请编辑设置文件中的 permission。在 Manual 模式下，凡是你自己的设置文件未允许的编辑和命令，Vector 也会先询问。",
   "settings.permissions.approved.title": "始终允许",
   "settings.permissions.approved.description":
     "你在此文件夹中回答“始终允许”的项目。在你退出 Vector 之前它们一直被允许。移除某项后会再次询问。",
@@ -864,6 +876,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "在 shell 沙箱之外运行 shell 命令。“始终允许”会让之后每条无法放入沙箱的命令都不经询问在沙箱之外运行",
   "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外打开终端。每次都会询问",
+  "session.permission.read.link": "{{name}} 是指向 {{target}} 的链接",
   "session.permission.unsandboxed.command": "命令",
 
   "session.delete.failed.title": "删除会话失败",

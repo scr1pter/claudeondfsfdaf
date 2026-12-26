@@ -9,7 +9,7 @@ import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import type { ModelPlanModel } from "../../../api/_lib/model-plan-config"
 import { CODIUM_TIER_MODELS } from "../../../api/_lib/codium-catalog"
 import { reviewPanelServed, secondOpinionServed } from "../../../api/_lib/model-plan-models"
-import { codiumFakes, codiumTestEnvironment } from "./fixture/codium-fakes"
+import { codiumFakes, codiumTestEnvironment, FIXTURE_CREDITS, FIXTURE_PRICES } from "./fixture/codium-fakes"
 
 const all: PerkServices = Object.fromEntries(PERK_IDS.map((perk) => [perk, () => true]))
 // Everything the everywhere perk's readiness reads (EV-08), saved and restored around each case.
@@ -300,6 +300,19 @@ describe("A27 qualified public catalog", () => {
     expect(invalid.plans.map((plan) => plan.multiple)).toEqual([1, 5.5, 12, 25])
   })
 
+  test("a model whose largest request is more than a plan's day promises that plan no tasks", async () => {
+    const argon = CODIUM_TIER_MODELS.find((entry) => entry.id === "google/gemini-4-argon")!
+    const result = await publicCodiumTiers(codiumFakes().fetcher, { models: [argon], qualify: () => true })
+    // Every plan includes Gemini, but its largest request does not fit a Plus day at the fixture's allowance.
+    expect(result.models[0]!.plans).toEqual(["vector-10", "vector-50", "vector-100", "vector-200"])
+    expect(result.plans.map((plan) => plan.tasks[0] === null)).toEqual([true, false, false, false])
+    // With an allowance whose day has room, Plus has its range as the others do.
+    for (const price of FIXTURE_PRICES)
+      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 3)
+    const roomy = await publicCodiumTiers(codiumFakes().fetcher, { models: [argon], qualify: () => true })
+    expect(roomy.plans.every((plan) => plan.tasks[0] !== null)).toBe(true)
+  })
+
   test("a later catalog-store failure also clears otherwise readable perks", async () => {
     process.env.CODIUM_LISTED_PERKS = "remote"
     const fakes = codiumFakes()
@@ -335,9 +348,16 @@ describe("A27 qualified public catalog", () => {
 // reach. Today no staged route is accepted, so neither is ready until A60 accepts the routes.
 describe("A35 Second opinion and review panel readiness", () => {
   const tiers = CODIUM_TIER_MODELS as unknown as ModelPlanModel[]
-  const SOL = "openai/gpt-6.1-sol"
   const ARGON = "google/gemini-4-argon"
   const HAIKU = "anthropic/claude-haiku-5.5"
+
+  test("not ready while a plan's day is too small for its reviewers", async () => {
+    // A quarter of the fixture's allowances: 0.25 a day on Plus, where the largest request to Haiku, the panel judge,
+    // sets aside 0.2532.
+    for (const price of FIXTURE_PRICES)
+      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) / 4)
+    expect(await reviewPanelServed(codiumFakes().fetcher, { models: tiers, qualify: () => true })).toBe(false)
+  })
 
   test("ready only while every plan that includes them can reach its judges and its pair", async () => {
     const fakes = codiumFakes()
@@ -347,14 +367,15 @@ describe("A35 Second opinion and review panel readiness", () => {
     expect(await secondOpinionServed(fakes.fetcher, { models: tiers })).toBe(false)
     expect(await reviewPanelServed(fakes.fetcher, { models: tiers })).toBe(false)
 
-    // Pro's judges are Sol and Argon: with both switched off, Pro has no judge and Second opinion is not ready.
+    // On Pro, Argon judges every other lab's models and Terra judges only Argon's: with Argon off no pair is left, and
+    // Second opinion is not ready on any plan.
     const judgesOff = codiumFakes()
     await judgesOff.fetcher(process.env.KV_REST_API_URL!, {
       method: "POST",
-      body: JSON.stringify(["SADD", codiumKey("models-off"), SOL, ARGON]),
+      body: JSON.stringify(["SADD", codiumKey("models-off"), ARGON]),
     })
     expect(await secondOpinionServed(judgesOff.fetcher, { models: tiers, qualify: () => true })).toBe(false)
-    // Plus's panel judge is Haiku: without it Plus has no three-lab panel.
+    // Plus's and Pro's panel judge is Haiku: without it they have no three-lab panel.
     const haikuOff = codiumFakes()
     await haikuOff.fetcher(process.env.KV_REST_API_URL!, {
       method: "POST",
@@ -378,7 +399,9 @@ describe("A35 Second opinion and review panel readiness", () => {
     const unavailable = (async (_input: RequestInfo | URL) => new Response(null, { status: 503 })) as typeof fetch
     expect(
       await listedPerks(unavailable, {
-        services: { "second-opinion": (fetcher) => secondOpinionServed(fetcher, { models: tiers, qualify: () => true }) },
+        services: {
+          "second-opinion": (fetcher) => secondOpinionServed(fetcher, { models: tiers, qualify: () => true }),
+        },
       }),
     ).toEqual(new Set())
   })

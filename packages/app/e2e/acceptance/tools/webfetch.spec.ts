@@ -5,6 +5,8 @@ import {
   newProject,
   newSession,
   openProject,
+  permissionDock,
+  questionTakesAnswer,
   sendPrompt,
   test,
   transcript,
@@ -24,15 +26,15 @@ const DOC = {
 }
 const OTHER = { type: "text/plain; charset=utf-8", body: "plain text from the second page\n" }
 
-const dock = (page: Page) => page.locator('[data-component="dock-prompt"][data-kind="permission"]')
-
 /**
  * Answers the fetch ask, after which the private-network ask takes the dock at once, so the dock never empties between
  * them (answerPermission waits for it to). Waits until the dock names the origin instead.
  */
 async function answerFetch(page: Page, label: "Allow once" | "Allow always", origin: string) {
-  await dock(page).getByRole("button", { name: label, exact: true }).click()
-  await expect(dock(page).locator("code")).toHaveText([origin])
+  await expect(permissionDock(page)).toBeVisible()
+  await questionTakesAnswer(page)
+  await permissionDock(page).getByRole("button", { name: label, exact: true }).click()
+  await expect(permissionDock(page).locator("code")).toHaveText([origin])
 }
 
 // Each test's site closes after it, passed or not.
@@ -60,8 +62,8 @@ test("allowing the fetch and the private network once brings the page to the mod
   await sendPrompt(page, `Read ${url}`)
 
   // The first ask names the address, the second the origin; nothing has reached the site until both are answered.
-  await expect(dock(page)).toContainText("Fetch content from a URL")
-  await expect(dock(page).locator("code")).toHaveText([url])
+  await expect(permissionDock(page)).toContainText("Fetch content from a URL")
+  await expect(permissionDock(page).locator("code")).toHaveText([url])
   expect(site.requests).toEqual([])
   await answerFetch(page, "Allow once", site.origin)
   expect(site.requests).toEqual([])
@@ -136,7 +138,7 @@ test("allowing always covers the next page of the same site without asking", asy
   )
   await sendPrompt(page, `Now read ${site.origin}/other.txt`)
   await waitForReply(page, "Fetched the second page too.")
-  await expect(dock(page)).toHaveCount(0)
+  await expect(permissionDock(page)).toHaveCount(0)
   expect(site.requests).toEqual(["/doc", "/other.txt"])
   const chats = await model.chats()
   expect(toolResults(chats[3]).at(-1)).toContain("plain text from the second page")

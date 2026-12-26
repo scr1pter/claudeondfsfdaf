@@ -108,6 +108,8 @@ import type {
   PtysGetOutput,
   PtysUpdateInput,
   PtysUpdateOutput,
+  PtysFailureInput,
+  PtysFailureOutput,
   PtysRemoveInput,
   PtysRemoveOutput,
   QuestionsListRequestsInput,
@@ -351,6 +353,7 @@ export function make(options: ClientOptions) {
               previewHash: input["previewHash"],
               remember: input["remember"],
               includeScreenshots: input["includeScreenshots"],
+              untilMessageID: input["untilMessageID"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 403],
@@ -368,7 +371,7 @@ export function make(options: ClientOptions) {
                 throw new Error(`Refusing cross-origin endpoint path: ${path}`)
               return path
             })(),
-            query: { includeScreenshots: input["includeScreenshots"] },
+            query: { includeScreenshots: input["includeScreenshots"], untilMessageID: input["untilMessageID"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 403],
             empty: false,
@@ -1268,7 +1271,24 @@ export function make(options: ClientOptions) {
               return path
             })(),
             query: { location: input["location"] },
-            body: { title: input["title"], size: input["size"] },
+            body: { title: input["title"], size: input["size"], dismissedFailure: input["dismissedFailure"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      failure: (input: PtysFailureInput, requestOptions?: RequestOptions) =>
+        request<PtysFailureOutput>(
+          {
+            method: "GET",
+            path: (() => {
+              const path = `/api/pty/${encodeURIComponent(input.ptyID)}/failure`
+              if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
+                throw new Error(`Refusing cross-origin endpoint path: ${path}`)
+              return path
+            })(),
+            query: { location: input["location"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 403, 404],
             empty: false,

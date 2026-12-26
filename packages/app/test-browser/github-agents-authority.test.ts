@@ -110,3 +110,23 @@ test("retirement callbacks cannot introduce reactive read loops into the status 
   expect(reads).toBe(1)
   live.dispose()
 })
+
+test("a status that could not be read says why in the desktop's own words", async () => {
+  const failures = [
+    new Error("Error invoking remote method 'github-agents-status': Error: Vector did not run git here."),
+    new Error(""),
+  ]
+  const live = createRoot((dispose) => ({
+    ...createAgentsStatus({
+      cwd: () => "/same",
+      api: () => ({ status: () => Promise.reject(failures.shift()) }),
+    }),
+    dispose,
+  }))
+  await settle()
+  expect(live.state).toMatchObject({ error: "Vector did not run git here.", loading: false })
+  live.reload()
+  await settle()
+  expect(live.state).toMatchObject({ error: "Could not check GitHub. Try again.", loading: false })
+  live.dispose()
+})

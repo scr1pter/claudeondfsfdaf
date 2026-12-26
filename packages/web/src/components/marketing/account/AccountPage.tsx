@@ -3,6 +3,8 @@ import { LoaderCircle } from "lucide-react"
 import { type SubmitEventHandler, useEffect, useState } from "react"
 import vectorMark from "../../../assets/vector-mark.webp"
 import {
+  LINK_EXPIRED,
+  accountLinkExpired,
   exchangeAccountCode,
   readAccountApiResponse,
   setAccountPassword,
@@ -75,14 +77,21 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
             return
           }
         }
+        const expired = !code && accountLinkExpired(location)
+        if (expired) history.replaceState({}, "", "/account")
         const session = await client.auth.getSession()
         if (session.error) throw session.error
+        if (!session.data.session && expired) {
+          location.replace("/login?link=expired")
+          return
+        }
         if (!session.data.session) {
           location.replace(`/login?returnTo=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`)
           return
         }
         const accessToken = session.data.session.access_token
         setToken(accessToken)
+        if (expired) setError(`${LINK_EXPIRED} For a new one, sign out and choose Forgot password?`)
         await loadAccount(accessToken)
       })
       .catch((cause) => setError(cause instanceof Error ? cause.message : "Vector could not load your account."))
@@ -223,7 +232,7 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
                   This cannot be undone. Vector deletes your account and sign-in and stops the CLI tokens this account
                   has issued. Any Vector Codium plan ends at once, and what is left of this month can no longer be used.
                   {workspaces &&
-                    " Access to your Vector cloud workspaces closes immediately, and their files are queued for cleanup, which may take time."}{" "}
+                    " Access to your cloud workspaces closes immediately, and their files are queued for cleanup, which may take time."}{" "}
                   Repositories on your own machine are not touched, and neither is anything you have already published
                   to your own cloud accounts.
                 </p>

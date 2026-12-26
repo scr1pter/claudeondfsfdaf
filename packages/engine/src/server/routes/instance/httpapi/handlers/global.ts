@@ -2,11 +2,15 @@ import { ComputerPrivacy } from "@vectordevai/server/computer-privacy"
 import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
+import { ConfigV1 } from "@vectordevai/core/v1/config/config"
+import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { EventV2 } from "@vectordevai/core/event"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Redaction } from "@vectordevai/core/redaction"
+import { Permission } from "@/permission"
 import { Effect, Option, Queue, Schema } from "effect"
 import { omit } from "remeda"
 import * as Stream from "effect/Stream"
@@ -15,8 +19,8 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import * as Sse from "effect/unstable/encoding/Sse"
 import { RootHttpApi } from "../api"
 import { type Principal, RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
-import { GlobalUpgradeInput } from "../groups/global"
-import { configLocked } from "./config"
+import { GlobalForgetInput, GlobalUpgradeInput } from "../groups/global"
+import { configLocked, guestConfig } from "./config"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
@@ -39,6 +43,16 @@ function parseBody(body: string) {
     return undefined
   }
 }
+
+// What a config says about single sites in Vector's browser, in the file's order, without a rule that a later, wider one
+// undoes.
+const siteRules = (config: { readonly permission?: ConfigPermissionV1.Info }) =>
+  SiteRules.PERMISSIONS.flatMap((permission) => {
+    const rules = SiteRules.read([config.permission ?? {}], permission)
+    return rules.list
+      .filter((rule) => rule.own && rule.pattern !== "*" && rules.decided(rule.pattern) === rule.action)
+      .map((rule) => ({ permission, pattern: rule.pattern, action: rule.action }))
+  })
 
 export function globalEventResponse(principal: Principal) {
   return Effect.gen(function* () {
@@ -103,7 +117,7 @@ export function globalEventResponse(principal: Principal) {
       {
         contentType: "text/event-stream",
         headers: {
-          "Cache-Control": "no-cache, no-transform",
+          "Cache-Control": "no-store, no-transform",
           "X-Accel-Buffering": "no",
           "X-Content-Type-Options": "nosniff",
         },
@@ -119,6 +133,15 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const bridge = yield* EffectBridge.make()
     // The server's routes give the V2 sessions; a host of these routes alone runs none.
     const sessions = yield* Effect.serviceOption(SessionV2.Service)
+    const permissions = yield* Effect.serviceOption(Permission.Service)
+    // The user's choices about sites hold from the start: a trusted repository or an agent's own rules may refuse such a
+    // site, but not open it. An invalid config has no rules to hold, and says so where it is used.
+    if (Option.isSome(permissions))
+      yield* config.readGlobal().pipe(
+        Effect.map(siteRules),
+        Effect.flatMap((rules) => permissions.value.settle(rules, rules)),
+        Effect.catchCause((cause) => Effect.logWarning("could not read the site rules", { cause })),
+      )
     // A change to zero data retention, made here or by hand, reloads the idle instances, as a config update does, so
     // their providers, models and tools are built under the policy now in effect. A V2 session's drain sends through
     // @vectordevai/llm, which zero data retention cannot hold yet (F1), and a reload waits for it to finish, so while it
@@ -157,22 +180,54 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const configGet = Effect.fn("GlobalHttpApi.configGet")(function* () {
       const global = { ...Redaction.redactConfig(yield* config.getGlobal()), locked: Config.lockedKeys() }
       // Vector Local's block is the owner's: their model servers' addresses, identities and the services they allowed.
-      // So is Vector everywhere's: this computer's project folders and limits. A guest loads the app from this route
-      // but cannot change it, so it gets the rest.
-      if (!(yield* RequestOwner.owner)) return omit(global, ["local", "everywhere"])
+      // A guest loads the app from this route but cannot change it, so it gets the rest (guestConfig).
+      if (!(yield* RequestOwner.owner)) return omit(guestConfig(global), ["local"])
       return global
+    })
+
+    // A choice about a site in Vector's browser holds from now on, also in a run that is already going: importing a
+    // sign-in sets its site to ask, and nothing said before the import may answer for it.
+    const settle = Effect.fnUntraced(function* (chosen: ConfigV1.Info) {
+      if (Option.isNone(permissions)) return
+      const named = siteRules(chosen)
+      const rules = yield* config.readGlobal().pipe(
+        Effect.map(siteRules),
+        Effect.catchCause(() => Effect.succeed(named)),
+      )
+      yield* permissions.value.settle(rules, named)
     })
 
     // The global config as GET returns it after the save: every global file merged, not only the one the update
     // wrote, so a client can keep the response as its copy (the app's Settings switches do).
     const configUpdate = Effect.fn("GlobalHttpApi.configUpdate")(function* (ctx) {
-      const locked = Config.lockedIn(ctx.payload, "global")
+      // A field the update carries as undefined is removed from the file.
+      const patch = ctx.query.reset
+        ? { ...ctx.payload, compaction: { ...ctx.payload.compaction, max_context: undefined } }
+        : ctx.payload
+      const locked = Config.lockedIn(patch, "global")
       if (locked.length > 0) return yield* configLocked(locked)
-      const result = yield* config.updateGlobal(ctx.payload)
+      const result = yield* config.updateGlobal(patch)
+      yield* settle(ctx.payload)
       if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       // An update that wrote nothing keeps the cached config, which may predate an edit made outside Vector.
       if (!result.changed) yield* config.invalidate()
       return yield* configGet()
+    })
+
+    const configForget = Effect.fn("GlobalHttpApi.configForget")(function* (ctx: {
+      payload: typeof GlobalForgetInput.Type
+    }) {
+      const locked = Config.lockedIn(ctx.payload, "global")
+      if (locked.length > 0) return yield* configLocked(locked)
+      const result = yield* config.updateGlobal({}, ctx.payload.permission)
+      if (!result.changed) return false
+      yield* settle({})
+      bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
+      return true
+    })
+
+    const zdr = Effect.fn("GlobalHttpApi.zdr")(function* () {
+      return { enabled: ZdrState.current().enabled }
     })
 
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {
@@ -246,6 +301,8 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
+      .handle("configForget", configForget)
+      .handle("zdr", zdr)
       .handle("dispose", dispose)
       .handleRaw("upgrade", upgradeRaw)
   }),

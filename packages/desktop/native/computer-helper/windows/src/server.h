@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.h"
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -29,6 +30,9 @@ struct OperationContext {
   std::function<bool()> is_current;
   // Every actual mutation must execute inside this short authority fence.
   std::function<bool(const std::function<void()>&)> with_current;
+  // Set while this operation has clicked, typed or acted, or may have. Whatever ends the operation, its answer then
+  // says so. Moving the pointer alone does not count.
+  std::shared_ptr<std::atomic<bool>> acted = std::make_shared<std::atomic<bool>>(false);
 };
 
 class Dispatcher final {
@@ -61,6 +65,9 @@ class Dispatcher final {
     std::function<bool()> available = [] { return true; };
     std::function<bool(const ServerSession&)> foreground_ready = [](const auto&) { return true; };
     std::function<bool(const ServerSession&)> foreground_pending = [](const auto&) { return false; };
+    // Metadata only. A nonempty reason means that this helper may never act again, whatever the session: an action or
+    // press that nobody can account for. Every mutating operation is refused with it.
+    std::function<std::wstring_view()> spent = [] { return std::wstring_view{}; };
     // Cached metadata only; checked at actual native event publication under authority.
     std::function<bool(const JsonObject&, const std::optional<ServerSession>&)> native_event_current = [](const auto&, const auto&) { return true; };
     std::function<JsonObject()> features;
@@ -90,7 +97,7 @@ class Dispatcher final {
   bool closed() const;
   bool physical_input(const JsonObject& event, const ServerSession& expected, bool takeover);
   bool stop_from_physical_input(std::wstring_view by, const ServerSession& expected);
-  bool input_detection(bool alive, std::wstring_view reason, const ServerSession& expected);
+  bool input_detection(bool alive, std::wstring_view reason, const ServerSession& expected, std::wstring_view detail = {});
   void foreground_readiness_changed(const ServerSession& expected);
   void notify_display_change();
 

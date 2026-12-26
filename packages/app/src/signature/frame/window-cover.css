@@ -1,0 +1,41 @@
+/*
+ * A place that takes the whole window (window-cover.ts). The frame's own parts are not drawn; what they know (width,
+ * mode, how far the list was scrolled) stays with them.
+ */
+html[data-shell="signature"][data-vxs-cover="window"]
+  :is([data-vxs-part="sidebar-slot"], [data-vxs-part="hidden-chrome"], [data-vxs-session-tabs]) {
+  display: none;
+}
+
+html[data-shell="signature"][data-vxs-cover="window"] [data-vxs-stage] {
+  padding: 0 !important;
+}
+
+/* A question over the stage stands beside the place's first column, whose top is the window's. */
+html[data-shell="signature"][data-vxs-cover="window"]
+  [data-vxs-shell]
+  > [data-component="prompt-trust-banner"]
+  ~ [data-vxs-stage] {
+  position: absolute;
+  inset: 0;
+}
+
+html[data-shell="signature"][data-vxs-cover="window"] [data-vxs-shell] > [data-component="prompt-trust-banner"] {
+  position: relative;
+  z-index: 1;
+  align-self: flex-end;
+  width: calc(100% - var(--vxs-stage-left, 0px));
+  padding-left: 16px !important;
+  background-color: var(--vxs-main);
+}
+
+/* The place paints its two columns itself, over what is behind the sidebar elsewhere (frame.css, window-material.css). */
+html[data-shell="signature"][data-vxs-cover="window"] :is([data-vxs-stage], [data-vxs-place]) {
+  background: transparent !important;
+}
+
+/* No card in a frame here: the place reaches the window's edges. */
+html[data-shell="signature"][data-vxs-cover="window"][data-vxs-window="inset"] [data-vxs-stage] > * {
+  border: 0;
+  border-radius: 0;
+}

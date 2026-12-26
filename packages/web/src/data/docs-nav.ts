@@ -147,18 +147,15 @@ export const docsNav: DocGroup[] = [
       },
       {
         id: "cloud-services",
-        title: "Vector Cloud",
-        blurb: "Deployments, domains, databases and logs through your own Vercel and Supabase accounts.",
-      },
-      {
-        id: "multiplayer",
-        title: "Multiplayer and Follow mode",
-        blurb: "One workspace, several people, and an editor that follows the agent as it types.",
+        title: "Deploying",
+        blurb:
+          "Ask the agent to deploy: it pushes to the branch your host deploys or uses the host's own command line, with your own sign-in.",
       },
       {
         id: "desktop-app",
         title: "The desktop app",
-        blurb: "Agent and Editor are two modes over the same local repository and session.",
+        blurb:
+          "Agent and Editor are two modes over the same local repository and session, and Follow mode opens each file as the agent edits it.",
       },
     ],
   },
@@ -238,7 +235,8 @@ export const docsMoved: Record<string, string> = {
   "cli-models": "models#cli-models",
   velocity: "models",
   "api-platform": "sdk",
-  follow: "multiplayer#follow",
+  follow: "desktop-app#follow",
+  multiplayer: "desktop-app#follow",
   "agent-editor": "desktop-app#agent-editor",
   composer: "desktop-app#composer",
   transcript: "desktop-app#transcript",

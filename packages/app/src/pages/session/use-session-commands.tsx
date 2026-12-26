@@ -1,4 +1,6 @@
+import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
+import { onCleanup } from "solid-js"
 import { useCommand, type CommandOption } from "@/context/command"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { previewSelectedLines } from "@vectordevai/session-ui/pierre/selection-bridge"
@@ -9,26 +11,37 @@ import { useLocal } from "@/context/local"
 import { usePermission } from "@/context/permission"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { showToast } from "@/utils/toast"
+import { useSignature } from "@/signature/flag"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
-import { extractPromptFromParts } from "@/utils/prompt"
+import { putBack, stillWaits } from "@/components/prompt-input/submit"
+import { ranCommand, takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
+import { openDoor } from "@/signature/frame/doors"
+import { editorFiles, registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
+import { messagePlace, selectVisibleUserMessages } from "@/pages/session/timeline/model"
 import { useFollowups } from "@/features/followup/followup-queue"
+import { beforeStop } from "@/features/followup/unread"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { helperTargets, stopSession } from "@/features/background-tasks/stop-helpers"
 import { isLive } from "@/features/background-tasks/subagent-model"
 import {
@@ -37,6 +50,10 @@ import {
   type WorkflowOpenDetail,
 } from "@/features/background-tasks/workflow-model"
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
+import { contextPopup } from "@/components/session/session-context-popup-state"
+import { useUndoFiles } from "@/components/session/undo-files-dialog"
+import { giveToBox, guardBox } from "@/signature/composer/keep-keyboard"
+import { ZDR_CONFIRM_MS, ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -54,6 +71,7 @@ const withCategory = (category: string) => {
 
 export const useSessionCommands = (actions: SessionCommandContext) => {
   const command = useCommand()
+  const signature = useSignature()
   const dialog = useDialog()
   const file = useFile()
   const language = useLanguage()
@@ -61,8 +79,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const platform = usePlatform()
   const settings = useSettings()
   const sync = useSync()
+  const serverSync = useServerSync()
   const terminal = useTerminal()
   const sessionTabs = useTabs()
   const layout = useLayout()
@@ -114,9 +134,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   }
   const userMessages = () => messages().filter((m) => m.role === "user") as UserMessage[]
   const visibleUserMessages = () => {
-    const revert = info()?.revert?.messageID
-    if (!revert) return userMessages()
-    return userMessages().filter((m) => m.id < revert)
+    return selectVisibleUserMessages(userMessages(), info()?.revert?.messageID)
   }
 
   const showAllFiles = () => {
@@ -161,11 +179,42 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     return permission.isAutoAcceptingDirectory(sdk().directory)
   }
   const openFile = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-file"),
-      (x) => dialog.show(() => <x.DialogSelectFile onOpenFile={showAllFiles} />),
-    )
+    openDoor("palette", {}, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-file"),
+        (x) => dialog.show(() => <x.DialogSelectFile onOpenFile={showAllFiles} />),
+      )
+    })
   }
+  // The Signature palette stands in the frame, outside this session: its files come from here.
+  onCleanup(
+    registerSessionFiles({
+      recent: () => {
+        const active = tabState.activeFileTab()
+        const open = tabState.openedTabs().filter((tab) => tab !== active)
+        return [...(active ? [active] : []), ...open].flatMap((tab) => file.pathFromTab(tab) ?? [])
+      },
+      root: async () => {
+        if (!file.tree.state("")?.loaded) await file.tree.list("")
+        return file.tree
+          .children("")
+          .filter((node) => node.type === "file")
+          .map((node) => node.path)
+      },
+      search: (query) => file.searchFiles(query),
+      open: (path) => {
+        // A file tab would close the code editor: the editor opens the file itself.
+        const edit = tabs().active() === "codespace" ? editorFiles() : undefined
+        if (edit) return edit(path)
+        const tab = file.tab(path)
+        void tabs().open(tab)
+        void file.load(path)
+        if (!view().reviewPanel.opened()) view().reviewPanel.open()
+        layout.fileTree.setTab("all")
+        tabs().setActive(tab)
+      },
+    }),
+  )
 
   const closeTab = () => {
     const tab = closableTab()
@@ -204,12 +253,21 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     void tabs().open("codespace")
     tabs().setActive("codespace")
     announceWorkspaceMode("editor")
-    if (alreadyOpen) return
+    // Signature's editor fills the window: it needs no notice saying that it opened.
+    if (alreadyOpen || signature()) return
     showToast({
       title: "Vector Codespace opened",
       description: "The synced editor is open. Pick a file in Codespace to inspect or review code.",
     })
   }
+
+  // Each session remembers whether its Editor is open. In the redesign the sidebar's Agent and Editor switch says what
+  // the session on screen shows, also when it was reached by Back or a reload.
+  createEffect(() => {
+    if (!settings.shell.signature()) return
+    sessionKey()
+    announceWorkspaceMode(view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
+  })
 
   const closeCodespace = () => {
     view().reviewPanel.close()
@@ -268,28 +326,29 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }),
   ]
 
-  const chooseMcp = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-mcp"),
-      (x) => dialog.show(() => <x.DialogSelectMcp />),
-    )
-  }
+  const chooseMcp = () =>
+    openDoor("connections", { rest: "mcp" }, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-mcp"),
+        (x) => dialog.show(() => <x.DialogSelectMcp />),
+      )
+    })
 
-  const choosePlugins = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-plugins"),
-      (x) => dialog.show(() => <x.DialogSelectPlugins />),
-    )
-  }
+  const choosePlugins = () =>
+    openDoor("connections", { rest: "plugins" }, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-plugins"),
+        (x) => dialog.show(() => <x.DialogSelectPlugins />),
+      )
+    })
 
-  const toggleAutoAccept = () => {
+  const toggleAutoAccept = async () => {
     const sessionID = params.id
-    if (sessionID) permission.toggleAutoAccept(sessionID, sdk().directory)
-    else permission.toggleAutoAcceptDirectory(sdk().directory)
-
-    const active = sessionID
-      ? permission.isAutoAccepting(sessionID, sdk().directory)
-      : permission.isAutoAcceptingDirectory(sdk().directory)
+    const directory = sdk().directory
+    const active = !isAutoAcceptActive()
+    if (!sessionID) permission.toggleAutoAcceptDirectory(directory)
+    // The engine did not take it, and the person was told why.
+    if (sessionID && !(await permission.toggleAutoAccept(sessionID, directory))) return
     showToast({
       title: active
         ? language.t("toast.permissions.autoaccept.on.title")
@@ -300,53 +359,91 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
+  const askUndoFiles = useUndoFiles()
+
+  /** The messages as an undo writes them into the box: one of them can stand there. */
+  const takenBefore = (messages: UserMessage[]) =>
+    messages
+      .filter((item) => !stillWaits(item.id))
+      .map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+  /** The commands among them that ran in the terminal. */
+  const ranBefore = (items: UserMessage[]) =>
+    items.flatMap((item) => ranCommand(item.id, messages(), sync().data.part) ?? [])
+
+  /** Ends what works or waits in this conversation, as Stop does: a message sent now would make an undo final. */
+  const halting = (sessionID: string) => {
+    const data = sync().data
+    const client = sdk().client
+    return async () => {
+      stopWaits(sessionID)
+      if (!data.session_working(sessionID)) return
+      stopComputer(platform, sessionID)
+      await client.session.abort({ sessionID }).catch(() => {})
+    }
+  }
+
   const undo = async () => {
     const sessionID = params.id
     if (!sessionID) return
+    const halt = halting(sessionID)
     const owner = sessionOwnership.capture()
     const client = sdk().client
     const directory = sdk().directory
     const promptSession = prompt.capture()
     const revert = info()?.revert?.messageID
-    const messages = userMessages()
-    const message = findLast(messages, (x) => !revert || x.id < revert)
+    const messages = userMessages().toSorted(MessageOrder.compare)
+    // The last one has not left yet: stopped, it goes back into its box by itself.
+    if (messages.some((item) => stillWaits(item.id))) return stopWaits(sessionID)
+    const message = selectVisibleUserMessages(messages, revert).at(-1)
     if (!message) return
     const parts = sync().data.part[message.id]
-
-    if (sync().data.session_working(sessionID)) {
-      await client.session.abort({ sessionID }).catch(() => {})
+    const held = revert ? takenBefore(messages) : []
+    const ran = {
+      command: ranCommand(message.id, sync().data.message[sessionID] ?? [], sync().data.part),
+      before: revert ? ranBefore(messages) : [],
     }
+    const files = await askUndoFiles({ client, sessionID, messageID: message.id, pending: !!revert, undo: true })
+    if (!files) return
+    await halt()
 
     await runCommand({
       owner,
       prompt: promptSession,
-      request: () => client.session.revert({ sessionID, messageID: message.id }),
+      request: () => client.session.revert({ sessionID, messageID: message.id, ...files }),
       updatePrompt: (promptSession) => {
-        if (parts) promptSession.set(extractPromptFromParts(parts, { directory }))
+        if (!parts) return
+        putBack(promptSession, takenBack(parts, { directory }), held, parts, ran)
       },
-      updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
+      updateViewport: () => setActiveMessage(selectVisibleUserMessages(messages, message.id).at(-1)),
     })
   }
 
   const redo = async () => {
     const sessionID = params.id
     if (!sessionID) return
+    const halt = halting(sessionID)
     const owner = sessionOwnership.capture()
     const client = sdk().client
-    const messages = userMessages()
+    const messages = userMessages().toSorted(MessageOrder.compare)
     const promptSession = prompt.capture()
 
     const revertMessageID = info()?.revert?.messageID
     if (!revertMessageID) return
 
-    const next = messages.find((x) => x.id > revertMessageID)
+    const place = messagePlace(messages, revertMessageID)
+    const next = messages.find((x) => place(x) > 0)
+    const held = next ? [] : takenBefore(messages)
+    const ran = { before: next ? [] : ranBefore(messages) }
+    const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
+    if (!files) return
+    await halt()
     if (!next) {
       await runCommand({
         owner,
         prompt: promptSession,
-        request: () => client.session.unrevert({ sessionID }),
-        updatePrompt: (promptSession) => promptSession.reset(),
-        updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
+        request: () => client.session.unrevert({ sessionID, ...files }),
+        updatePrompt: (promptSession) => putBack(promptSession, undefined, held, [], ran),
+        updateViewport: () => setActiveMessage(findLast(messages, (x) => place(x) >= 0)),
       })
       return
     }
@@ -354,16 +451,19 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     await runCommand({
       owner,
       prompt: promptSession,
-      request: () => client.session.revert({ sessionID, messageID: next.id }),
+      request: () => client.session.revert({ sessionID, messageID: next.id, ...files }),
       updatePrompt: () => undefined,
-      updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < next.id)),
+      updateViewport: () => setActiveMessage(selectVisibleUserMessages(messages, next.id).at(-1)),
     })
   }
 
+  let compactWaits = false
   const compact = async () => {
     const sessionID = params.id
     if (!sessionID) return
 
+    await serverSync().providersSettled(sdk().directory)
+    if (params.id !== sessionID) return
     const model = local.model.current()
     if (!model) {
       showToast({
@@ -373,7 +473,20 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       return
     }
 
-    await sdk().client.session.summarize({
+    // The summary sends the whole conversation to the model, so it waits as a message does.
+    if (compactWaits) return
+    compactWaits = true
+    const client = sdk().client
+    const ended = stopSignal(sessionID)
+    const known = await local.zdr.confirm(ZDR_CONFIRM_MS)
+    compactWaits = false
+    // Stopped or undone while it waited: a summary would make the undo final.
+    if (ended.aborted) return
+    if (!known) {
+      showToast({ title: language.t("command.session.compact"), description: ZDR_UNKNOWN, variant: "error" })
+      return
+    }
+    await client.session.summarize({
       sessionID,
       modelID: model.id,
       providerID: model.provider.id,
@@ -391,8 +504,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const sessionID = params.id
     if (!sessionID) return
     // null clears the archive time. The updated session goes back into the session list.
-    const updated = await sdk().client.session.update({ sessionID, time: { archived: null } })
-    if (updated.data) sync().session.remember(updated.data)
+    const updated = await sdk()
+      .client.session.update({ sessionID, time: { archived: null } })
+      .catch((error: unknown) => {
+        if (!settings.shell.signature()) throw error
+        showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
+      })
+    if (updated?.data) sync().session.remember(updated.data)
   }
 
   const sessionCmds = () => [
@@ -413,8 +531,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }),
     sessionCommand({
       id: "session.new",
-      title: language.t("command.session.new"),
-      keybind: "mod+shift+s",
+      // The new design's own name and key for it (signature/commands/frame.command.ts), which Settings lists. This
+      // command of the open session stands before that one in the search box and answers the menu.
+      title: language.t(signature() ? "vxs.frame.command.sessionNew" : "command.session.new"),
+      keybind: signature() ? "mod+n,mod+shift+s" : "mod+shift+s",
       slash: "new",
       onSelect: () => {
         if (params.serverKey) {
@@ -445,7 +565,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.compact"),
       description: language.t("command.session.compact.description"),
       slash: "compact",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      // The engine deletes what is rolled back before it compacts.
+      disabled: !params.id || visibleUserMessages().length === 0 || !!info()?.revert,
       onSelect: compact,
     }),
     sessionCommand({
@@ -491,15 +612,16 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const contextCmds = () => [
     contextCommand({
       id: "context.window.open",
-      title: "Open Context Window",
-      description: "Open only the session context window without switching to Codespace review.",
+      title: language.t("command.context.show"),
+      description: language.t("command.context.show.description"),
       slash: "context",
-      onSelect: () => {
-        view().reviewPanel.open("context-button")
-        layout.fileTree.close()
-        void tabs().open("context")
-        tabs().setActive("context")
-      },
+      // The palette goes as this opens, so the focus goes back to the message and not to the palette's own field.
+      onSelect: (source) =>
+        contextPopup.open(
+          source === "palette"
+            ? (document.querySelector<HTMLElement>('[data-component="prompt-input"]') ?? undefined)
+            : undefined,
+        ),
     }),
     contextCommand({
       id: "context.addSelection",
@@ -649,12 +771,14 @@ export const useSessionTaskCommands = () => {
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
+  const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const sync = useSync()
   const followups = useFollowups()
   const tasks = useBackgroundTasks()
+  const platform = usePlatform()
   const params = useParams()
   const sessionCommand = withCategory(language.t("command.category.session"))
 
@@ -690,22 +814,29 @@ export const useSessionTaskCommands = () => {
   const stopAll = async () => {
     const sessionID = tasks?.rootID() ?? params.id
     if (!sessionID || !tasks) return
+    stopWaits(sessionID)
+    stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
-    void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
+    const server = ServerConnection.key(serverSDK().server)
+    void followups.pause(server, sessionID, "aborted", sync().data.session_working(sessionID))
+    const client = sdk().client
+    const unread = beforeStop({ client, sessionID, queue: followups.unread(server, sessionID) })
     const result = await stopSession({
-      client: sdk().client,
+      client,
       sessionID,
       capabilities: tasks.capabilities(),
       targets: helperTargets(agents()),
     }).catch((error: unknown) => {
       showToast({
         variant: "error",
-        title: language.t("prompt.toast.stopHelpersFailed.title"),
+        title: language.t("prompt.toast.stopFailed.title"),
         description: error instanceof Error ? error.message : undefined,
       })
       return undefined
     })
+    if (!result || result.goesOn) unread.failed()
     if (!result) return
+    if (!result.goesOn) void unread.stopped()
     if (result.failed > 0)
       showToast({
         variant: "error",
@@ -729,25 +860,37 @@ export const useSessionTaskCommands = () => {
     const sessionID = root()
     if (!sessionID || !tasks?.capabilities().workflows) return
     const client = sdk().client
-    void import("@/features/background-tasks/workflow-dialog").then((x) =>
-      dialog.show(() => (
-        <x.DialogWorkflow
-          client={client}
-          sessionID={sessionID}
-          name={name}
-          busy={() => sync().data.session_working(sessionID)}
-          compose={(text) => {
-            const target = prompt.capture()
-            const next = appendWorkflowRequest(target.current(), text)
-            target.set(
-              next,
-              next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
-            )
-            requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
-          }}
-        />
-      )),
-    )
+    const directory = sdk().directory
+    const props = {
+      client,
+      sessionID,
+      name,
+      settle: () => permission.settle(sessionID, directory),
+      busy: () => sync().data.session_working(sessionID),
+      compose: (text: string) => {
+        const target = prompt.capture()
+        const next = appendWorkflowRequest(target.current(), text)
+        // For the agent, also when the box waited for a terminal command.
+        target.setShell(false)
+        target.set(
+          next,
+          next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
+        )
+        // A second Enter was meant for the button: here it would send the message. The box is guarded at once, because the
+        // closing form can give it the focus before the next frame; ours waits until the form is gone.
+        const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+        if (!box) return
+        guardBox(box)
+        requestAnimationFrame(() => {
+          if (document.activeElement !== box) giveToBox(box)
+        })
+      },
+    }
+    openDoor("workflow", props, () => {
+      void import("@/features/background-tasks/workflow-dialog").then((x) =>
+        dialog.show(() => <x.DialogWorkflow {...props} />),
+      )
+    })
   }
 
   // `/workflow <name>` sent from the composer (submit.ts) opens the form for that saved workflow.

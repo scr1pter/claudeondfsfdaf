@@ -1,0 +1,143 @@
+/* Import sign-ins from Chrome (U59): the dialog's list, and the link in an empty browser. */
+html[data-shell="signature"] .vxs-import-signins [data-vxs="dialog-body"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-step] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-step]:focus {
+  outline: none;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="profile"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="sites"] {
+  flex: 0 1 280px;
+  min-height: 96px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  list-style: none;
+}
+
+html[data-shell="signature"] .vxs-import-signins ul[data-part="sites"] {
+  flex: 0 1 auto;
+  max-height: 280px;
+  min-height: 0;
+}
+
+html[data-shell="signature"] .vxs-import-signins :is([data-part="all"], [data-part="site"], [data-part="failure"]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+/* A long list draws only what is in view. */
+html[data-shell="signature"] .vxs-import-signins [data-part="site"] {
+  content-visibility: auto;
+  contain-intrinsic-height: 28px;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="site"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="all"] {
+  padding: 0 13px;
+}
+
+html[data-shell="signature"] .vxs-import-signins input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--vxs-accent-strong);
+}
+
+html[data-shell="signature"] .vxs-import-signins input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="note"] {
+  flex: none;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="failure"] {
+  min-height: 44px;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="failure"] [data-part="note"] {
+  display: block;
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="heading"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-import-signins :is([data-part="keychain"], [data-part="quiet"]) {
+  margin: 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-import-signins [data-part="count"] {
+  margin-right: auto;
+  align-self: center;
+  font: var(--vxs-type-line2);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="blank"]:has(> [data-slot="import-signins"]) {
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="import-signins"] {
+  margin-top: 14px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="import-signins"]:hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-page"] [data-slot="import-signins"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+}

@@ -1,6 +1,9 @@
 import type { Locator } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
+  escapeSettings,
   expect,
+  flip,
   newProject,
   newSession,
   openProject,
@@ -15,6 +18,7 @@ import {
   concurrentEngine,
   globalConfig,
   lastUserText,
+  openCard,
   openTasks,
   rootSession,
   taskList,
@@ -39,16 +43,30 @@ test.use({
   },
 })
 
-function agentSwitch(settings: Locator, name: string) {
-  return settings.locator('[data-component="switch"]').filter({ hasText: name })
+/** The Limits of Settings > Agents: a card of the old design's page, a section of the new one's. */
+function limitsOf(settings: Locator) {
+  return settings
+    .locator('[data-component="subagent-limits"]')
+    .or(settings.getByRole("region", { name: "Limits", exact: true }))
 }
 
-async function flip(settings: Locator, name: string, on: boolean) {
-  const item = agentSwitch(settings, name)
-  await item.locator('[data-slot="switch-control"]').click()
-  const input = settings.getByRole("switch", { name, exact: true })
-  if (on) await expect(input).toBeChecked()
-  else await expect(input).not.toBeChecked()
+/** Checks the saved "At once": a field shows it in the old design, the button of a menu in the new one. */
+async function expectAtOnce(limits: Locator, value: string) {
+  if (await signature(limits.page()))
+    return expect(limits.getByRole("button", { name: `At once ${value}`, exact: true })).toBeVisible()
+  await expect(limits.getByRole("textbox", { name: /^At once/ })).toHaveValue(value)
+}
+
+/** Types and saves "At once". The new design's menu lists only some numbers; Other… opens a field for the rest. */
+async function saveAtOnce(limits: Locator, value: string) {
+  if (!(await signature(limits.page()))) {
+    await limits.getByRole("textbox", { name: /^At once/ }).fill(value)
+    return limits.getByRole("button", { name: "Save limits", exact: true }).click()
+  }
+  await limits.getByRole("button", { name: /^At once \d+$/ }).click()
+  await limits.page().getByRole("menuitemradio", { name: "Other…", exact: true }).click()
+  await limits.getByRole("textbox", { name: "At once", exact: true }).fill(value)
+  await limits.getByRole("button", { name: "Save", exact: true }).click()
 }
 
 function agentDisabled(id: string) {
@@ -73,8 +91,7 @@ test("the General subagents and specialist switches change which agents the task
   await flip(settings, "General subagents", false)
   await flip(settings, "Security specialist", false)
   await expect.poll(() => [agentDisabled("general"), agentDisabled("security")]).toEqual([true, true])
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
+  await escapeSettings(page)
 
   await sendPrompt(page, prompts[1])
   await waitForReply(page, `Answered ${prompts[1]}.`)
@@ -84,8 +101,7 @@ test("the General subagents and specialist switches change which agents the task
   await flip(again, "General subagents", true)
   await flip(again, "Security specialist", true)
   await expect.poll(() => [agentDisabled("general"), agentDisabled("security")]).toEqual([false, false])
-  await page.keyboard.press("Escape")
-  await expect(again).toBeHidden()
+  await escapeSettings(page)
 
   await sendPrompt(page, prompts[2])
   await waitForReply(page, `Answered ${prompts[2]}.`)
@@ -108,17 +124,14 @@ test("At once in Settings > Agents makes a second subagent wait for a free slot"
   const project = await newProject("agent-limits")
   await openProject(page, project)
   const settings = await openSettings(page, "Agents")
-  const limits = settings.locator('[data-component="subagent-limits"]')
+  const limits = limitsOf(settings)
   await expect(limits.getByRole("heading", { name: "Limits" })).toBeVisible()
-  const atOnce = limits.getByRole("textbox", { name: /^At once/ })
-  await expect(atOnce).toHaveValue("8")
-  await atOnce.fill("1")
-  await limits.getByRole("button", { name: "Save limits", exact: true }).click()
+  await expectAtOnce(limits, "8")
+  await saveAtOnce(limits, "1")
   await expect
     .poll(() => (globalConfig().budget as { subagents?: { running?: number } } | undefined)?.subagents?.running)
     .toBe(1)
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
+  await escapeSettings(page)
 
   const ask = token("slots")
   const first = token("first")
@@ -154,6 +167,8 @@ test("At once in Settings > Agents makes a second subagent wait for a free slot"
     .toEqual(["queued", "running"])
   const waiting = (await taskList(root, project)).tasks.find((task) => task.status === "queued")!
   const panel = await openTasks(page)
+  // The card of a batch is named after the prompt that started it.
+  await openCard(panel, ask)
   await expect(panel.getByRole("button", { name: `Open ${waiting.title} (Subagent, Not started)` })).toBeVisible()
   await expect(panel).toContainText("Queued: waiting for a free subagent slot")
 
@@ -174,22 +189,16 @@ test("At once in Settings > Agents makes a second subagent wait for a free slot"
 
   // Reset to defaults writes the defaults back.
   const again = await openSettings(page, "Agents")
-  const card = again.locator('[data-component="subagent-limits"]')
-  await expect(card.getByRole("textbox", { name: /^At once/ })).toHaveValue("1")
+  const card = limitsOf(again)
+  await expectAtOnce(card, "1")
   await card.getByRole("button", { name: "Reset to defaults", exact: true }).click()
   await expect
     .poll(() => (globalConfig().budget as { subagents?: { running?: number } } | undefined)?.subagents?.running)
     .toBe(8)
-  await expect(card.getByRole("textbox", { name: /^At once/ })).toHaveValue("8")
+  await expectAtOnce(card, "8")
 })
 
-// Repro: with budget.subagents.running 1, launch two subagents in one task call and read
-// GET /experimental/session/<root>/tasks while the second waits. Expected: the waiting task carries queuedReason
-// "Waiting for a free subagent slot", which Task.Info defines and `vector tasks` prints for a queued task. Actual: status
-// is "queued" with no queuedReason; TaskManager's observe() never maps the record's slotReason onto it (only the task
-// tool's part metadata carries it, which is where the app's pane reads it).
 test("the task list says why a subagent waits for a slot", async ({ page, model }) => {
-  test.fail(true, "bug: GET /experimental/session/:id/tasks leaves queuedReason out for a slot-queued subagent")
   await concurrentEngine({ budget: { subagents: { running: 1 } } })
   const project = await newProject("agent-queued-reason")
   const ask = token("reason")
@@ -224,10 +233,16 @@ test("the task list says why a subagent waits for a slot", async ({ page, model 
   await expect
     .poll(async () => (await taskList(root, project)).tasks.map((task) => task.status), { timeout: 40_000 })
     .toEqual(["completed", "completed"])
+  // Each helper's report reaches the main agent once: in one message when the second ends while the first's is held.
+  const helpers = (await taskList(root, project)).tasks.map((task) => task.id).sort()
   await expect
-    .poll(
-      async () => (await model.chats()).filter((hit) => lastUserText(hit.body).includes("<task-notification")).length,
+    .poll(async () =>
+      (await model.chats())
+        .flatMap((hit) =>
+          [...lastUserText(hit.body).matchAll(/<task-notification id="([^"]+)"/g)].map((note) => note[1]),
+        )
+        .sort(),
     )
-    .toBe(2)
+    .toEqual(helpers)
   await waitForReply(page, "Reported.")
 })

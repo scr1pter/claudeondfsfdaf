@@ -157,7 +157,7 @@ export function otherTerminal(permission?: string, patterns?: readonly string[])
 /**
  * A terminal line the shell may have filled from somewhere Vector cannot read: its history, its kill ring, an editor,
  * or a command name tab completion finished. It may run a Vercel or Supabase command on the command-line tool's own
- * login, which the shell asks for every time, so it asks every time too: a Vector Cloud permission with no "always"
+ * login, which the shell asks for every time, so it asks every time too: a cloud account permission with no "always"
  * (requiresCloudApproval), which no rule, saved approval or auto-accept answers.
  */
 export const CLOUD_UNREAD = "vector_cloud_unread"
@@ -187,6 +187,69 @@ export function requiresApproval(permission?: string, always?: readonly string[]
   )
 }
 
+// An emoji with what joins or styles its parts, which is no hidden text there.
+const EMOJI =
+  /\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*/u
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
+const READABLE = new RegExp(`${EMOJI.source}|(${HIDDEN.source})`, "gu")
+
+/**
+ * A command, path or address as a person has to be able to read it before allowing it: each character that would hide or
+ * reorder what is there (control and direction marks, zero-width spaces) is spelled out, as `\u{202e}`. New lines, tabs
+ * and emoji stay.
+ */
+export function readable(text: string) {
+  return text.replace(READABLE, (match, hidden?: string) =>
+    hidden === undefined || hidden === "\n" || hidden === "\t" ? match : `\\u{${hidden.codePointAt(0)!.toString(16)}}`,
+  )
+}
+
+/** A command line without the spaces and new lines around it. trim() also takes characters that a shell keeps in a word. */
+export function trimmed(text: string) {
+  const line = text.trim()
+  return /[^ \n]/.test(text.replace(line, "")) ? text : line
+}
+
+type Asked = {
+  readonly permission: string
+  readonly patterns: readonly string[]
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * What a question is about, for a person to read: its patterns or, for a command, the whole line and the folder it runs
+ * in where that is not the conversation's own (metadata.workdir). The rules are asked about each command of a line, and
+ * those alone would not say all that runs. The mark that makes the engine ask afresh is left out: metadata.reason says
+ * it in words. The folder comes first: no shell runs a line that starts like that, so no line can pass for another one
+ * in another folder.
+ */
+export function asked(request: Asked): readonly string[] {
+  const text = request.metadata?.exact ?? request.metadata?.command
+  const line = typeof text === "string" ? trimmed(text) : ""
+  if (!SHELL_PERMISSIONS.has(request.permission) || line === "")
+    return [...new Set(request.patterns.map((item) => commandPattern(request.permission, item)))]
+  const folder = request.metadata?.workdir
+  return [typeof folder === "string" ? `(in ${folder}) ${line}` : line]
+}
+
+/**
+ * The text of a command that only an "always" for the same text answers: a line of more than plain words or one that may
+ * read past the folder (metadata.exact, the engine's tool/shell.ts), and any line that runs in another folder.
+ */
+export function whole(request: Asked) {
+  if (request.metadata?.exact === undefined && request.metadata?.workdir === undefined) return
+  return SHELL_PERMISSIONS.has(request.permission) ? asked(request)[0] : undefined
+}
+
+/** Whether an "always" allows a command by its name, with any arguments. It then still asks where one reaches further. */
+export function allowsByName(permission: string, always: readonly string[]) {
+  return SHELL_PERMISSIONS.has(permission) && always.some((rule) => rule.endsWith(" *"))
+}
+
+/** What such an "always" leaves to ask, in words. */
+export const BY_NAME_ASKS =
+  "Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file."
+
 /**
  * Whether auto-accept or Full access may answer a request on its own. Never for the user's own terminals or another
  * session's (an ssh session to production, say: what the agent reads or types there is the user's to allow), nor for
@@ -215,4 +278,12 @@ export function canAlwaysApprove(permission?: string, always?: readonly string[]
       (otherTerminal(permission, patterns) && !requiresApproval(permission, always, patterns))) &&
     Boolean(always?.length)
   )
+}
+
+/** The two ends of the link a read question is about, when the file behind it holds secrets by its name. */
+export function readLink(request: { permission: string; metadata: Record<string, unknown> }) {
+  const link = request.permission === "read" ? request.metadata.link : undefined
+  if (!link || typeof link !== "object" || !("name" in link) || !("target" in link)) return undefined
+  if (typeof link.name !== "string" || typeof link.target !== "string") return undefined
+  return { name: link.name, target: link.target }
 }

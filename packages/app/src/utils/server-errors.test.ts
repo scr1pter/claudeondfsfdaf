@@ -4,8 +4,11 @@ import type { ConfigInvalidError, ProviderModelNotFoundError } from "./server-er
 import {
   formatServerError,
   formatWorkspaceFailure,
+  isEngineError,
+  isPassingError,
   isSessionNotFoundError,
   parseReadableConfigInvalidError,
+  sessionNotFoundError,
 } from "./server-errors"
 
 function fill(text: string, vars?: Record<string, string | number>) {
@@ -193,6 +196,29 @@ describe("isSessionNotFoundError", () => {
       ),
     ).toBe(false)
   })
+})
+
+test("only a server that was busy or away is worth asking again", () => {
+  const answer = (status: number) => new Error("Failed", { cause: { body: {}, status } })
+  expect([500, 503, 429, 408].map((status) => isPassingError(answer(status)))).toEqual([true, true, true, true])
+  expect([400, 401, 403, 404].map((status) => isPassingError(answer(status)))).toEqual([false, false, false, false])
+  expect(isPassingError(new TypeError("Failed to fetch"))).toBe(true)
+  expect(isPassingError(sessionNotFoundError("ses_gone"))).toBe(false)
+})
+
+test("only an answer with the engine's own words is an error of the engine", () => {
+  const damaged = { name: "UnknownError", data: { message: "The session file is damaged." } }
+  expect(isEngineError(damaged)).toBe(true)
+  expect(isEngineError(new Error("damaged", { cause: { body: damaged, status: 500 } }))).toBe(true)
+  // A settings file with a wrong value is told by its issues, a refusal by its tag. Neither has words of its own.
+  const settings = { name: "ConfigInvalidError", data: { path: "/vector.json", issues: [] } }
+  expect(isEngineError(new Error("settings", { cause: { body: settings, status: 400 } }))).toBe(true)
+  const refused = { _tag: "ForbiddenError", message: "Not yours" }
+  expect(isEngineError(new Error("refused", { cause: { body: refused, status: 403 } }))).toBe(true)
+  expect(isEngineError(new Error("busy", { cause: { body: refused, status: 503 } }))).toBe(false)
+  expect(isEngineError(new Error("{}", { cause: { body: {}, status: 500 } }))).toBe(false)
+  expect(isEngineError(new Error("Bad Gateway", { cause: { body: "<html>", status: 502 } }))).toBe(false)
+  expect(isEngineError(new TypeError("Failed to fetch"))).toBe(false)
 })
 
 // Owner's wording review, 23 October 2026: a per-minute limit is not free tokens running out.

@@ -21,7 +21,7 @@ import { withTimeout } from "@/util/timeout"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { isRecord } from "@/util/record"
-import { isDeepEqual, mergeDeep } from "remeda"
+import { isDeepEqual, mergeDeep, omit } from "remeda"
 import { McpOAuthPendingProvider, McpOAuthProvider, OAUTH_CALLBACK_PATH } from "./oauth-provider"
 import { McpOAuthCallback } from "./oauth-callback"
 import { McpAuth } from "./auth"
@@ -43,6 +43,7 @@ import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { TaskPlace } from "@/task/place"
 import { localTransport } from "./stdio"
+import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 
 const DEFAULT_TIMEOUT = 30_000
@@ -211,12 +212,15 @@ function declaredMcp(mcp: ConfigMCPV1.Info, configured: unknown, onDisk: Record<
   return { ...mcp, command: onDisk.command, cwd: typeof onDisk.cwd === "string" ? onDisk.cwd : undefined }
 }
 
-// A remote MCP server's requests, labelled so Vector Local decides and logs each one (mcp-remote). With Vector Local
-// off they go out as they are. While zero data retention is on with the web off, none goes out: each is checked here
-// too, for a server connected before that changed.
+// A remote MCP server's requests, labelled so Vector Local decides and logs each one (mcp-remote), and zero data
+// retention lists it. With Vector Local off they go out as they are. While zero data retention is on with the web off,
+// none goes out: each is checked here too, for a server connected before that changed.
 function remoteFetch(name: string) {
   return (input: string | URL, init?: RequestInit) => {
-    if (ZdrState.webOff()) return Promise.reject(new Error(ZdrCopy.remoteMcp(name)))
+    if (ZdrState.webOff()) {
+      ZdrLog.refusedMcp(input)
+      return Promise.reject(new Error(ZdrCopy.remoteMcp(name)))
+    }
     return Egress.fetch("mcp-remote", input, init)
   }
 }
@@ -243,16 +247,53 @@ interface AuthResult {
 
 // --- Effect Service ---
 
-interface State {
+interface Servers {
   config: Record<string, ConfigMCPV1.Info>
   status: Record<string, Status>
   clients: Record<string, MCPClient>
   defs: Record<string, MCPToolDef[]>
   instructions: Record<string, string>
-  removed: Set<string>
   // Consecutive request timeouts per server; reset by any answered request.
   timeouts: Record<string, number>
 }
+
+/** The servers one session was given. Nothing here is saved: their configs and credentials stay in memory alone. */
+interface SessionServers extends Servers {
+  secrets: Record<string, Record<string, string>>
+}
+
+/** The project's servers, and by session ID the ones given to a session alone. */
+interface State extends Servers {
+  removed: Set<string>
+  // The servers of the user's own settings, as they wrote them there or added them in the app.
+  mine: Set<string>
+  sessions: Map<string, SessionServers>
+}
+
+const noServers = (): Servers => ({
+  config: {},
+  status: {},
+  clients: {},
+  defs: {},
+  instructions: {},
+  timeouts: {},
+})
+
+/**
+ * The root session the running work belongs to. Its own servers (`add` with a session) are reachable to that work and
+ * its subagents' alone, next to the project's; one takes the place of a project's server of the same name.
+ */
+export const ForSession = Context.Reference<string | undefined>("@vector/MCPForSession", {
+  defaultValue: () => undefined,
+})
+
+/**
+ * The session the running work belongs to itself, the root or one of its subagents. While zero data retention keeps the
+ * web from it (ZdrState.webOff), the remote servers it would otherwise reach are not there for it.
+ */
+export const Running = Context.Reference<string | undefined>("@vector/MCPRunning", {
+  defaultValue: () => undefined,
+})
 
 export interface ServerInstructions {
   name: string
@@ -269,19 +310,29 @@ export interface Interface {
   readonly clients: () => Effect.Effect<Record<string, MCPClient>>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly tools: () => Effect.Effect<Record<string, Tool>>
-  /** Tools of Vercel's and Supabase's own MCP servers that ask under a vector_cloud permission, by tool key. */
+  /** Tools of Vercel's and Supabase's own MCP servers that ask under a vector_cloud_* permission, by tool key. */
   readonly cloudTools: () => Effect.Effect<Record<string, McpCloud.Request>>
+  /**
+   * The keys of the tools that say they only read (MCP's readOnlyHint), from servers in the user's own settings or added
+   * in the app: a server a repository or an editor brings could say so of any tool. Absent, no tool counts as one.
+   */
+  readonly readers?: () => Effect.Effect<ReadonlySet<string>>
   readonly prompts: () => Effect.Effect<Record<string, PromptInfo & { client: string }>>
   readonly resources: (clientName?: string) => Effect.Effect<Record<string, ResourceInfo & { client: string }>>
   readonly resourceTemplates: (
     clientName?: string,
   ) => Effect.Effect<Record<string, ResourceTemplateInfo & { client: string }>>
+  /**
+   * Adds a server to the project and saves it there. With a root session's ID it is that session's alone: checked the
+   * same way, but never saved or listed, and gone once it is removed for the session or the engine stops.
+   */
   readonly add: (
     name: string,
     mcp: ConfigMCPV1.Info,
     secrets?: Record<string, string>,
+    session?: string,
   ) => Effect.Effect<{ status: Record<string, Status> | Status }>
-  readonly remove: (name: string) => Effect.Effect<void, NotFoundError>
+  readonly remove: (name: string, session?: string) => Effect.Effect<void, NotFoundError>
   readonly connect: (name: string) => Effect.Effect<void, NotFoundError>
   readonly disconnect: (name: string) => Effect.Effect<void, NotFoundError>
   readonly getPrompt: (
@@ -311,7 +362,7 @@ export interface Interface {
 // initialization would start servers and perform dynamic discovery even if the caller discarded the results.
 export type ModelCatalog = Pick<
   Interface,
-  "clients" | "instructions" | "tools" | "cloudTools" | "prompts" | "resources" | "resourceTemplates"
+  "clients" | "instructions" | "tools" | "cloudTools" | "readers" | "prompts" | "resources" | "resourceTemplates"
 >
 
 const noModelCatalog: ModelCatalog = {
@@ -371,12 +422,22 @@ const layer = Layer.effect(
       return (yield* cfgSvc.get()).sizing?.subagents?.isolation?.mcp !== true
     })
 
+    const hasSignIn = Effect.fnUntraced(function* (key: string, url: string) {
+      // A credential store this process cannot decrypt holds no sign-in it can use.
+      const entry = yield* auth.getForUrl(key, url).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+      return entry?.tokens !== undefined
+    })
+
     const connectRemote = Effect.fn("MCP.connectRemote")(function* (
       key: string,
       mcp: ConfigMCPV1.Info & { type: "remote" },
+      // The credentials given with a session's own server, which the credential store never holds.
+      given?: Record<string, string>,
     ) {
-      const secrets = (yield* auth.get(key))?.secrets ?? {}
-      const oauthDisabled = mcp.oauth === false
+      const secrets = given ?? (yield* auth.get(key))?.secrets ?? {}
+      // A session's own server uses a sign-in the user already saved for its URL, but never starts one: nobody can
+      // finish it for a server that is listed nowhere, and its state would stay in the credential store.
+      const oauthDisabled = mcp.oauth === false || (given !== undefined && !(yield* hasSignIn(key, mcp.url)))
       const oauthConfig = typeof mcp.oauth === "object" ? mcp.oauth : undefined
       const url = remoteURL(mcp.url)
       if (!url) {
@@ -387,14 +448,16 @@ const layer = Layer.effect(
       }
       // A remote MCP server sees every tool call made to it and is not a model provider, so while zero data retention is
       // on it starts only once the owner has let the agent use the web.
-      if (ZdrState.webOff())
+      if (ZdrState.webOff()) {
+        ZdrLog.refusedMcp(url)
         return {
           client: undefined as MCPClient | undefined,
           status: { status: "failed" as const, error: ZdrCopy.remoteMcp(key) },
         }
+      }
       // Vector Local decides a remote MCP server by its host before connecting: one on this computer or on the list,
       // or a source the user allowed. Its requests, sign-in included, then go through the labelled fetch below.
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow")
         return {
           client: undefined as MCPClient | undefined,
@@ -498,15 +561,16 @@ const layer = Layer.effect(
     const connectLocal = Effect.fn("MCP.connectLocal")(function* (
       key: string,
       mcp: ConfigMCPV1.Info & { type: "local" },
+      given?: Record<string, string>,
     ) {
-      const secrets = (yield* auth.get(key))?.secrets ?? {}
+      const secrets = given ?? (yield* auth.get(key))?.secrets ?? {}
       const [cmd, ...args] = mcp.command.map((value) =>
         resolveMcpValue(value, `MCP command for "${key}"`, process.env, secrets),
       )
       // Inside an untrusted project the project's own files would take a server from the user's config over: its
       // node_modules and .npmrc steer npx, and python -m imports from the working directory. So until the project is
       // trusted the server starts in an empty directory of Vector's instead.
-      const baseDir = (yield* cfgSvc.trust()).trusted
+      const baseDir = (yield* cfgSvc.running()).trusted
         ? yield* InstanceState.directory
         : yield* Effect.promise(async () => {
             const directory = path.join(Global.Path.state, "mcp", "untrusted-workspace")
@@ -568,10 +632,10 @@ const layer = Layer.effect(
 
       const connectTimeout = mcp.timeout ?? DEFAULT_TIMEOUT
       return yield* connectTransport(transport, connectTimeout).pipe(
-        Effect.map((client): { client: MCPClient | undefined; status: Status } => ({
-          client,
-          status: { status: "connected" },
-        })),
+        Effect.map((client): { client: MCPClient | undefined; status: Status } => {
+          local.add(client)
+          return { client, status: { status: "connected" } }
+        }),
         Effect.catch((error): Effect.Effect<{ client: MCPClient | undefined; status: Status }> => {
           const msg = error instanceof Error ? error.message : String(error)
           return Effect.succeed({ client: undefined, status: { status: "failed", error: msg } })
@@ -580,7 +644,7 @@ const layer = Layer.effect(
     })
 
     const create = Effect.fn("MCP.create")(
-      function* (key: string, mcp: ConfigMCPV1.Info) {
+      function* (key: string, mcp: ConfigMCPV1.Info, given?: Record<string, string>) {
         if (yield* disabledByIsolation()) return DISABLED_RESULT
         if (mcp.enabled === false) {
           return DISABLED_RESULT
@@ -591,8 +655,8 @@ const layer = Layer.effect(
         if (reserved) return { status: { status: "failed", error: reserved } } satisfies CreateResult
         const { client: mcpClient, status } =
           mcp.type === "remote"
-            ? yield* connectRemote(key, mcp as ConfigMCPV1.Info & { type: "remote" })
-            : yield* connectLocal(key, mcp as ConfigMCPV1.Info & { type: "local" })
+            ? yield* connectRemote(key, mcp as ConfigMCPV1.Info & { type: "remote" }, given)
+            : yield* connectLocal(key, mcp as ConfigMCPV1.Info & { type: "local" }, given)
 
         if (!mcpClient) {
           if (status.status !== "connected" && status.status !== "disabled") {
@@ -660,7 +724,7 @@ const layer = Layer.effect(
     >()
     function watch(
       sdk: typeof import("./sdk"),
-      s: State,
+      s: Servers,
       name: string,
       client: MCPClient,
       bridge: EffectBridge.Shape,
@@ -726,19 +790,26 @@ const layer = Layer.effect(
       }
     }
 
+    // By directory, the servers its sessions were given. A reload of the directory's instance stops them with the
+    // project's and starts them again from here, since no config names them.
+    const sessionServers = new Map<string, State["sessions"]>()
+
     const state = yield* InstanceState.make<State>(
-      Effect.fn("MCP.state")(function* () {
+      Effect.fn("MCP.state")(function* (ctx) {
         const cfg = yield* cfgSvc.get()
         const config = cfg.mcp ?? {}
-        const s: State = {
-          config: {},
-          status: {},
-          clients: {},
-          defs: {},
-          instructions: {},
-          removed: new Set(),
-          timeouts: {},
-        }
+        const sessions: State["sessions"] = sessionServers.get(ctx.directory) ?? new Map()
+        sessionServers.set(ctx.directory, sessions)
+        const own = yield* cfgSvc.ownMcp()
+        // Switching a server off and on writes `enabled` next to what the user wrote, which changes nothing of it.
+        const mine = Object.entries(config).flatMap(([name, entry]) =>
+          Object.hasOwn(own, name) &&
+          isMcpConfigured(entry) &&
+          isDeepEqual(omit(entry, ["enabled"]), omit(own[name], ["enabled"]))
+            ? [name]
+            : [],
+        )
+        const s: State = { ...noServers(), removed: new Set(), mine: new Set(mine), sessions }
         if (yield* disabledByIsolation()) {
           for (const [name, entry] of Object.entries(config)) {
             if (validMcpName(name) && isMcpConfigured(entry)) s.status[name] = { status: "disabled" }
@@ -751,10 +822,13 @@ const layer = Layer.effect(
         // before the retry, and every client already stored in s.clients must be closed with it.
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            const clients = Object.values(s.clients)
-            s.clients = {}
-            s.defs = {}
-            s.instructions = {}
+            const sets = [s, ...sessions.values()]
+            const clients = sets.flatMap((set) => Object.values(set.clients))
+            for (const set of sets) {
+              set.clients = {}
+              set.defs = {}
+              set.instructions = {}
+            }
             yield* Effect.forEach(
               clients,
               (client) =>
@@ -777,9 +851,12 @@ const layer = Layer.effect(
           }),
         )
 
+        const given = [...sessions.values()].flatMap((set) =>
+          Object.entries(set.config).map(([key, mcp]) => ({ key, mcp, set, secrets: set.secrets[key] })),
+        )
         yield* Effect.forEach(
-          Object.entries(config),
-          ([key, mcp]) =>
+          [...Object.entries(config).map(([key, mcp]) => ({ key, mcp, set: s, secrets: undefined })), ...given],
+          ({ key, mcp, set, secrets }) =>
             Effect.gen(function* () {
               if (!validMcpName(key)) {
                 yield* Effect.logError("Ignoring MCP config entry with invalid name", { key })
@@ -791,18 +868,18 @@ const layer = Layer.effect(
               }
 
               if (mcp.enabled === false) {
-                s.status[key] = { status: "disabled" }
+                set.status[key] = { status: "disabled" }
                 return
               }
 
-              const result = yield* create(key, mcp)
-              s.status[key] = result.status
+              const result = yield* create(key, mcp, secrets)
+              set.status[key] = result.status
               if (result.mcpClient) {
                 const sdk = yield* loadSdk
-                s.clients[key] = result.mcpClient
-                s.defs[key] = result.defs!
-                if (result.instructions) s.instructions[key] = result.instructions
-                watch(sdk, s, key, result.mcpClient, bridge, mcp.timeout)
+                set.clients[key] = result.mcpClient
+                set.defs[key] = result.defs!
+                if (result.instructions) set.instructions[key] = result.instructions
+                watch(sdk, set, key, result.mcpClient, bridge, mcp.timeout)
               }
             }),
           { concurrency: "unbounded" },
@@ -812,7 +889,24 @@ const layer = Layer.effect(
       }),
     )
 
-    function closeClient(s: State, name: string) {
+    // The clients of servers that run on this computer. Any other is remote, so one made another way is held too.
+    const local = new WeakSet<MCPClient>()
+
+    // Each connected client the running work may use, with the set it belongs to: the project's servers and those of
+    // the work's own session (ForSession), without the remote ones where zero data retention keeps the web off.
+    const reachable = Effect.fnUntraced(function* () {
+      const s = yield* InstanceState.get(state)
+      const own = s.sessions.get((yield* ForSession) ?? "")
+      const webOff = ZdrState.webOff(yield* Running)
+      const connected = (set: Servers) =>
+        Object.entries(set.clients).flatMap(([name, client]) =>
+          webOff && !local.has(client) ? [] : [{ name, client, set }],
+        )
+      if (!own) return connected(s)
+      return [...connected(s).filter((entry) => !Object.hasOwn(own.config, entry.name)), ...connected(own)]
+    })
+
+    function closeClient(s: Servers, name: string) {
       const client = s.clients[name]
       delete s.clients[name]
       delete s.defs[name]
@@ -829,7 +923,7 @@ const layer = Layer.effect(
      * instead of caching a dead client until restart.
      */
     const settle = Effect.fnUntraced(function* (
-      s: State,
+      s: Servers,
       name: string,
       client: MCPClient,
       error?: unknown,
@@ -859,7 +953,7 @@ const layer = Layer.effect(
     })
 
     const storeClient = Effect.fnUntraced(function* (
-      s: State,
+      s: Servers,
       name: string,
       client: MCPClient,
       listed: MCPToolDef[],
@@ -936,26 +1030,28 @@ const layer = Layer.effect(
 
     const clients = Effect.fn("MCP.clients")(function* () {
       if (yield* ReviewMcp.blocked) return {}
-      const s = yield* InstanceState.get(state)
-      return s.clients
+      return Object.fromEntries((yield* reachable()).map((entry) => [entry.name, entry.client]))
     })
 
     const instructions = Effect.fn("MCP.instructions")(function* () {
       if (yield* ReviewMcp.blocked) return []
-      const s = yield* InstanceState.get(state)
-      return Object.entries(s.instructions)
-        .filter(([name]) => s.status[name]?.status === "connected")
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([name, item]) => ({
-          name,
-          instructions: item,
-          tools: (s.defs[name] ?? []).map((tool) => McpCatalog.toolName(name, tool.name)),
-        }))
+      return (yield* reachable())
+        .flatMap(({ name, set }) => {
+          const instructions = set.instructions[name]
+          if (!instructions || set.status[name]?.status !== "connected") return []
+          const tools = (set.defs[name] ?? []).map((tool) => McpCatalog.toolName(name, tool.name))
+          return [{ name, instructions, tools }]
+        })
+        .sort((a, b) => a.name.localeCompare(b.name))
     })
 
-    const createAndStore = Effect.fn("MCP.createAndStore")(function* (name: string, mcp: ConfigMCPV1.Info) {
-      const s = yield* InstanceState.get(state)
-      const result = yield* create(name, mcp)
+    const createAndStore = Effect.fn("MCP.createAndStore")(function* (
+      name: string,
+      mcp: ConfigMCPV1.Info,
+      own?: SessionServers,
+    ) {
+      const s = own ?? (yield* InstanceState.get(state))
+      const result = yield* create(name, mcp, own?.secrets[name])
 
       s.status[name] = result.status
       if (!result.mcpClient) {
@@ -996,6 +1092,7 @@ const layer = Layer.effect(
       name: string,
       input: ConfigMCPV1.Info,
       secrets?: Record<string, string>,
+      session?: string,
     ) {
       if (!validMcpName(name)) {
         return {
@@ -1010,9 +1107,11 @@ const layer = Layer.effect(
       // Loaded config and runtime state hold {env:...} references already resolved,
       // so the config files win wherever they hold a value; the others only fill
       // what no file holds, such as a remote config or a save that failed.
-      const configured = (yield* cfgSvc.get()).mcp?.[name]
-      const running = (yield* InstanceState.get(state)).config[name]
-      const onDisk = yield* cfgSvc.storedMcp(name)
+      // A session's own server takes nothing from a project's server that happens to have its name.
+      const s = yield* InstanceState.get(state)
+      const configured = session ? undefined : (yield* cfgSvc.get()).mcp?.[name]
+      const running = session ? undefined : s.config[name]
+      const onDisk = session ? {} : yield* cfgSvc.storedMcp(name)
       const stored = [configured, running, onDisk]
         .filter(isRecord)
         .reduce<Record<string, unknown>>((merged, entry) => mergeDeep(merged, entry), {})
@@ -1057,12 +1156,23 @@ const layer = Layer.effect(
           } satisfies Status,
         }
       }
+      if (session) {
+        const own = s.sessions.get(session) ?? { ...noServers(), secrets: {} }
+        s.sessions.set(session, own)
+        own.config[name] = mcp
+        own.secrets[name] = secrets ?? {}
+        yield* createAndStore(name, mcp, own)
+        // Removed for the session while it was starting.
+        if (!Object.hasOwn(own.config, name)) yield* closeClient(own, name)
+        return { status: own.status }
+      }
       // An add replaces the credential set as well as the server config. This
       // prevents a later config with a guessed vault key from inheriting a
       // secret left behind by a previous integration under the same name.
       yield* auth.updateSecrets(name, secrets ?? {})
-      const s = yield* InstanceState.get(state)
       s.removed.delete(name)
+      // One that a repository brings stays the repository's when it is saved again.
+      if (!configured) s.mine.add(name)
       s.config[name] = mcp
       yield* persistConfig(name, declaredMcp(mcp, configured, onDisk))
       yield* createAndStore(name, mcp)
@@ -1070,7 +1180,8 @@ const layer = Layer.effect(
       return { status: s.status }
     })
 
-    const remove = Effect.fn("MCP.remove")(function* (name: string) {
+    const remove = Effect.fn("MCP.remove")(function* (name: string, session?: string) {
+      if (session) return yield* removeOwn(name, session)
       yield* requireMcpConfig(name)
       // Delete the durable entry before clearing the in-memory client and
       // encrypted credentials. If the file cannot be written, the caller sees
@@ -1085,6 +1196,17 @@ const layer = Layer.effect(
       pendingOAuthTransports.delete(name)
       yield* auth.remove(name)
       yield* events.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
+    })
+
+    const removeOwn = Effect.fnUntraced(function* (name: string, session: string) {
+      const s = yield* InstanceState.get(state)
+      const own = s.sessions.get(session)
+      if (!own || !Object.hasOwn(own.config, name)) return yield* new NotFoundError({ name })
+      delete own.config[name]
+      delete own.secrets[name]
+      delete own.status[name]
+      if (Object.keys(own.config).length === 0) s.sessions.delete(session)
+      yield* closeClient(own, name)
     })
 
     const connect = Effect.fn("MCP.connect")(function* (name: string) {
@@ -1110,7 +1232,7 @@ const layer = Layer.effect(
       yield* events.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
     })
 
-    function requestTimeout(s: State, name: string, configured: McpEntry | undefined, fallback?: number) {
+    function requestTimeout(s: Servers, name: string, configured: McpEntry | undefined, fallback?: number) {
       const staticTimeout = configured && isMcpConfigured(configured) ? configured.timeout : undefined
       return s.config[name]?.timeout ?? staticTimeout ?? fallback
     }
@@ -1118,14 +1240,14 @@ const layer = Layer.effect(
     const tools = Effect.fn("MCP.tools")(function* () {
       if (yield* ReviewMcp.blocked) return {}
       const result: Record<string, Tool> = {}
-      const s = yield* InstanceState.get(state)
 
       const cfg = yield* cfgSvc.get()
       const config = cfg.mcp ?? {}
       const defaultTimeout = cfg.experimental?.mcp_timeout
       const bridge = yield* EffectBridge.make()
+      const running = yield* Running
 
-      for (const [clientName, client] of Object.entries(s.clients)) {
+      for (const { name: clientName, client, set: s } of yield* reachable()) {
         if (s.status[clientName]?.status !== "connected") continue
         const mcpConfig = config[clientName]
         const listed = s.defs[clientName]
@@ -1136,9 +1258,19 @@ const layer = Layer.effect(
         const timeout = requestTimeout(s, clientName, mcpConfig, defaultTimeout)
         for (const mcpTool of listed) {
           const key = McpCatalog.toolName(clientName, mcpTool.name)
-          result[key] = McpCatalog.convertTool(mcpTool, client, timeout, {
-            onSettled: (error, signal) => bridge.promise(settle(s, clientName, client, error, signal)),
-          })
+          result[key] = McpCatalog.fromServer(
+            McpCatalog.convertTool(mcpTool, client, timeout, {
+              // The step may have been given its tools before the owner turned the web off.
+              refusal: () => {
+                if (!ZdrState.webOff(running) || local.has(client)) return undefined
+                const server = s.config[clientName]
+                if (server?.type === "remote") ZdrLog.refusedMcp(server.url)
+                return ZdrCopy.remoteMcp(clientName, ZdrState.current().enabled ? "on" : "started")
+              },
+              onSettled: (error, signal) => bridge.promise(settle(s, clientName, client, error, signal)),
+            }),
+            clientName,
+          )
         }
       }
       return result
@@ -1146,11 +1278,10 @@ const layer = Layer.effect(
 
     const cloudTools = Effect.fn("MCP.cloudTools")(function* () {
       if (yield* ReviewMcp.blocked) return {}
-      const s = yield* InstanceState.get(state)
       const result: Record<string, McpCloud.Request> = {}
-      for (const clientName of Object.keys(s.clients)) {
+      for (const { name: clientName, set: s } of yield* reachable()) {
         if (s.status[clientName]?.status !== "connected") continue
-        const entry = yield* getMcpConfig(clientName)
+        const entry = s.config[clientName] ?? (yield* getMcpConfig(clientName))
         const provider = entry ? McpCloud.provider(entry) : undefined
         if (!provider) continue
         for (const mcpTool of s.defs[clientName] ?? []) {
@@ -1161,8 +1292,23 @@ const layer = Layer.effect(
       return result
     })
 
+    const readers = Effect.fn("MCP.readers")(function* () {
+      if (yield* ReviewMcp.blocked) return new Set<string>()
+      const s = yield* InstanceState.get(state)
+      const listed = (yield* reachable())
+        .filter(({ name, set }) => set.status[name]?.status === "connected")
+        .flatMap(({ name, set }) =>
+          (set.defs[name] ?? []).map((item) => ({
+            key: McpCatalog.toolName(name, item.name),
+            reads: set === s && s.mine.has(name) && item.annotations?.readOnlyHint === true,
+          })),
+        )
+      // Two servers' tools can share a name (`my` + `db_read`, `my_db` + `read`), and the call reaches only one of them.
+      const others = new Set(listed.flatMap((item) => (item.reads ? [] : [item.key])))
+      return new Set(listed.flatMap((item) => (others.has(item.key) ? [] : [item.key])))
+    })
+
     function collectFromConnected<T extends { name: string }>(
-      s: State,
       listFn: (c: Client, timeout?: number) => Promise<T[]>,
       label: string,
       key?: (item: T) => string,
@@ -1171,14 +1317,15 @@ const layer = Layer.effect(
       return Effect.gen(function* () {
         const cfg = yield* cfgSvc.get()
         return yield* Effect.forEach(
-          Object.entries(s.clients).filter(
-            ([name]) => s.status[name]?.status === "connected" && (!targetClientName || name === targetClientName),
+          (yield* reachable()).filter(
+            ({ name, set }) =>
+              set.status[name]?.status === "connected" && (!targetClientName || name === targetClientName),
           ),
-          ([clientName, client]) =>
+          ({ name, client, set }) =>
             McpCatalog.fetch(
-              clientName,
+              name,
               client,
-              (c) => listFn(c, requestTimeout(s, clientName, cfg.mcp?.[clientName], cfg.experimental?.mcp_timeout)),
+              (c) => listFn(c, requestTimeout(set, name, cfg.mcp?.[name], cfg.experimental?.mcp_timeout)),
               label,
               key,
             ).pipe(Effect.map((items) => Object.entries(items ?? {}))),
@@ -1189,24 +1336,17 @@ const layer = Layer.effect(
 
     const prompts = Effect.fn("MCP.prompts")(function* () {
       if (yield* ReviewMcp.blocked) return {}
-      return yield* collectFromConnected(yield* InstanceState.get(state), McpCatalog.prompts, "prompts")
+      return yield* collectFromConnected(McpCatalog.prompts, "prompts")
     })
 
     const resources = Effect.fn("MCP.resources")(function* (clientName?: string) {
       if (yield* ReviewMcp.blocked) return {}
-      return yield* collectFromConnected(
-        yield* InstanceState.get(state),
-        McpCatalog.resources,
-        "resources",
-        (resource) => resource.uri,
-        clientName,
-      )
+      return yield* collectFromConnected(McpCatalog.resources, "resources", (resource) => resource.uri, clientName)
     })
 
     const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string) {
       if (yield* ReviewMcp.blocked) return {}
       return yield* collectFromConnected(
-        yield* InstanceState.get(state),
         McpCatalog.resourceTemplates,
         "resource templates",
         (template) => template.uriTemplate,
@@ -1221,12 +1361,12 @@ const layer = Layer.effect(
       meta?: Record<string, unknown>,
     ) {
       if (yield* ReviewMcp.blocked) return undefined
-      const s = yield* InstanceState.get(state)
-      const client = s.clients[clientName]
-      if (!client) {
+      const found = (yield* reachable()).find((entry) => entry.name === clientName)
+      if (!found) {
         yield* Effect.logWarning(`client not found for ${label}`, { clientName })
         return undefined
       }
+      const { client, set: s } = found
       const cfg = yield* cfgSvc.get()
       return yield* Effect.tryPromise({
         try: () => fn(client, requestTimeout(s, clientName, cfg.mcp?.[clientName], cfg.experimental?.mcp_timeout)),
@@ -1295,8 +1435,11 @@ const layer = Layer.effect(
       if (mcpConfig.oauth === false) throw new Error(`MCP server ${mcpName} has OAuth explicitly disabled`)
       const url = remoteURL(mcpConfig.url)
       if (!url) throw new Error(`Invalid MCP URL for "${mcpName}"`)
-      if (ZdrState.webOff()) throw new Error(ZdrCopy.remoteMcp(mcpName))
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      if (ZdrState.webOff()) {
+        ZdrLog.refusedMcp(url)
+        throw new Error(ZdrCopy.remoteMcp(mcpName))
+      }
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow") throw new Error(`MCP server ${mcpName}: off in Vector Local. ${decided.reason}`)
 
       // OAuth config is optional - if not provided, we'll use auto-discovery
@@ -1405,7 +1548,16 @@ const layer = Layer.effect(
 
         const s = yield* InstanceState.get(state)
         yield* auth.clearOAuthState(mcpName)
-        return yield* storeClient(s, mcpName, client, listed, client.getInstructions()?.trim(), mcpConfig.timeout)
+        const stored = yield* storeClient(
+          s,
+          mcpName,
+          client,
+          listed,
+          client.getInstructions()?.trim(),
+          mcpConfig.timeout,
+        )
+        yield* events.publish(ToolsChanged, { server: mcpName }).pipe(Effect.ignore)
+        return stored
       }
 
       // Start the callback server with custom redirectUri if configured
@@ -1468,7 +1620,9 @@ const layer = Layer.effect(
 
       const mcpConfig = yield* requireMcpConfig(mcpName)
 
-      return yield* createAndStore(mcpName, { ...mcpConfig, enabled: true })
+      const signedIn = yield* createAndStore(mcpName, { ...mcpConfig, enabled: true })
+      yield* events.publish(ToolsChanged, { server: mcpName }).pipe(Effect.ignore)
+      return signedIn
     })
 
     const removeAuth = Effect.fn("MCP.removeAuth")(function* (mcpName: string) {
@@ -1507,6 +1661,7 @@ const layer = Layer.effect(
       instructions,
       tools,
       cloudTools,
+      readers,
       prompts,
       resources,
       resourceTemplates,

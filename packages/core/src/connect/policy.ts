@@ -3,7 +3,7 @@ export * as ConnectPolicy from "./policy"
 import { Connect } from "@vectordevai/schema/connect"
 import { LocalPolicy } from "../local-mode/policy"
 import { REVIEW_CONFIG_PATH, REVIEW_RULES_PATHS } from "../review/config"
-import { reviewPermissionRules } from "../review/permission"
+import { CREDENTIAL_NAMES, holdbackSpelling, reviewPermissionRules } from "../review/permission"
 import type { CostKind as ReviewCostKind } from "../review/types"
 import { Wildcard } from "../util/wildcard"
 import type { PermissionV1 } from "../v1/permission"
@@ -55,9 +55,13 @@ export function basePermission(effect: string): string | undefined {
  * `Permission.evaluate` reads rules the same way.
  */
 export function evaluate(permission: string, pattern: string, ruleset: Ruleset): Rule {
+  // A read rule that asks or refuses means the file in any case.
+  const folded = permission === "read" ? holdbackSpelling(pattern) : pattern
   return (
     ruleset.findLast(
-      (rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
+      (rule) =>
+        Wildcard.match(permission, rule.permission) &&
+        (Wildcard.match(pattern, rule.pattern) || (rule.action !== "allow" && Wildcard.match(folded, rule.pattern))),
     ) ?? {
       permission,
       pattern: "*",
@@ -99,7 +103,7 @@ export function narrowing(input: {
   if (input.cloud && !input.effects.includes("cloud"))
     return refuse(
       "effect",
-      "This action was declared as sending your code to a Vector cloud service but no longer says so, so connect did not start it.",
+      "This action was declared as sending your code to Vector's servers but no longer says so, so connect did not start it.",
     )
   const patterns = input.patterns && input.patterns.length > 0 ? input.patterns : ["*"]
   for (const base of bases)
@@ -137,7 +141,8 @@ export function admit(input: {
  * What each consent asks and who may answer it. `connect` is allowed by the build agent's `*` default, so only a
  * user's rule makes it ask or deny. `connect_model` asks once per request and may be saved per model. `connect_write`
  * asks every time: it joins `requiresApproval`, so no rule, saved approval or auto-accept answers it. `connect_cloud`
- * is asked the same way on every hand-off of a `cloud` action, and names the Vector cloud service the code goes to.
+ * is asked the same way on every hand-off of a `cloud` action, and names the service on Vector's servers that gets the
+ * code.
  */
 export const CONSENTS = {
   connect: {
@@ -163,7 +168,7 @@ export const CONSENTS = {
   },
   connect_cloud: {
     permission: "connect_cloud",
-    when: "Each hand-off whose action sends your code or screen to a Vector cloud service, naming it.",
+    when: "Each hand-off whose action sends your code or screen to Vector's servers, naming the service.",
     default: "ask",
     asked: "every-time",
     saveable: false,
@@ -369,7 +374,7 @@ export function localGate(input: {
   if (input.place === "your-cloud")
     return { state: "off", reason: "Off in Vector Local: it runs in your own cloud accounts, not on this computer." }
   if (input.effects?.includes("cloud"))
-    return { state: "off", reason: "Off in Vector Local: it sends your code or screen to a Vector cloud service." }
+    return { state: "off", reason: "Off in Vector Local: it sends your code or screen to Vector's servers." }
   if (input.sendsTo !== undefined && !Connect.isLocal(input.sendsTo))
     return {
       state: "off",
@@ -765,6 +770,15 @@ export function readBlock(
   if (own.action === "allow") return undefined
   if (evaluate("read", path, review).action === "deny") return undefined
   return { path, pattern: own.pattern, action: own.action }
+}
+
+/**
+ * Whether a review goes on beside a file `readBlock` names: one the requester is asked about only for its name, such as
+ * `credentials` or `*.keystore`, which installed packages and app projects often hold. The reviewer carries that ask as
+ * a deny (`readPatterns`), so the file stays unread. A rule that refuses, and any other ask, still stops the review.
+ */
+export function leftUnread(block: { readonly pattern: string; readonly action: "deny" | "ask" }) {
+  return block.action === "ask" && CREDENTIAL_NAMES.includes(block.pattern)
 }
 
 /** The first of `paths` a review must not read, or undefined. */

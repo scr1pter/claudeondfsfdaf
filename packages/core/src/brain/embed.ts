@@ -39,9 +39,10 @@ export class EmbedError extends Schema.TaggedErrorClass<EmbedError>()("BrainEmbe
   /**
    * off: downloads are turned off here; busy: a download is already running; network: no source gave the file;
    * host: a redirect led to a host the source does not use; size, verify: a file was not its pinned size or sha256;
-   * missing: a folder to install from lacks a file; check: the model gave other vectors than its pinned ones here.
+   * missing: a folder to install from lacks a file; check: the model gave other vectors than its pinned ones here;
+   * disk: a file could not be written here; stalled: a server took the request and sent nothing.
    */
-  reason: Schema.Literals(["off", "busy", "network", "host", "size", "verify", "missing", "check"]),
+  reason: Schema.Literals(["off", "busy", "network", "host", "size", "verify", "missing", "check", "disk", "stalled"]),
   message: Schema.String,
 }) {}
 
@@ -123,10 +124,15 @@ export type Options = {
   readonly timeout?: number
   /** Attempts per source and file. */
   readonly attempts?: number
+  /** Milliseconds a download waits for the server's next bytes. */
+  readonly stall?: number
 }
 
 /** The longest a request waits for its query vector. */
 export const TIMEOUT = 300
+
+/** The longest a download waits for a server that sends nothing, before it asks again from where it is. */
+export const STALL = 60_000
 
 export const SOURCES: readonly Source[] = [
   {
@@ -277,6 +283,7 @@ function make(
   const sources = options.sources ?? SOURCES
   const attempts = options.attempts ?? 3
   const timeout = options.timeout ?? TIMEOUT
+  const stall = options.stall ?? STALL
   const downloads = options.downloads ?? process.env.VECTOR_BRAIN_EMBED !== "off"
   const goldens: Golden = options.golden ?? (golden as Golden)
   const models = { ...BrainEmbedManifest.MODELS, ...options.models } as Readonly<
@@ -466,6 +473,7 @@ function make(
     }).pipe(
       // The files and their redirects are one download, so one Allow once lets them all through.
       EgressHttpClient.download("embedding-model"),
+      Effect.catchDefect(unwritten),
       Effect.tapError((error) => Effect.sync(() => (state.error = error.message))),
       Effect.ensuring(Effect.sync(() => (state.phase = { type: "idle" }))),
       Effect.ensuring(changed()),
@@ -529,7 +537,8 @@ function make(
           return { sha256: result.sha256, source: source.name }
         }
         failures.push({ source: source.name, error: result.error })
-        // A wrong file or a refused redirect is not fixed by asking again; a cut is.
+        // A wrong file or a refused redirect is not fixed by asking again, nor is a server that sent nothing for a whole
+        // STALL; a cut is.
         if (result.error.reason !== "network") break
       }
       // What one source half-sent is not resumed from another.
@@ -574,7 +583,13 @@ function make(
     const offset = resumed ? start : 0
     const handle = yield* Effect.promise(() => fs.open(part, offset > 0 ? "a" : "w", 0o600))
     const written = { bytes: offset }
-    yield* Stream.runForEach(response.stream, (chunk) =>
+    const sent = response.stream.pipe(
+      Stream.timeoutOrElse({
+        duration: stall,
+        orElse: () => Stream.fail(stopped(new URL(url).host, written.bytes > offset ? "network" : "stalled")),
+      }),
+    )
+    yield* Stream.runForEach(sent, (chunk) =>
       Effect.gen(function* () {
         written.bytes += chunk.byteLength
         if (written.bytes > file.bytes)
@@ -631,6 +646,8 @@ function make(
         .pipe(
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
           EgressHttpClient.labelled("embedding-model"),
+          // The engine's trace ids are nobody else's to know.
+          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
           Effect.mapError((error) => {
             const cause = error.reason._tag === "TransportError" ? error.reason.cause : undefined
             return new EmbedError({
@@ -639,6 +656,7 @@ function make(
                 cause instanceof EgressGuard.EgressBlocked ? cause.message : `${state.url.host} could not be reached`,
             })
           }),
+          Effect.timeoutOrElse({ duration: stall, orElse: () => Effect.fail(stopped(state.url.host, "stalled")) }),
         )
       const location = response.headers["location"]
       if (response.status < 300 || response.status >= 400 || !location) return response
@@ -670,6 +688,7 @@ function make(
       bytes: 0,
       total: files.reduce((total, file) => total + file.bytes, 0),
     }
+    state.error = undefined
     yield* Effect.gen(function* () {
       yield* Effect.promise(() => ensureFolder(folder(model)))
       const copied: { name: string; bytes: number; sha256: string }[] = []
@@ -705,6 +724,7 @@ function make(
       }
       yield* settle(model, variant, copied, "folder")
     }).pipe(
+      Effect.catchDefect(unwritten),
       Effect.tapError((error) => Effect.sync(() => (state.error = error.message))),
       Effect.ensuring(Effect.sync(() => (state.phase = { type: "idle" }))),
       Effect.ensuring(changed()),
@@ -954,6 +974,17 @@ async function readInstalled(dir: string, model: BrainEmbedManifest.Model) {
   if (!installed || installed.id !== model.id || installed.revision !== model.revision) return undefined
   if (!Array.isArray(installed.variants) || installed.variants.length === 0) return undefined
   return installed
+}
+
+const stopped = (host: string, reason: "network" | "stalled") =>
+  new EmbedError({ reason, message: `${host} stopped answering` })
+
+// A folder that cannot be made or a disk with no room ends a download with its reason, as a cut connection does.
+function unwritten(cause: unknown) {
+  if (!(cause instanceof Error) || !("syscall" in cause)) return Effect.die(cause)
+  return Effect.fail(
+    new EmbedError({ reason: "disk", message: `Vector could not save the search model here: ${cause.message}` }),
+  )
 }
 
 async function ensureFolder(dir: string) {

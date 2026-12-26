@@ -1,8 +1,8 @@
-import { type Accessor, createMemo, createResource } from "solid-js"
+import { type Accessor, createContext, createMemo, createResource, type ParentProps, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import { uniqueBy } from "remeda"
 import { createSimpleContext } from "@vectordevai/ui/context"
-import { useProviders } from "@/hooks/use-providers"
+import { type connectedProviders, useProviders } from "@/hooks/use-providers"
 import { Persist, persisted } from "@/utils/persist"
 
 export type ModelKey = { providerID: string; modelID: string }
@@ -21,29 +21,37 @@ function modelKey(model: ModelKey) {
   return `${model.providerID}:${model.modelID}`
 }
 
-export const { use: useModels, provider: ModelsProvider } = createSimpleContext({
+const StoreContext = createContext<ReturnType<typeof createModelsStore>>()
+
+function createModelsStore() {
+  return persisted(
+    Persist.global("model", ["model.v1"]),
+    createStore<Store>({
+      user: [],
+      recent: [],
+      variant: {},
+    }),
+  )
+}
+
+/** The models of these providers, as the pickers list them. */
+export function listedModels(providers: ReturnType<typeof connectedProviders>) {
+  return providers.flatMap((provider) =>
+    Object.values(provider.models).map((model) => ({
+      ...model,
+      provider,
+      name: model.name.replace("(latest)", "").trim(),
+      latest: model.name.includes("(latest)"),
+    })),
+  )
+}
+
+const models = createSimpleContext({
   name: "Models",
   gate: false,
-  init: (props: { directory?: Accessor<string | undefined> } = {}) => {
+  init: (props: { directory?: Accessor<string | undefined> }) => {
     const providers = useProviders(props.directory)
-
-    const [store, setStore, _, ready] = persisted(
-      Persist.global("model", ["model.v1"]),
-      createStore<Store>({
-        user: [],
-        recent: [],
-        variant: {},
-      }),
-    )
-
-    const available = createMemo(() =>
-      providers.connected().flatMap((p) =>
-        Object.values(p.models).map((m) => ({
-          ...m,
-          provider: p,
-        })),
-      ),
-    )
+    const [store, setStore, _, ready] = useContext(StoreContext)!
 
     const visibility = createMemo(() => {
       const map = new Map<string, Visibility>()
@@ -51,13 +59,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       return map
     })
 
-    const list = createMemo(() =>
-      available().map((m) => ({
-        ...m,
-        name: m.name.replace("(latest)", "").trim(),
-        latest: m.name.includes("(latest)"),
-      })),
-    )
+    const list = createMemo(() => listedModels(providers.connected()))
 
     const find = (key: ModelKey) => list().find((m) => m.id === key.modelID && m.provider.id === key.providerID)
 
@@ -111,7 +113,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       visible,
       setVisibility,
       recent: {
-        list: () => recentModels()!,
+        list: () => recentModels.latest!,
         push,
       },
       variant: {
@@ -121,3 +123,19 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
     }
   },
 })
+
+export const useModels = models.use
+
+/**
+ * Drafts, sessions and Settings nest a provider of their own, for their server's models. The user's choices are one
+ * list, so all of them share the outermost one's copy: a second copy would neither show the others' changes nor keep
+ * them when it saves.
+ */
+export function ModelsProvider(props: ParentProps<{ directory?: Accessor<string | undefined> }>) {
+  const store = useContext(StoreContext) ?? createModelsStore()
+  return (
+    <StoreContext.Provider value={store}>
+      <models.provider directory={props.directory}>{props.children}</models.provider>
+    </StoreContext.Provider>
+  )
+}

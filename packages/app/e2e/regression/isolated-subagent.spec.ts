@@ -1,14 +1,18 @@
-import { expect, test, type Page } from "@playwright/test"
+import { readPermission } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import {
   assistantMessage,
+  card,
   child,
+  confirm,
   directory,
   openFinished,
   openTasks,
   posts,
   rootID,
   setup,
+  showAgents,
   task,
   userMessage,
   type Setup,
@@ -106,8 +110,7 @@ test("Merge brings the files in and shows Merged", async ({ page }) => {
   )
   await app.open()
   const worktree = await worktreeRow(page)
-  await worktree.getByRole("button", { name: "Merge", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
+  await confirm(worktree, "Merge")
 
   await expect.poll(() => posts(app.capture.tasks, /\/tasks\/ses_iso_tokenizer\/merge$/).length).toBe(1)
   await expect(worktree.getByRole("status")).toHaveText("Merged 2 files.")
@@ -129,8 +132,7 @@ test("a merge that conflicts lists the paths and never shows Merged", async ({ p
   )
   await app.open()
   const worktree = await worktreeRow(page)
-  await worktree.getByRole("button", { name: "Merge", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm merge", exact: true }).click()
+  await confirm(worktree, "Merge")
 
   await expect(worktree.locator(".vector-bg-tasks-conflicts")).toContainText("Conflicts: src/tokenizer.ts")
   await page.waitForTimeout(300)
@@ -149,12 +151,51 @@ test("Discard removes the worktree's changes", async ({ page }) => {
   )
   await app.open()
   const worktree = await worktreeRow(page)
-  await worktree.getByRole("button", { name: "Discard", exact: true }).click()
-  await worktree.getByRole("button", { name: "Confirm discard", exact: true }).click()
+  await confirm(worktree, "Discard")
 
   await expect.poll(() => posts(app.capture.tasks, /\/tasks\/ses_iso_tokenizer\/discard$/).length).toBe(1)
   await expect(worktree.getByRole("status")).toHaveText("Discarded its changes.")
 })
+
+for (const design of ["old", "new"] as const)
+  test.describe(`${design} design`, () => {
+    test.use({ design })
+
+    for (const [name, asks, action] of [
+      ["Merge", "Confirm merge", "merge"],
+      ["Discard", "Confirm discard", "discard"],
+    ])
+      test(`two quick presses or a held key on ${name} do not answer what it asks`, async ({ page }) => {
+        const app = await setup(
+          page,
+          finishedChild(() => ({ task: changed, merged: [], remaining: [], conflicts: [] })),
+        )
+        await app.open()
+        const worktree = await worktreeRow(page)
+        const button = worktree.getByRole("button", { name, exact: true })
+        const asked = worktree.getByRole("button", { name: asks, exact: true })
+        const sent = () => posts(app.capture.tasks, new RegExp(`/tasks/${isolatedID}/${action}$`)).length
+        // Two presses of their own, faster than anyone reads what the button asks now.
+        await button.evaluate((element: HTMLElement) => {
+          element.click()
+          element.click()
+        })
+        await expect(asked).toBeVisible()
+        expect(sent()).toBe(0)
+
+        // Unanswered it rests again, and a key held down on it asks and goes on asking.
+        await button.focus()
+        await page.keyboard.down("Enter")
+        await expect(asked).toBeVisible()
+        await page.waitForTimeout(600)
+        await page.keyboard.down("Enter")
+        await page.keyboard.up("Enter")
+        await expect(asked).toBeVisible()
+        expect(sent()).toBe(0)
+        await page.keyboard.press("Enter")
+        await expect.poll(sent).toBe(1)
+      })
+  })
 
 test("an isolated child's permission shows in the parent's dock and its parts stream live", async ({ page }) => {
   const running = task({
@@ -210,6 +251,7 @@ test("an isolated child's permission shows in the parent's dock and its parts st
       request.method() === "POST" &&
       new URL(request.url()).pathname === `/session/${isolatedID}/permissions/per_iso_edit`,
   )
+  await readPermission(page)
   await dock.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
   await app.send("permission.replied", { sessionID: isolatedID, requestID: "per_iso_edit" }, directory)
@@ -217,6 +259,7 @@ test("an isolated child's permission shows in the parent's dock and its parts st
 
   // Its own page streams the parts as they arrive.
   const panel = await openTasks(page)
+  await showAgents(card(panel, "Rewrite the tokenizer"))
   await panel.getByRole("button", { name: /^Open Rewrite the tokenizer/ }).click()
   await expect(page).toHaveURL(new RegExp(`/session/${isolatedID}$`))
   const part = page.locator(`[data-timeline-part-id="${textPart}"]`)

@@ -1,0 +1,73 @@
+/*
+ * Segmented control (BLEND 2.5): 26 tall track, radius 8, 1 px hairline, 1 px inset; 22 tall segments,
+ * padding 0 8, radius 6. A single thumb slides under the active segment in 140 ms (SIG 5.12).
+ */
+html[data-shell="signature"] [data-component="vxs-segmented"] {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"] [data-slot="thumb"] {
+  position: absolute;
+  top: 1px;
+  left: 0;
+  width: 0;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--vxs-seg-active);
+  box-shadow: var(--vxs-seg-shadow);
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"][data-ready] [data-slot="thumb"] {
+  opacity: 1;
+  transition:
+    transform var(--vxs-dur-segment) var(--vxs-ease),
+    width var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"] [data-slot="item"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+  cursor: default;
+  transition: color var(--vxs-dur-select) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"] [data-slot="item"][data-icon-only] {
+  padding: 0 6px;
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"] [data-slot="item"][aria-pressed="true"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"] [data-slot="item"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] [data-component="vxs-segmented"] [data-slot="item"]:disabled,
+html[data-shell="signature"] [data-component="vxs-segmented"][data-disabled] [data-slot="item"] {
+  opacity: 0.4;
+  pointer-events: none;
+}

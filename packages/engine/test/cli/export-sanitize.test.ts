@@ -727,6 +727,20 @@ describe("sanitizeLegacy lifecycle text", () => {
     expect(leaked(source)).toEqual(Object.values(TEXT))
   })
 
+  test("an unsanitized export with helper requests is read back by an import", () => {
+    const usage = {
+      sessionID: "ses_export",
+      usageID: "evt_export_title",
+      purpose: "title",
+      model: { id: "test-model", providerID: "test" },
+      cost: 0.5,
+      tokens: tokens(25),
+    }
+    const printed = JSON.parse(JSON.stringify(localArchive(archive({ ancillaryUsage: [{ ...usage, timestamp: 1 }] }))))
+    expect(printed.ancillaryUsage).toEqual([{ ...usage, timestamp: 1 }])
+    expect(Schema.is(Schema.toEncoded(SessionArchive.Legacy))(printed)).toBe(true)
+  })
+
   test("the portable archive carries no session metadata", () => {
     const native = Schema.decodeUnknownSync(SessionArchive.Native)({
       format: "vector-session",

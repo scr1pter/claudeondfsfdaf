@@ -70,6 +70,7 @@ const baseState = (input: Partial<State> = {}) =>
     path: { directory: "/tmp" } as State["path"],
     session: [],
     sessionTotal: 0,
+    sessionCount: 0,
     session_status: {},
     session_spend: {},
     session_diff: {},
@@ -303,6 +304,101 @@ describe("applyDirectoryEvent", () => {
     expect(store.permission.ses_1).toBeUndefined()
     expect(store.question.ses_1).toBeUndefined()
     expect(store.session_status.ses_1).toBeUndefined()
+  })
+
+  test("counts a session out once when it left the list before the event that archived it", () => {
+    // The Archive action takes the newest session, the last of the list, off it as soon as the engine answers.
+    const [store, setStore] = createStore(baseState({ session: [rootSession({ id: "ses_1" })], sessionTotal: 2 }))
+    applyDirectoryEvent({
+      event: { type: "session.updated", properties: { info: rootSession({ id: "ses_2", archived: 10 }) } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+    })
+    expect(store.session.map((x) => x.id)).toEqual(["ses_1"])
+    expect(store.sessionTotal).toBe(1)
+  })
+
+  test("a new session does not push out an old helper that has an open question", () => {
+    const helper = rootSession({ id: "ses_helper", parentID: "ses_archived" })
+    const [store, setStore] = createStore(baseState({ session: [helper] }))
+    applyDirectoryEvent({
+      event: { type: "session.created", properties: { info: rootSession({ id: "ses_new" }) } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      question: { ses_helper: [{ id: "question", sessionID: "ses_helper", questions: [] }] },
+    })
+    expect(store.session.map((item) => item.id)).toEqual(["ses_helper", "ses_new"])
+  })
+
+  test("sessionCount counts a session out once however often it updates, and back in once", () => {
+    // The list shares its objects with the session store, which has applied each event already.
+    const [store, setStore] = createStore(
+      baseState({ session: [rootSession({ id: "ses_1", archived: 10 })], sessionTotal: 3, sessionCount: 3 }),
+    )
+    const apply = (type: string, info: Session, wasArchived: boolean, unarchived?: true) => {
+      applyDirectoryEvent({
+        event: { type, properties: { info, unarchived } },
+        store,
+        setStore,
+        push() {},
+        directory: "/tmp",
+        loadLsp() {},
+        wasArchived,
+      })
+      return store.sessionCount
+    }
+    const archived = rootSession({ id: "ses_1", archived: 10 })
+    expect(apply("session.updated", archived, false)).toBe(2)
+    expect(apply("session.updated", archived, true)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_old", archived: 5 }), true)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_1" }), true)).toBe(3)
+    expect(apply("session.updated", rootSession({ id: "ses_1" }), false)).toBe(3)
+    // The unarchive command's answer came before the event.
+    expect(apply("session.updated", archived, false)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_1" }), false, true)).toBe(3)
+    // A helper is no root session.
+    expect(apply("session.updated", rootSession({ id: "ses_h", parentID: "ses_1", archived: 10 }), false)).toBe(3)
+    expect(apply("session.created", rootSession({ id: "ses_2" }), false)).toBe(4)
+    expect(apply("session.deleted", rootSession({ id: "ses_old", archived: 5 }), true)).toBe(4)
+    expect(apply("session.deleted", rootSession({ id: "ses_2" }), false)).toBe(3)
+  })
+
+  test("sessionCount follows the ids once every root session was read, whatever the window still knows of them", () => {
+    const active = new Set(["ses_1", "ses_2"])
+    const [store, setStore] = createStore(baseState({ sessionTotal: 2, sessionCount: 2 }))
+    // `wasArchived` as a window guesses it that let the session go; the ids know better.
+    const apply = (type: string, info: Session, wasArchived: boolean, unarchived?: true) => {
+      applyDirectoryEvent({
+        event: { type, properties: { info, unarchived } },
+        store,
+        setStore,
+        push() {},
+        directory: "/tmp",
+        loadLsp() {},
+        wasArchived,
+        active,
+      })
+      return store.sessionCount
+    }
+    const archived = rootSession({ id: "ses_1", archived: 10 })
+    expect(apply("session.updated", archived, true)).toBe(1)
+    expect(apply("session.updated", archived, false)).toBe(1)
+    expect(apply("session.deleted", archived, false)).toBe(1)
+    expect(apply("session.created", rootSession({ id: "ses_3" }), false)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_3", archived: 10 }), true)).toBe(1)
+    expect(apply("session.updated", rootSession({ id: "ses_3" }), false, true)).toBe(2)
+    // The read had these two already when their events came.
+    expect(apply("session.created", rootSession({ id: "ses_2" }), false)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_2" }), false, true)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_h", parentID: "ses_2" }), false)).toBe(2)
+    expect(apply("session.deleted", rootSession({ id: "ses_2" }), false)).toBe(1)
+    expect([...active]).toEqual(["ses_3"])
   })
 
   test("counts an unarchived root session back into sessionTotal, so more sessions can still load", () => {
@@ -699,10 +795,11 @@ describe("applyDirectoryEvent", () => {
   })
 })
 
-// The engine publishes mcp.tools.changed when a server's connection closes, it stops answering, or its tools change.
-// The status the app shows has to be read again then, or a crashed server keeps showing Connected and its switch
-// disconnects it instead of connecting it.
-test("an MCP tools change reloads the directory's MCP status", () => {
+// The engine publishes mcp.tools.changed when a server is added, connected, disabled or removed, its connection closes,
+// it stops answering, or its tools change. The status the app shows has to be read again then, or a crashed server
+// keeps showing Connected and its switch disconnects it instead of connecting it, and so has the command list, or a
+// server added in the app never offers its prompts as slash commands.
+test("an MCP tools change reloads the directory's MCP status and its commands", () => {
   const [store, setStore] = createStore(baseState())
   const pushes: string[] = []
   const loads: string[] = []
@@ -714,8 +811,9 @@ test("an MCP tools change reloads the directory's MCP status", () => {
     directory: "/tmp",
     loadLsp: () => loads.push("lsp"),
     loadMcp: () => loads.push("mcp"),
+    loadCommands: () => loads.push("commands"),
   })
-  expect(loads).toEqual(["mcp"])
+  expect(loads).toEqual(["mcp", "commands"])
   expect(pushes).toEqual([])
 })
 

@@ -8,7 +8,7 @@ import { capLabel, hasResearch, modesFor } from "../../../app/src/features/resea
 import { Config } from "../../src/config/config"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
-import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { disposeAllInstances, resetPromptTrust, tmpdir } from "../fixture/fixture"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { LocalServers } from "../../../core/test/fixture/local-servers/serve"
 
@@ -55,6 +55,42 @@ async function listing(sdk: ReturnType<typeof client>, directory: string, provid
 }
 
 describe("a model server added in Vector, as the app reads it", () => {
+  test("says it cannot know the need while an instruction URL a session would send is unread", async () => {
+    const ollama = await LocalServers.serve("ollama")
+    ollama.route("GET /rules.md", () => new Response("Answer in French.\n".repeat(1_000)))
+    await using tmp = await tmpdir({ git: true })
+    try {
+      // The user's own config, written by hand. A record of approved settings that another test left would hold it.
+      resetPromptTrust()
+      await Bun.write(globalFiles[1]!, JSON.stringify({ instructions: [`${ollama.origin}/rules.md`] }))
+      const sdk = client(tmp.path)
+      const added = await sdk.local.servers.add({ url: `${ollama.origin}/v1` }, { throwOnError: true })
+      await listing(sdk, tmp.path, added.data.provider)
+      const modelID = added.data.models[0]!
+      const measure = () => sdk.local.requirement({ directory: tmp.path, model: `${added.data.provider}/${modelID}` })
+      const fetched = () => ollama.hits().filter((hit) => hit.path === "/rules.md")
+      const unread = await measure()
+      expect(unread.data).toBeUndefined()
+      expect(JSON.stringify(unread.error)).toContain(`${ollama.origin}/rules.md`)
+      expect(fetched()).toEqual([])
+
+      const session = (await sdk.session.create({ directory: tmp.path }, { throwOnError: true })).data
+      await sdk.session.prompt(
+        {
+          directory: tmp.path,
+          sessionID: session.id,
+          model: { providerID: added.data.provider, modelID },
+          parts: [{ type: "text", text: "Fix the failing test in src/app.ts." }],
+        },
+        { throwOnError: true },
+      )
+      expect(fetched().length).toBeGreaterThan(0)
+      expect((await measure()).data?.tokens).toBeGreaterThan(0)
+    } finally {
+      await ollama.close()
+    }
+  })
+
   test("hides Fast, fills Roles and caps research in steps, though the model's own address is empty", async () => {
     await using tmp = await tmpdir({ git: true })
     const ollama = await LocalServers.serve("ollama")
@@ -92,6 +128,115 @@ describe("a model server added in Vector, as the app reads it", () => {
     } finally {
       await ollama.close()
     }
+  })
+
+  test("says what context Vector's agent needs on a model, counting what the repository adds to every request", async () => {
+    await using plain = await tmpdir({ git: true })
+    await using instructed = await tmpdir({
+      git: true,
+      init: (dir) => Bun.write(path.join(dir, "AGENTS.md"), "Keep every change small and tested.\n".repeat(1_000)),
+    })
+    const ollama = await LocalServers.serve("ollama")
+    try {
+      const sdk = client(plain.path)
+      const added = await sdk.local.servers.add({ url: `${ollama.origin}/v1` }, { throwOnError: true })
+      await listing(sdk, plain.path, added.data.provider)
+      const model = `${added.data.provider}/${added.data.models[0]}`
+      const needs = async (directory: string) =>
+        (await client(directory).local.requirement({ directory, model }, { throwOnError: true })).data.tokens
+      const bare = await needs(plain.path)
+      expect(bare).toBeGreaterThan(8_000)
+      // 36,000 characters of instructions are about 9,000 tokens, and the room kept beside them grows with them.
+      expect(await needs(instructed.path)).toBeGreaterThan(bare + 8_000)
+      const unknown = await sdk.local.requirement({ directory: plain.path, model: "nobody/none" })
+      expect(unknown.error).toMatchObject({ data: { code: "not-found" } })
+    } finally {
+      await ollama.close()
+    }
+  })
+
+  test("the context it names is what a session's own first request is refused under, MCP tools and rules included", async () => {
+    await using tmp = await tmpdir({
+      git: true,
+      init: async (dir) => {
+        await Bun.write(path.join(dir, "AGENTS.md"), "Keep every change small and tested.\n".repeat(200))
+        await Bun.write(path.join(dir, ".vector/RULES.md"), "- Always run the tests before you say work is done.\n")
+      },
+    })
+    const ollama = await LocalServers.serve("ollama")
+    ollama.route("POST /v1/chat/completions", () => {
+      const chunk = (delta: object, finish: string | null) =>
+        `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+      return new Response(
+        `${chunk({ role: "assistant", content: "Done." }, null)}${chunk({}, "stop")}data: [DONE]\n\n`,
+        {
+          headers: { "content-type": "text/event-stream", connection: "close" },
+        },
+      )
+    })
+    try {
+      const sdk = client(tmp.path)
+      const added = await sdk.local.servers.add({ url: `${ollama.origin}/v1` }, { throwOnError: true })
+      const list = await listing(sdk, tmp.path, added.data.provider)
+      const provider = list.all.find((item) => item.id === added.data.provider)!
+      const modelID = added.data.models.find((id) => provider.models[id]!.capabilities.toolcall)!
+      const model = `${added.data.provider}/${modelID}`
+      await sdk.global.config.update(
+        {
+          config: {
+            mcp: {
+              notes: {
+                type: "local",
+                command: [process.execPath, path.join(import.meta.dir, "../fixture/mcp-stdio-server.ts")],
+              },
+            },
+          },
+        },
+        { throwOnError: true },
+      )
+      await listing(sdk, tmp.path, added.data.provider)
+      const measure = () => sdk.local.requirement({ directory: tmp.path, model })
+      // A read starts no MCP server: until the directory's are connected the need cannot be known.
+      expect((await measure()).data).toBeUndefined()
+      await sdk.mcp.status({ directory: tmp.path }, { throwOnError: true })
+      const measured = (await measure()).data!
+      expect(measured).toMatchObject({ model, hosted: true, tools: true })
+
+      const send = async (context: number) => {
+        await sdk.global.config.update(
+          {
+            config: {
+              provider: { [added.data.provider]: { models: { [modelID]: { limit: { context, output: 1_024 } } } } },
+            },
+          },
+          { throwOnError: true },
+        )
+        await listing(sdk, tmp.path, added.data.provider)
+        await sdk.mcp.status({ directory: tmp.path }, { throwOnError: true })
+        const session = (await sdk.session.create({ directory: tmp.path }, { throwOnError: true })).data
+        const reply = await sdk.session.prompt(
+          {
+            directory: tmp.path,
+            sessionID: session.id,
+            model: { providerID: added.data.provider, modelID },
+            parts: [{ type: "text", text: "Fix the failing test in src/app.ts and run the test suite." }],
+          },
+          { throwOnError: true },
+        )
+        return JSON.stringify(reply.data.info.role === "assistant" ? reply.data.info.error : undefined)
+      }
+      expect(await send(measured.tokens - 1)).toContain("ContextTooSmall")
+      expect((await send(measured.tokens)) ?? "").not.toContain("ContextTooSmall")
+    } finally {
+      await ollama.close()
+    }
+  }, 60_000)
+
+  test("without a chosen or configured model, the need of the main agent cannot be known", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const sdk = client(tmp.path)
+    const unknown = await sdk.local.requirement({ directory: tmp.path })
+    expect(unknown.error).toMatchObject({ data: { code: "not-found" } })
   })
 
   test("a listed company endpoint on the internet, or a priced model on this computer, keeps its dollar cap", async () => {

@@ -136,8 +136,8 @@ const layer = Layer.effect(
       const work = Effect.gen(function* () {
         yield* status.set(sessionID, { type: "busy" })
         // Reserve transcript order before slow validation; concurrent human messages must remain newer.
-        const userID = MessageID.ascending()
-        const assistantID = MessageID.ascending()
+        const userID = MessageID.after(yield* sessions.newestMessageID(sessionID))
+        const assistantID = MessageID.after(userID)
         const now = yield* Clock.currentTimeMillis
         const parent = yield* sessions.get(sessionID)
         if (parent.parentID || parent.agent === WorkflowMarkers.WORKFLOW_AGENT)
@@ -157,7 +157,7 @@ const layer = Layer.effect(
         yield* prompts.admit(sessionID)
         const agent = yield* agents.defaultInfo()
         if (!agent) return yield* new Error({ code: "invalid", message: "The conversation's agent is unavailable." })
-        const ruleset = Permission.merge(agent.permission, parent.permission ?? [])
+        const ruleset = Permission.joined(agent.permission, parent.permission)
         const disabled = Permission.disabled(["task", "workflow"], ruleset)
         if (disabled.has("task") || disabled.has("workflow"))
           return yield* new Error({

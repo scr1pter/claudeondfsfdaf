@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
 import { SessionV1 } from "@vectordevai/core/v1/session"
-import { APICallError } from "ai"
+import { createGateway } from "@ai-sdk/gateway"
+import { APICallError, generateText } from "ai"
 import { Effect, Layer } from "effect"
 import { MessageV2 } from "../../src/session/message-v2"
 import { ProviderTransform } from "@/provider/transform"
@@ -1161,6 +1162,43 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
+  // The engine ends a stopped step with a step-finish, and a step tried again has a retry.
+  test.each([
+    ["a finished step", [{ type: "step-finish", reason: "unknown", cost: 0, tokens: {} }], 0],
+    ["another try", [{ type: "retry", attempt: 1, error: {}, time: { created: 0 } }], 0],
+    [
+      "an empty text",
+      [
+        { type: "text", text: "" },
+        { type: "step-finish", reason: "unknown", cost: 0, tokens: {} },
+      ],
+      0,
+    ],
+    [
+      "a text",
+      [
+        { type: "text", text: "Partly" },
+        { type: "step-finish", reason: "unknown", cost: 0, tokens: {} },
+      ],
+      1,
+    ],
+  ])("a stopped turn of a thought and %s", async (_, rest, messages) => {
+    const id = "m-assistant-stopped"
+    const parts = [{ type: "step-start" }, { type: "reasoning", text: "thinking", time: { start: 0 } }, ...rest]
+    const stopped = new SessionV1.AbortedError({ message: "aborted" }).toObject() as SessionV1.Assistant["error"]
+    expect(
+      await MessageV2.toModelMessages(
+        [
+          {
+            info: assistantInfo(id, "m-parent", stopped),
+            parts: parts.map((part, index) => ({ ...basePart(id, `p${index}`), ...part })) as SessionV1.Part[],
+          },
+        ],
+        model,
+      ),
+    ).toHaveLength(messages)
+  })
+
   test("preserves OpenRouter reasoning details through provider transform", async () => {
     const assistantID = "m-assistant"
     const openrouterModel: Provider.Model = {
@@ -1623,6 +1661,35 @@ describe("session.message-v2.fromError", () => {
     expect(SessionV1.APIError.isInstance(result)).toBe(true)
   })
 
+  test("reads an answer that Vercel's AI Gateway refused with as it reads any other", async () => {
+    const refused = async (status: number, type: string, message: string) => {
+      const gateway = createGateway({
+        apiKey: "test-key",
+        fetch: Object.assign(async () => Response.json({ error: { type, message } }, { status }), {
+          preconnect: fetch.preconnect,
+        }),
+      })
+      const error = await generateText({ model: gateway("acme/coder"), prompt: "hi", maxRetries: 0 }).catch((e) => e)
+      return MessageV2.fromError(error, { providerID })
+    }
+    expect(
+      await refused(400, "invalid_request_error", "prompt is too long: 213462 tokens > 200000 maximum"),
+    ).toMatchObject({ name: "ContextOverflowError" })
+    expect(await refused(429, "rate_limit_exceeded", "Too many requests")).toMatchObject({
+      name: "APIError",
+      data: { message: expect.stringContaining("Too many requests"), statusCode: 429, isRetryable: true },
+    })
+    expect(await refused(402, "insufficient_funds", "Add credits to go on")).toMatchObject({
+      name: "APIError",
+      data: { message: expect.stringContaining("Add credits to go on"), isRetryable: false },
+    })
+    // What the package says about a key is kept.
+    expect(await refused(401, "authentication_error", "Bad key")).toMatchObject({
+      name: "UnknownError",
+      data: { message: expect.stringContaining("AI Gateway") },
+    })
+  })
+
   test("serializes unknown inputs", () => {
     const result = MessageV2.fromError(123, { providerID })
 
@@ -1670,6 +1737,166 @@ describe("session.message-v2.fromError", () => {
     const result = MessageV2.fromError(zlibError, { providerID, aborted: true })
 
     expect(result.name).toBe("MessageAbortedError")
+  })
+})
+
+describe("session.message-v2.asRead", () => {
+  const ids = ["msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6", "msg_7"].map((id) => MessageID.make(id))
+  const user = (id: MessageID): SessionV1.WithParts => ({ info: userInfo(id), parts: [] })
+  const reply = (id: MessageID, to: MessageID): SessionV1.WithParts => ({ info: assistantInfo(id, to), parts: [] })
+  const order = (messages: SessionV1.WithParts[]) => MessageV2.asRead(messages).map((message) => message.info.id)
+
+  test("a message that came while a reply to an earlier one was being written stands behind it", () => {
+    const written = [user(ids[0]), user(ids[1]), user(ids[2]), reply(ids[3], ids[0])]
+    expect(order(written)).toEqual([ids[0], ids[3], ids[1], ids[2]])
+    // Its own reply changes nothing before it, so what the model was sent stays the start of what it is sent next.
+    expect(order([...written, reply(ids[4], ids[2]), user(ids[5]), reply(ids[6], ids[5])])).toEqual([
+      ids[0],
+      ids[3],
+      ids[1],
+      ids[2],
+      ids[4],
+      ids[5],
+      ids[6],
+    ])
+  })
+
+  test("a conversation in turns, a summary before its tail and a reply to a message that is gone keep their order", () => {
+    const turns = [user(ids[0]), reply(ids[1], ids[0]), user(ids[2]), user(ids[3]), reply(ids[4], ids[3])]
+    expect(order(turns)).toEqual(turns.map((message) => message.info.id))
+    const compacted = [
+      user(ids[4]),
+      reply(ids[5], ids[4]),
+      user(ids[0]),
+      reply(ids[1], ids[0]),
+      reply(ids[2], ids[0]),
+      user(ids[6]),
+    ]
+    expect(order(compacted)).toEqual(compacted.map((message) => message.info.id))
+    const cut = [user(ids[4]), reply(ids[5], ids[0]), user(ids[6])]
+    expect(order(cut)).toEqual(cut.map((message) => message.info.id))
+  })
+
+  test("what a summary keeps is told apart before the message a reply names is cut away", () => {
+    const compaction = (id: MessageID, tail: MessageID): SessionV1.WithParts => ({
+      info: userInfo(id),
+      parts: [{ ...basePart(id, "compaction"), type: "compaction", auto: true, tail_start_id: tail }],
+    })
+    const summary = (id: MessageID, to: MessageID): SessionV1.WithParts => {
+      const info = assistantInfo(id, to)
+      return { info: { ...info, summary: true, finish: "stop" }, parts: [] }
+    }
+    const kept = (messages: SessionV1.WithParts[]) => order(MessageV2.filterCompacted(messages.toReversed()))
+    // The second message came while the reply to the first was being written; the summary covers the first alone.
+    expect(
+      kept([
+        user(ids[0]),
+        user(ids[1]),
+        reply(ids[2], ids[0]),
+        compaction(ids[3], ids[1]),
+        summary(ids[4], ids[3]),
+        user(ids[5]),
+      ]),
+    ).toEqual([ids[3], ids[4], ids[2], ids[1], ids[5]])
+    // One that came as the summary began.
+    expect(
+      kept([user(ids[0]), reply(ids[1], ids[0]), compaction(ids[2], ids[0]), user(ids[3]), summary(ids[4], ids[2])]),
+    ).toEqual([ids[2], ids[4], ids[0], ids[1], ids[3]])
+  })
+
+  test("a compaction whose summary failed or was stopped takes nothing away and is no open work", () => {
+    const compaction = (id: MessageID, tail: MessageID): SessionV1.WithParts => ({
+      info: userInfo(id),
+      parts: [{ ...basePart(id, "compaction"), type: "compaction", auto: false, tail_start_id: tail }],
+    })
+    const summary = (id: MessageID, to: MessageID, error?: SessionV1.Assistant["error"]): SessionV1.WithParts => {
+      const info = assistantInfo(id, to)
+      return { info: { ...info, summary: true, ...(error ? { error } : { finish: "stop" }) }, parts: [] }
+    }
+    const stopped = new SessionV1.AbortedError({ message: "Aborted" }).toObject()
+    const turns = [user(ids[0]), reply(ids[1], ids[0]), user(ids[2])]
+    const failed = [...turns, compaction(ids[3], ids[2]), summary(ids[4], ids[3], stopped)]
+    expect(order(MessageV2.filterCompacted([...failed, user(ids[5])].toReversed()))).toEqual([
+      ids[0],
+      ids[1],
+      ids[2],
+      ids[5],
+    ])
+    expect(MessageV2.latest(MessageV2.filterCompacted(failed.toReversed()))).toMatchObject({
+      user: { id: ids[2] },
+      answered: ids[0],
+      tasks: [],
+    })
+    // Nor is one before it, which left its summary to it.
+    const both = [...turns, compaction(ids[3], ids[2]), compaction(ids[4], ids[2]), summary(ids[5], ids[4], stopped)]
+    expect(order(MessageV2.filterCompacted(both.toReversed()))).toEqual([ids[0], ids[1], ids[2]])
+    // Whoever cuts the conversation in front of the summary that failed leaves the compactions before it out as well.
+    expect(order(MessageV2.reopened(both, both.slice(0, 5)))).toEqual([ids[3], ids[4]])
+    expect(MessageV2.reopened(both, both)).toEqual([])
+    // One that a later try wrote after all.
+    expect(order(MessageV2.filterCompacted([...failed, summary(ids[5], ids[3]), user(ids[6])].toReversed()))).toEqual([
+      ids[3],
+      ids[5],
+      ids[2],
+      ids[6],
+    ])
+  })
+})
+
+describe("session.message-v2.filterCompacted", () => {
+  const ids = ["msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6"].map((id) => MessageID.make(id))
+  const user = (id: MessageID, repeats?: MessageID): SessionV1.WithParts => ({
+    info: userInfo(id),
+    parts: [{ ...basePart(id, "text"), type: "text", text: "Go on", metadata: { [MessageV2.REPLAY]: repeats } }],
+  })
+  const reply = (id: MessageID, to: MessageID): SessionV1.WithParts => ({ info: assistantInfo(id, to), parts: [] })
+  const compaction = (id: MessageID, tail?: MessageID): SessionV1.WithParts => ({
+    info: userInfo(id),
+    parts: [{ ...basePart(id, "compaction"), type: "compaction", auto: true, tail_start_id: tail }],
+  })
+  const summary = (id: MessageID, to: MessageID, finish?: string): SessionV1.WithParts => {
+    const { finish: _, ...info } = assistantInfo(id, to) as SessionV1.Assistant
+    return { info: { ...info, summary: true, ...(finish ? { finish } : {}) }, parts: [] }
+  }
+  const sent = (...messages: SessionV1.WithParts[]) =>
+    MessageV2.filterCompacted(messages.toReversed()).map((message) => message.info.id)
+
+  test("a message put back behind the summary is not sent a second time among the kept ones", () => {
+    expect(
+      sent(
+        user(ids[0]),
+        user(ids[1]),
+        compaction(ids[2], ids[0]),
+        summary(ids[3], ids[2], "stop"),
+        user(ids[4], ids[1]),
+      ),
+    ).toEqual([ids[2], ids[3], ids[0], ids[4]])
+  })
+
+  test("a compaction that left its summary to a later one is not asked again among the kept messages", () => {
+    expect(
+      sent(
+        user(ids[0]),
+        reply(ids[1], ids[0]),
+        compaction(ids[2]),
+        compaction(ids[3], ids[0]),
+        summary(ids[4], ids[3], "stop"),
+        user(ids[5]),
+      ),
+    ).toEqual([ids[3], ids[4], ids[0], ids[1], ids[5]])
+  })
+
+  test("half a summary goes once the whole one is written", () => {
+    expect(
+      sent(
+        user(ids[0]),
+        reply(ids[1], ids[0]),
+        compaction(ids[2], ids[0]),
+        summary(ids[3], ids[2]),
+        summary(ids[4], ids[2], "stop"),
+        user(ids[5]),
+      ),
+    ).toEqual([ids[2], ids[4], ids[0], ids[1], ids[5]])
   })
 })
 

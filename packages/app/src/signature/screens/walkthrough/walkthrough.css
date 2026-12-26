@@ -1,0 +1,221 @@
+/*
+ * The quick tour (Walkthrough board, lines 541 to 568): the dimmed window with its hole and ring, the welcome card and
+ * the four stops' card with its arrow and dots. Every selector starts with html[data-shell="signature"].
+ */
+html[data-shell="signature"] [data-vxs-tour-layer],
+html[data-shell="signature"] [data-vxs-tour-layer] * {
+  text-rendering: auto;
+}
+
+/* Takes every click and wheel turn; the dimmed window under it answers none.
+   The board's layers are 70 to 72. Here they stand over today's Editor (140), sheets (160) and Getting started (210) as
+   well: the tour holds the keyboard, so it must never be out of sight. The toasts (1000) stay above. */
+html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="blocker"] {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+}
+
+html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="scrim"] {
+  position: fixed;
+  inset: 0;
+  z-index: 221;
+  background: rgba(10, 9, 13, 0.55);
+  pointer-events: none;
+}
+
+/* The scrim is the hole's own shadow, so the hole keeps its round corners while it moves. */
+html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="hole"] {
+  position: fixed;
+  z-index: 221;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(182, 159, 247, 0.8);
+  box-shadow: 0 0 0 100vmax rgba(10, 9, 13, 0.55);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-tour] {
+  position: fixed;
+  z-index: 222;
+  box-sizing: border-box;
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 12px);
+  margin: 0;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 12px;
+  background: var(--vxs-menu);
+  box-shadow: var(--vxs-menu-shadow);
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+  cursor: default;
+  user-select: none;
+  /* A card may lie over the header, which moves the window on the desktop. */
+  app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs-tour][data-part="welcome"] {
+  width: 360px;
+  padding: 20px 20px 16px;
+  animation: vxs-tour-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-shell="signature"] [data-vxs-tour][data-part="coach"] {
+  width: 280px;
+  padding: 14px 16px 12px;
+}
+
+@keyframes vxs-tour-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+html[data-shell="signature"] [data-vxs-tour-layer][data-moving] > [data-part="hole"],
+html[data-shell="signature"] [data-vxs-tour-layer][data-moving] > [data-vxs-tour] {
+  transition: 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition-property: left, top, width, height;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="arrow"] {
+  position: absolute;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 0 solid var(--vxs-raised-border);
+  background: var(--vxs-menu);
+  transform: rotate(45deg);
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="arrow"][data-side="bottom"] {
+  bottom: -6px;
+  border-width: 0 1px 1px 0;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="arrow"][data-side="left"] {
+  left: -6px;
+  border-width: 0 0 1px 1px;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="arrow"][data-side="top"] {
+  top: -6px;
+  border-width: 1px 0 0 1px;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="tile"] {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(124, 77, 255, 0.22);
+}
+
+html[data-shell="signature"] [data-vxs-tour] h2 {
+  margin: 0;
+  font: 600 14px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-tour][data-part="welcome"] h2 {
+  margin-top: 12px;
+  font: var(--vxs-type-heading);
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="body"] {
+  margin: 4px 0 0;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="replay"] {
+  margin: 8px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="footer"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin-top: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-tour][data-part="welcome"] [data-part="footer"] {
+  gap: 8px;
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="spacer"] {
+  flex: 1;
+}
+
+/* The board's 24 px buttons here are a little rounder than the recipe's, and Back a little narrower. */
+html[data-shell="signature"] [data-vxs-tour] [data-component="vxs-button"][data-size="24"] {
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-component="vxs-button"][data-size="24"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-tour] [data-part="dots"] {
+  display: flex;
+  align-items: center;
+}
+
+html[data-shell="signature"] [data-component="vxs-tour-dot"] {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-component="vxs-tour-dot"] > span {
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--vxs-text-3);
+  border-radius: 3px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tour-dot"][data-visited] > span {
+  border: 0;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-tour-dot"][aria-current="step"] {
+  width: 28px;
+}
+
+html[data-shell="signature"] [data-component="vxs-tour-dot"][aria-current="step"] > span {
+  width: 16px;
+  border: 0;
+  background: var(--vxs-accent);
+}
+
+/* The board focuses Start and Next itself and rings them: the tour runs on the keyboard, however it was opened. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-tour] [data-tour-next]:focus {
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-tour-layer] > * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-tour-layer] > * {
+  transition: none !important;
+  animation: none !important;
+}

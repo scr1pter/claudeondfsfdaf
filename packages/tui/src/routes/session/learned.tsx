@@ -10,7 +10,8 @@ const SKILL_ID = /^s[0-9a-hjkmnp-tv-z]{6}$/
 
 /**
  * One line above the prompt once a turn in which Vector learned something is over: what it learned, and the key that
- * takes it back. Undo puts away what is in use, and rejects what waits for review, so Vector does not learn it again.
+ * takes it back. Undo puts away what is in use, and rejects what waits for review, so Vector does not learn it again;
+ * a new version of a skill gives way to the version it replaced, which Vector may learn from again.
  * Each entry is read from the owner's memory routes; one they refuse (a guest) or that is gone shows nothing.
  * `vector memory` lists everything.
  */
@@ -99,7 +100,7 @@ export function LearnedLine(props: { messages: Message[]; learned?: Record<strin
 
   const line = createMemo(() => {
     if (state() === "undoing") return { text: "Undoing what Vector learned…", key: "" }
-    if (state() === "undone") return { text: "Undone. Vector will not learn it again.", key: "" }
+    if (state() === "undone") return { text: undone(items()), key: "" }
     if (state() === "failed")
       return { text: "Vector could not undo it.", key: takeBack().length > 0 ? "try again" : "" }
     return { text: label(items(), typed()), key: takeBack().length > 0 ? "undo" : "" }
@@ -122,6 +123,14 @@ export function LearnedLine(props: { messages: Message[]; learned?: Record<strin
 
 function waiting(entry: MemoryEntry) {
   return entry.status === "proposed" || entry.status === "quarantined"
+}
+
+/** Only the engine knows whether a skill had an earlier version, so a skill's line names both ends, as the app does. */
+function undone(items: MemoryEntry[]) {
+  if (!items.some((entry) => entry.skill)) return "Undone. Vector will not learn it again."
+  if (items.every((entry) => entry.skill))
+    return "Undone. The version it replaced is back, or Vector will not draft it."
+  return "Undone. Any skill version it replaced is back, and Vector will not learn the rest again."
 }
 
 /** One item in full, more as a count, in the words of the app's chip. */

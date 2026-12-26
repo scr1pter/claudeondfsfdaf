@@ -40,6 +40,8 @@ export type Request = {
   readonly priority: Priority
   /** Aborting it leaves the line, with the signal's reason. */
   readonly signal?: AbortSignal
+  /** Called at once with true when the request has to wait in line, and with false once it holds its permit. */
+  readonly waits?: (waiting: boolean) => void
 }
 
 /** Gives the permit back. Calling it again does nothing. */
@@ -139,11 +141,13 @@ export function make(): Interface {
         waiter.cancel(request.signal?.reason)
         pump(request.origin, server)
       }
+      let told = false
       const waiter: Waiter = {
         priority: request.priority,
         order: order++,
         grant: (release) => {
           request.signal?.removeEventListener("abort", leave)
+          if (told) request.waits?.(false)
           resolve(release)
         },
         cancel: (error) => {
@@ -154,6 +158,9 @@ export function make(): Interface {
       request.signal?.addEventListener("abort", leave, { once: true })
       server.waiting.push(waiter)
       pump(request.origin, server)
+      if (!request.waits || !server.waiting.includes(waiter)) return
+      told = true
+      request.waits(true)
     })
 
   // The wait stays interruptible (acquireRelease would hold an interrupt until a permit came), and the release is

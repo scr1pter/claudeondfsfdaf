@@ -1,6 +1,8 @@
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import * as monaco from "monaco-editor"
 import { TYPING_ARM_MS, typingPlan, typingSteps } from "./agent-edit-intent"
+import { changeEnds, lineEnds, lineFeeds, offsetOf, withLineEnds, type LineChange, type LineEnds } from "./line-ends"
+import { textMoves, type LineEdit } from "./text-moves"
 import { activeAttributions, ATTRIBUTION_TTL_MS, type AgentAttribution, type LineRange } from "./editor-attribution"
 import { useSettings } from "@/context/settings"
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker"
@@ -91,6 +93,12 @@ export type MonacoLanguageService = {
   codeActions?: (file: string, range: LanguageRange) => Promise<MonacoLanguageCodeAction[]>
   readFile: (file: string) => Promise<string>
   writeFile: (file: string, content: string) => Promise<void>
+  /** Puts a file's unsaved text on disk before the server is asked about it; without a name, every file's. Without it the editor's text is written as it is. */
+  syncFile?: (file?: string) => Promise<void>
+  /** With `syncFile`: the user has text in the file that could not be put on disk. */
+  unsaved?: (file: string) => boolean
+  /** Tells the user why a quick fix was not applied. */
+  stopped?: (message: string) => void
   filesChanged?: (files: string[]) => Promise<void>
 }
 
@@ -106,6 +114,8 @@ let inlineProviderReady = false
 let languageProvidersReady = false
 
 const APPLY_CODE_ACTION = "vector.applyCodeAction"
+const FIX_STOPPED = "A file this fix changes has edits that are not saved yet. Try again once they are."
+const RENAME_STOPPED = "A file has changes that are not saved yet. Nothing was renamed; try again."
 
 function languagePosition(position: monaco.Position): LanguagePosition {
   return {
@@ -136,7 +146,7 @@ async function loadLocation(service: MonacoLanguageService, location: MonacoLang
   const uri = locationUri(location.uri)
   if (!monaco.editor.getModel(uri)) {
     const content = await service.readFile(uri.fsPath)
-    monaco.editor.createModel(content, undefined, uri)
+    openModel(uri, content)
   }
   return {
     uri,
@@ -144,12 +154,163 @@ async function loadLocation(service: MonacoLanguageService, location: MonacoLang
   }
 }
 
+type Written = {
+  ends: LineEnds
+  /** The ends at each version of the text, so undo gives the lines it brings back the ends they had. */
+  past: Map<number, LineEnds>
+  /** The last version the ends were brought up to. */
+  version: number
+}
+/** `past` of a file with mixed line ends forgets its oldest versions beyond this many. */
+const PAST_ENDS = 4_000_000
+
+/** The line ends each model's file has: Monaco knows one kind for the whole of it. */
+const written = new WeakMap<monaco.editor.ITextModel, Written>()
+const plain = (model: monaco.editor.ITextModel) => model.getValue(monaco.editor.EndOfLinePreference.LF)
+
+function keepEnds(model: monaco.editor.ITextModel, state: Written, ends: LineEnds) {
+  state.ends = ends
+  // Put in again, a version is the newest.
+  state.past.delete(model.getAlternativeVersionId())
+  state.past.set(model.getAlternativeVersionId(), ends)
+  if (!ends.each) return
+  // Versions that differ within their lines only share one list.
+  const lists = [...new Set([...state.past.values()].map((old) => old.each))].filter((each) => each !== undefined)
+  const all = lists.reduce((sum, each) => sum + each.length, 0)
+  if (all <= PAST_ENDS) return
+  const oldest = lists.find((each) => each !== ends.each)
+  state.past.forEach((old, version) => {
+    if (oldest && old.each === oldest) state.past.delete(version)
+  })
+}
+
+/** The model stands for this text from outside, and has it already. */
+function given(model: monaco.editor.ITextModel, text: string) {
+  const state = written.get(model)
+  if (!state) return track(model, text)
+  if (fileText(model) === text) return
+  keepEnds(model, state, lineEnds(text, state.ends.most))
+}
+
+function track(model: monaco.editor.ITextModel, text: string) {
+  const state: Written = { ends: lineEnds(text), past: new Map(), version: model.getVersionId() }
+  written.set(model, state)
+  keepEnds(model, state, state.ends)
+  model.onDidChangeContent((event) => follow(model, event))
+}
+
+/** Brings the ends up to a change. The editor can hear of one before the model's own listener, so both come here. */
+function follow(model: monaco.editor.ITextModel, event: monaco.editor.IModelContentChangedEvent) {
+  const state = written.get(model)
+  if (!state || state.version >= event.versionId) return
+  state.version = event.versionId
+  if (event.isFlush) {
+    state.past.clear()
+    return keepEnds(model, state, state.ends)
+  }
+  const before = event.isUndoing || event.isRedoing ? state.past.get(model.getAlternativeVersionId()) : undefined
+  keepEnds(model, state, before ?? changeEnds(state.ends, lineChanges(model, event.changes)))
+}
+
+/** The lines a change of the model took out and put in. */
+function lineChanges(model: monaco.editor.ITextModel, changes: monaco.editor.IModelContentChange[]) {
+  return changes
+    .toSorted((a, b) => a.rangeOffset - b.rangeOffset)
+    .reduce<{ list: LineChange[]; moved: number }>(
+      (all, change) => {
+        const lines = change.text.split(/\r\n|\r|\n/)
+        const line = change.range.startLineNumber
+        const removed = change.range.endLineNumber - line
+        const added = lines.length - 1
+        // Lines written over are the same lines changed: Monaco makes one change of very many small ones.
+        const kept = Math.min(removed, added)
+        // Put in at the end of a line, the new lines come after that line's end, not before it. Whole lines put in at
+        // the start of an empty one come before it.
+        const after =
+          added > 0 &&
+          removed === 0 &&
+          (change.range.startColumn > 1 || lines[0] === "") &&
+          model.getLineLength(line + all.moved + added) === lines.at(-1)!.length
+        return {
+          list: [...all.list, { at: after ? line : line - 1 + kept, removed: removed - kept, added: added - kept }],
+          moved: all.moved + added - removed,
+        }
+      },
+      { list: [], moved: 0 },
+    ).list
+}
+
+function openModel(uri: monaco.Uri, text: string) {
+  const model = monaco.editor.createModel(text, undefined, uri)
+  given(model, text)
+  return model
+}
+
+/** What to save: the model's text, with the file's own line end on every line. */
+function fileText(model: monaco.editor.ITextModel) {
+  return withLineEnds(plain(model), written.get(model)?.ends ?? { each: undefined, most: "\n" })
+}
+
+/** Whole lines replaced, put in or taken out, as the edit Monaco takes. */
+function lineEdit(model: monaco.editor.ITextModel, edit: LineEdit) {
+  const eol = model.getEOL()
+  const text = edit.lines.join(eol)
+  const last = model.getLineCount()
+  const range = (fromLine: number, fromColumn: number, toLine: number, toColumn: number) =>
+    new monaco.Range(fromLine, fromColumn, toLine, toColumn)
+  if (edit.from === edit.to) {
+    if (edit.from < last) return { range: range(edit.from + 1, 1, edit.from + 1, 1), text: text + eol }
+    const end = model.getLineMaxColumn(last)
+    return { range: range(last, end, last, end), text: eol + text }
+  }
+  if (edit.lines.length > 0) return { range: range(edit.from + 1, 1, edit.to, model.getLineMaxColumn(edit.to)), text }
+  if (edit.to < last) return { range: range(edit.from + 1, 1, edit.to + 1, 1), text: "" }
+  return { range: range(edit.from, model.getLineMaxColumn(edit.from), last, model.getLineMaxColumn(last)), text: "" }
+}
+
+function syncToDisk(service: MonacoLanguageService, model: monaco.editor.ITextModel) {
+  if (service.syncFile) return service.syncFile(model.uri.fsPath)
+  return service.writeFile(model.uri.fsPath, fileText(model))
+}
+
+/**
+ * With `syncFile`: false when a file has text that is not on disk, before anything is changed. The edits are places in
+ * the files on disk, and a model from an earlier visit may be behind its file, so each model is brought up to it.
+ */
+async function matchDisk(service: MonacoLanguageService, edits: MonacoLanguageFileEdit[]) {
+  if (!service.syncFile) return true
+  const files = await Promise.all(
+    edits.map(async (file) => {
+      const uri = locationUri(file.uri)
+      const version = monaco.editor.getModel(uri)?.getVersionId()
+      return { uri, version, text: await service.readFile(uri.fsPath) }
+    }),
+  )
+  // Typed in while the files were read: also when that is saved by now, the text read is older.
+  if (
+    files.some(
+      (file) => service.unsaved?.(file.uri.fsPath) || monaco.editor.getModel(file.uri)?.getVersionId() !== file.version,
+    )
+  )
+    return false
+  for (const file of files) {
+    const model = monaco.editor.getModel(file.uri)
+    if (!model) {
+      openModel(file.uri, file.text)
+      continue
+    }
+    if (plain(model) !== lineFeeds(file.text)) model.setValue(file.text)
+    given(model, file.text)
+  }
+  return true
+}
+
 async function applyRenameEdits(service: MonacoLanguageService, edits: MonacoLanguageFileEdit[]) {
+  if (!(await matchDisk(service, edits))) return false
   const changed = await Promise.all(
     edits.map(async (file) => {
       const uri = locationUri(file.uri)
-      const model =
-        monaco.editor.getModel(uri) ?? monaco.editor.createModel(await service.readFile(uri.fsPath), undefined, uri)
+      const model = monaco.editor.getModel(uri) ?? openModel(uri, await service.readFile(uri.fsPath))
       model.pushEditOperations(
         [],
         file.edits.map((edit) => ({
@@ -159,11 +320,12 @@ async function applyRenameEdits(service: MonacoLanguageService, edits: MonacoLan
         })),
         () => null,
       )
-      await service.writeFile(uri.fsPath, model.getValue())
+      await service.writeFile(uri.fsPath, fileText(model))
       return uri.fsPath
     }),
   )
   await service.filesChanged?.(changed)
+  return true
 }
 
 function ensureLanguageProviders() {
@@ -243,7 +405,7 @@ function ensureLanguageProviders() {
   monaco.editor.registerCommand(APPLY_CODE_ACTION, async (_accessor, key: string, files: MonacoLanguageFileEdit[]) => {
     const service = languageServiceRegistry.get(key)
     if (!service || !files?.length) return
-    await applyRenameEdits(service, files)
+    if (!(await applyRenameEdits(service, files))) service.stopped?.(FIX_STOPPED)
   })
 
   monaco.languages.registerCodeActionProvider(
@@ -255,7 +417,7 @@ function ensureLanguageProviders() {
         if (!service?.codeActions) return { actions: [], dispose: () => {} }
         // The server reads the file from disk, so unsaved edits must land first
         // or it computes actions against stale text.
-        await service.writeFile(model.uri.fsPath, model.getValue())
+        await syncToDisk(service, model)
         const found = await service.codeActions(model.uri.fsPath, languageRange(range)).catch(() => [])
         return {
           actions: found.map((action) => ({
@@ -276,9 +438,13 @@ function ensureLanguageProviders() {
       provideRenameEdits: async (model, position, newName) => {
         const service = languageServiceRegistry.get(model.uri.toString())
         if (!service) return { edits: [] }
-        await service.writeFile(model.uri.fsPath, model.getValue())
+        // A rename may reach any file.
+        await (service.syncFile ? service.syncFile() : syncToDisk(service, model))
+        const version = model.getVersionId()
         const edits = await service.rename(model.uri.fsPath, languagePosition(position), newName)
-        await applyRenameEdits(service, edits)
+        // With `syncFile`, text typed meanwhile has moved the places the server named.
+        if (service.syncFile && model.getVersionId() !== version) return { edits: [], rejectReason: RENAME_STOPPED }
+        if (!(await applyRenameEdits(service, edits))) return { edits: [], rejectReason: RENAME_STOPPED }
         return { edits: [] }
       },
     },
@@ -426,11 +592,10 @@ function ensureMonacoEnvironment() {
 function modelFor(path: string, value: string) {
   const uri = monaco.Uri.file(path || "untitled.txt")
   const existing = monaco.editor.getModel(uri)
-  if (existing) {
-    if (existing.getValue() !== value) existing.setValue(value)
-    return existing
-  }
-  return monaco.editor.createModel(value, undefined, uri)
+  if (!existing) return openModel(uri, value)
+  if (plain(existing) !== lineFeeds(value)) existing.setValue(value)
+  given(existing, value)
+  return existing
 }
 
 const cssId = (value: string) => value.replace(/[^a-z0-9_-]/gi, "")
@@ -540,9 +705,45 @@ function cursorStyles(cursors: readonly Pick<MonacoAgentCursor, "color">[]) {
   cursorStyleEl.textContent = CURSOR_BASE_RULES + [...cursorRules.values()].join("")
 }
 
+/** Another look for this editor (signature/screens/session-tools/code-look.ts). Without one it draws as it always has. */
+export type MonacoLook = {
+  /** Runs once before the first editor with this look is created: defines the theme. */
+  prepare: () => void
+  theme: string
+  options: monaco.editor.IEditorOptions
+  /** Where the code starts, in px from the editor's left edge. */
+  contentLeft: number
+  /** A reveal puts the agent's line this many lines below the top. */
+  linesAbove: number
+  /** The words beside an agent's caret. */
+  label: (cursor: MonacoAgentCursor, waiting: boolean) => string
+  /** Extra classes for the line an agent's caret is on. */
+  cursorLine: monaco.editor.IModelDecorationOptions
+  /** Marks for the file on screen, painted again whenever its text is replaced. */
+  readonly decorations: monaco.editor.IModelDeltaDecoration[]
+  /** What outlives one editor: where each file was left, where typing moved its marks, and the last reveal followed. */
+  memory: {
+    files: Map<
+      string,
+      {
+        view: monaco.editor.ICodeEditorViewState | null
+        text: string
+        marks?: { key: string; ranges: monaco.Range[] }
+      }
+    >
+    revealed?: number
+  }
+}
+
+const marksKey = (decorations: monaco.editor.IModelDeltaDecoration[]) =>
+  decorations.map((item) => Object.values(item.range).join(":")).join(" ")
+
 // Time between typed chunks: at most TYPING_MAX_STEPS of these, so a replay
 // stays well under a second.
 const TYPING_FRAME_MS = 24
+
+/** Monaco adds this to `lineDecorationsWidth` for its folding arrows. */
+const FOLDING_WIDTH = 16
 
 function prefersReducedMotion() {
   try {
@@ -575,15 +776,25 @@ export function MonacoCodeEditor(props: {
   onInlineEdit?: (selection: InlineEditSelection) => void
   /** Real compiler/language-server features supplied by the active workspace. */
   languageService?: MonacoLanguageService
+  /** Read once, when the editor is created; only its decorations are followed. */
+  look?: MonacoLook
 }) {
   const editorSettings = useSettings().editor
   let host: HTMLDivElement | undefined
   let attributionCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
   let cursorCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
   let cursorTimer: ReturnType<typeof setTimeout> | undefined
-  let revealedToken: number | undefined
+  let lookCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
+  let lookPainted: { model: monaco.editor.ITextModel; key: string } | undefined
+  let revealedToken = untrack(() => props.look?.memory.revealed)
   let editor: monaco.editor.IStandaloneCodeEditor | undefined
   let applyingExternal = false
+  // The text last given from outside: while the model still has it, the user has typed nothing on top.
+  let shownText: string | undefined
+  // The value it came from: the same, but for a file with mixed line endings.
+  let shownFrom: string | undefined
+  // Text from outside comes in under the caret where the page saves only what was typed.
+  const follows = () => props.look !== undefined || props.languageService?.syncFile !== undefined
   let registeredUri: string | undefined
   let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined
   // An agent edit being replayed as typing (see playTyping).
@@ -649,6 +860,8 @@ export function MonacoCodeEditor(props: {
     ensureMonacoEnvironment()
     ensureInlineProvider()
     ensureLanguageProviders()
+    const look = props.look
+    look?.prepare()
     editor = monaco.editor.create(host, {
       model: modelFor(props.path, props.value),
       theme: "vector-dark",
@@ -686,29 +899,46 @@ export function MonacoCodeEditor(props: {
       autoClosingQuotes: "always",
       autoIndent: "full",
       readOnly: Boolean(props.readOnly),
+      ...(look ? { theme: look.theme, ...look.options } : {}),
     })
+    if (look) {
+      // The width of the line numbers follows the font, so the gutter's last part takes what is left.
+      const layout = editor.getLayoutInfo()
+      editor.updateOptions({ lineDecorationsWidth: look.contentLeft - layout.lineNumbersWidth - FOLDING_WIDTH })
+      editor.onDidChangeModel(paintLook)
+      const left = look.memory.files.get(editor.getModel()?.uri.toString() ?? "")
+      if (left?.view) editor.restoreViewState(left.view)
+    }
+    // Text composed with an input method. The browser tells only the editor of it, not the page.
+    editor.onDidCompositionStart(() => editor?.getDomNode()?.toggleAttribute("data-composing", true))
+    editor.onDidCompositionEnd(() => editor?.getDomNode()?.toggleAttribute("data-composing", false))
     // The user took the editor: land the rest of a replay at once.
     editor.onDidFocusEditorText(() => animation?.finish())
-    editor.onDidChangeModelContent(() => {
-      const uri = editor?.getModel()?.uri.toString()
+    editor.onDidChangeModelContent((event) => {
+      const changed = editor?.getModel()
+      if (changed) follow(changed, event)
+      const uri = changed?.uri.toString()
       if (uri) completionRequests.get(uri)?.abort()
       if (applyingExternal) return
-      props.onChange(editor!.getValue())
+      props.onChange(fileText(editor!.getModel()!))
       scheduleDiagnostics()
     })
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      props.onSave?.(editor!.getValue())
+      props.onSave?.(fileText(editor!.getModel()!))
     })
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
       const selection = editor?.getSelection()
       const model = editor?.getModel()
       if (!selection || !model) return
+      const text = fileText(model)
+      const startOffset = offsetOf(text, selection.getStartPosition())
+      const endOffset = offsetOf(text, selection.getEndPosition())
       props.onInlineEdit?.({
-        startOffset: model.getOffsetAt(selection.getStartPosition()),
-        endOffset: model.getOffsetAt(selection.getEndPosition()),
+        startOffset,
+        endOffset,
         startLine: selection.startLineNumber,
         endLine: selection.endLineNumber,
-        text: model.getValueInRange(selection),
+        text: text.slice(startOffset, endOffset),
       })
     })
     syncCompletion()
@@ -721,22 +951,68 @@ export function MonacoCodeEditor(props: {
       if (cursorTimer) clearTimeout(cursorTimer)
       // Models outlive the editor, so never leave one half-typed.
       animation?.finish()
+      remember()
       editor?.dispose()
     })
   })
 
   // Sync an external value in without setValue: setValue discards decorations
   // and the undo stack, so per-agent attribution would vanish on the very
-  // update that produced it.
+  // update that produced it. Only the lines that differ are replaced, so the
+  // marks on the others stay, and every caret stays with its line.
   const applyExternal = (model: monaco.editor.ITextModel, value: string) => {
-    if (!editor || model.getValue() === value) return
+    if (!editor) return
+    if (follows() && value === shownFrom && plain(model) === shownText) return
+    shownFrom = value
+    shownText = lineFeeds(value)
+    // Only the line ends can differ, and the next save must have the new ones.
+    if (plain(model) === shownText) {
+      // The words were there, as when git writes other ends: undo must not bring the old ones back.
+      if (fileText(model) !== value) written.get(model)?.past.clear()
+      return given(model, value)
+    }
+    const moves = textMoves(plain(model), shownText)
+    const selections = editor.getSelections()
+    const moved = selections?.map((selection) => {
+      const start = moves.place({ line: selection.startLineNumber, column: selection.startColumn })
+      const caret = { line: selection.endLineNumber, column: selection.endColumn }
+      const end = selection.isEmpty() ? start : moves.end(caret)
+      return monaco.Selection.createWithDirection(
+        start.line,
+        start.column,
+        end.line,
+        end.column,
+        selection.getDirection(),
+      )
+    })
     applyingExternal = true
+    // A step of its own for undo, or taking back a letter would take the other side's change with it.
+    model.pushStackElement()
     model.pushEditOperations(
-      editor.getSelections(),
-      [{ range: model.getFullModelRange(), text: value, forceMoveMarkers: true }],
-      () => null,
+      selections,
+      moves.edits.map((edit) => lineEdit(model, edit)),
+      () => moved ?? null,
     )
+    model.pushStackElement()
     applyingExternal = false
+    given(model, value)
+    // Monaco keeps a caret's offset in a rewritten block, which can be another line.
+    if (moved) editor.setSelections(moved)
+    lookPainted = undefined
+  }
+
+  // With a look, a tab the user comes back to is where they left it.
+  const remember = () => {
+    const model = editor?.getModel()
+    if (!editor || !props.look || !model) return
+    props.look.memory.files.set(model.uri.toString(), {
+      view: editor.saveViewState(),
+      text: model.getValue(),
+      marks:
+        lookPainted?.model === model && lookCollection
+          ? { key: lookPainted.key, ranges: lookCollection.getRanges() }
+          : undefined,
+    })
   }
 
   // Replays an agent's landed edit as typing. The replaced span goes at once,
@@ -746,7 +1022,7 @@ export function MonacoCodeEditor(props: {
   // language-server churn), and the whole replay is one undo step.
   const playTyping = (model: monaco.editor.ITextModel, after: string, typing: MonacoTyping) => {
     if (!editor) return false
-    const plan = typingPlan(model.getValue(), after)
+    const plan = typingPlan(model.getValue(), lineFeeds(after).replaceAll("\n", model.getEOL()))
     const steps = plan ? typingSteps(plan.insert) : []
     if (!plan || !steps.length) return false
     const selections = editor.getSelections()
@@ -777,10 +1053,15 @@ export function MonacoCodeEditor(props: {
       // Land whatever is left in one edit, so the model always ends on the agent's text.
       if (typed < plan.insert.length) insert(plan.insert.slice(typed))
       model.pushStackElement()
+      given(model, after)
+      shownText = plain(model)
+      shownFrom = after
       animation = undefined
       typingCaret = undefined
       if (editor?.getModel() === model) paintAttributions(model)
       paintCursors()
+      lookPainted = undefined
+      paintLook()
     }
     const tick = (time: number) => {
       frame = 0
@@ -821,7 +1102,7 @@ export function MonacoCodeEditor(props: {
   // Honor the app's editor settings live.
   createEffect(() => {
     editor?.updateOptions({
-      wordWrap: editorSettings.wordWrap() ? "on" : "off",
+      wordWrap: props.look?.options.wordWrap ?? (editorSettings.wordWrap() ? "on" : "off"),
       lineNumbers: editorSettings.showLineNumbers() ? "on" : "off",
       renderLineHighlight: editorSettings.highlightActiveLine() ? "all" : "none",
       renderWhitespace: editorSettings.renderWhitespace() ? "all" : "selection",
@@ -839,7 +1120,13 @@ export function MonacoCodeEditor(props: {
     if (current?.uri.toString() !== nextUri.toString()) {
       animation?.finish()
       applyingExternal = true
-      editor.setModel(modelFor(path, value))
+      remember()
+      const next = modelFor(path, value)
+      editor.setModel(next)
+      shownText = plain(next)
+      shownFrom = value
+      const left = props.look?.memory.files.get(nextUri.toString())
+      if (left?.view) editor.restoreViewState(left.view)
       applyingExternal = false
       syncCompletion()
       scheduleDiagnostics(0)
@@ -853,21 +1140,28 @@ export function MonacoCodeEditor(props: {
         return
       animation.finish()
     }
-    // Sync the agent's text in BEFORE painting: applyExternal replaces the whole
-    // model range, which drags every decoration inside it to the end of the
+    // Sync the agent's text in BEFORE painting: applyExternal replaces the lines
+    // that differ, which drags every decoration inside them to the end of the
     // edit. Painting first would collapse the stripes onto one line.
-    if (!editor.hasTextFocus()) {
+    const untouched = follows() && plain(current) === shownText
+    if (!editor.hasTextFocus() || untouched) {
       const replay =
+        !editor.hasTextFocus() &&
         typing !== undefined &&
         typing.token !== consumedTyping &&
         Date.now() - typing.token < TYPING_ARM_MS &&
-        current.getValue() !== value &&
+        plain(current) !== lineFeeds(value) &&
         !prefersReducedMotion()
       if (replay) {
         consumedTyping = typing.token
         if (playTyping(current, value, typing)) return
       }
       applyExternal(current, value)
+    }
+    // What was typed has come back as the value: from here it counts as given.
+    if (plain(current) === lineFeeds(value)) {
+      shownText = plain(current)
+      shownFrom = value
     }
     paintAttributions(current)
   })
@@ -913,6 +1207,8 @@ export function MonacoCodeEditor(props: {
     const model = editor.getModel()
     if (!model || model.uri.toString() !== monaco.Uri.file(props.path || "untitled.txt").toString()) return
     revealedToken = reveal.token
+    const memory = untrack(() => props.look?.memory)
+    if (memory) memory.revealed = reveal.token
     // A replay in progress scrolls with its own caret and paints when it ends.
     if (animation?.model === model) return
     // Untracked: a reveal is a one-shot on its token, not a reaction to typing.
@@ -925,6 +1221,19 @@ export function MonacoCodeEditor(props: {
     const total = model.getLineCount()
     const line = Math.min(Math.max(1, reveal.line), total)
     const endLine = Math.min(Math.max(line, reveal.endLine ?? line), total)
+    const look = untrack(() => props.look)
+    if (look) {
+      // `visible` counts from the top of the viewport; a line under its edge is not one the user can see.
+      const top = editor.getTopForLineNumber(line) - editor.getScrollTop()
+      if (top >= 0 && top < editor.getLayoutInfo().height - editor.getOption(monaco.editor.EditorOption.lineHeight))
+        return
+      const above = editor.getTopForLineNumber(Math.max(1, line - look.linesAbove)) - editor.getTopForLineNumber(1)
+      editor.setScrollTop(
+        above,
+        prefersReducedMotion() ? monaco.editor.ScrollType.Immediate : monaco.editor.ScrollType.Smooth,
+      )
+      return
+    }
     editor.revealRangeInCenterIfOutsideViewport(new monaco.Range(line, 1, endLine, 1), monaco.editor.ScrollType.Smooth)
   })
 
@@ -972,17 +1281,22 @@ export function MonacoCodeEditor(props: {
         const line = clamp(typingHere && caret ? caret.line : cursor.line)
         const column = model.getLineMaxColumn(line)
         const waiting = cursor.state === "waiting" && !typingHere
-        const label = waiting
-          ? `${cursor.agentName} · waiting for approval`
-          : typingHere || cursor.state === "editing"
-            ? `${cursor.agentName} · editing`
-            : cursor.agentName
+        const look = untrack(() => props.look)
+        const label = look
+          ? look.label(cursor, waiting)
+          : waiting
+            ? `${cursor.agentName} · waiting for approval`
+            : typingHere || cursor.state === "editing"
+              ? `${cursor.agentName} · editing`
+              : cursor.agentName
         const decorations: monaco.editor.IModelDeltaDecoration[] = [
           {
             range: new monaco.Range(line, column, line, column),
             options: {
               isWholeLine: true,
               className: `vector-agent-cursor-line vector-agent-cursor-${id}`,
+              // The caret stands on an empty range; without this Monaco leaves its label out.
+              ...(look ? { ...look.cursorLine, showIfCollapsed: true } : {}),
               after: {
                 content: label,
                 inlineClassName: `vector-agent-cursor-label vector-agent-cursor-${id}${waiting ? " vector-agent-cursor-waiting" : ""}`,
@@ -994,6 +1308,8 @@ export function MonacoCodeEditor(props: {
         const pending = cursor.pending
         if (pending && !typingHere && (cursor.state === "editing" || cursor.state === "waiting")) {
           const start = clamp(pending.start)
+          // The look already tints the caret's own line.
+          if (look && start === line && pending.end <= start) return decorations
           decorations.push({
             range: new monaco.Range(start, 1, clamp(Math.max(start, pending.end)), 1),
             options: {
@@ -1015,11 +1331,48 @@ export function MonacoCodeEditor(props: {
     if (expires < Infinity) cursorTimer = setTimeout(paintCursors, expires)
   }
 
+  // The look's marks. Replacing the text drags every decoration to its end, so they are set again after that; while
+  // the user types they move with the text instead, and a file the user comes back to has them where they had moved.
+  const paintLook = () => {
+    const look = untrack(() => props.look)
+    const model = editor?.getModel()
+    if (!editor || !look || !model) return
+    const path = untrack(() => props.path)
+    // The path can change before its text does: the marks wait for the model they belong to.
+    if (model.uri.toString() !== monaco.Uri.file(path || "untitled.txt").toString()) return
+    const decorations = untrack(() => look.decorations)
+    const key = marksKey(decorations)
+    if (lookPainted?.model === model && lookPainted.key === key) return
+    const left = look.memory.files.get(model.uri.toString())
+    const moved = left?.marks?.key === key && left.text === model.getValue() ? left.marks.ranges : undefined
+    lookPainted = { model, key }
+    lookCollection ??= editor.createDecorationsCollection()
+    lookCollection.set(
+      moved?.length === decorations.length
+        ? decorations.map((item, index) => ({ ...item, range: moved[index]! }))
+        : decorations,
+    )
+  }
+
+  createEffect(() => {
+    props.look?.decorations
+    props.path
+    props.value
+    paintLook()
+  })
+
   createEffect(() => {
     cursorList()
     props.path
     paintCursors()
   })
 
-  return <div ref={host} class="vector-neon-editor relative h-full min-h-0 w-full overflow-hidden" />
+  return (
+    <div
+      ref={host}
+      class="vector-neon-editor relative h-full min-h-0 w-full overflow-hidden"
+      data-read-only={props.readOnly ? "" : undefined}
+      data-inline-edit={props.onInlineEdit ? "" : undefined}
+    />
+  )
 }

@@ -4,6 +4,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { LayerNodePlatform } from "@vectordevai/core/effect/app-node-platform"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
+import { Billing } from "@vectordevai/schema/billing"
 import { isFreeModelRef } from "@vectordevai/schema/free-model"
 import { WorkflowPlan } from "@vectordevai/core/orchestration/plan"
 import { WorkflowSpec } from "@vectordevai/core/orchestration/spec"
@@ -125,7 +126,7 @@ const layer = Layer.effect(
           ...permission.filter((rule) => rule.permission === "bash").map((rule) => rule.pattern),
         ]
         const planAgents: WorkflowPlan.Agent[] = catalog.map((item) => {
-          const permission = Permission.merge(item.permission, context.permission ?? [])
+          const permission = Permission.joined(item.permission, context.permission)
           const actions = (tool: string) =>
             ["*", ...permission.filter((rule) => rule.permission === tool).map((rule) => rule.pattern)].map(
               (pattern) => Permission.evaluate(tool, pattern, permission).action,
@@ -134,7 +135,7 @@ const layer = Layer.effect(
             name: item.name,
             allowed:
               Permission.evaluate("task", item.name, caller?.permission ?? []).action !== "deny" &&
-              Permission.evaluate("task", item.name, caller?.permission ?? [], context.permission ?? []).action !==
+              Permission.evaluate("task", item.name, Permission.joined(caller?.permission ?? [], context.permission)).action !==
                 "deny",
             primary: item.mode === "primary",
             hidden: item.native === true && item.hidden === true,
@@ -215,7 +216,7 @@ const layer = Layer.effect(
               roleStages[stage.id] = { ...roleStages[stage.id], [target.verifier ? "verifier" : "producer"]: chosenModel }
             }
             if (resolved?.estimate) playbookWarnings.push({ path: target.path,
-              message: `Codium ceiling: one request with this prompt and up to 8,192 output tokens is estimated at ${resolved.estimate} of your month. Tool steps, added context and repeated items use more.` })
+              message: `Codium ceiling: one request with this prompt and a long answer is estimated at ${resolved.estimate} of your month. Tool steps, added context and repeated items use more.` })
             const choice = yield* SubagentModel.choose({
               parent: {
                 model: { providerID: model.providerID, modelID: model.modelID },
@@ -243,7 +244,7 @@ const layer = Layer.effect(
                   continue
                 }
                 const band = yield* provider.codiumEstimate(choice.success.model.modelID, Token.estimate(target.verifier ? stage.verify!.prompt : stage.prompt))
-                playbookWarnings.push({ path: target.path, message: `Codium: one request on ${choice.success.model.modelID} with this prompt and up to 8,192 output tokens is estimated at ${band} of your month. Tool steps, added context and repeated items use more.` })
+                playbookWarnings.push({ path: target.path, message: `Codium: one request on ${choice.success.model.modelID} with this prompt and a long answer is estimated at ${band} of your month. Tool steps, added context and repeated items use more.` })
               }
               models[stage.id] = {
                 ...models[stage.id],
@@ -256,15 +257,17 @@ const layer = Layer.effect(
         }
         const plan = built.plan && {
           ...built.plan,
-          stages: built.plan.stages.map((stage) =>
-            stage.kind === "connect"
-              ? stage
-              : {
-                  ...stage,
-                  model: models[stage.id]?.producer ?? stage.model,
-                  effort: models[stage.id]?.effort ?? stage.effort,
-                },
-          ),
+          stages: built.plan.stages.map((stage) => {
+            if (stage.kind === "connect") return stage
+            const model = models[stage.id]?.producer ?? stage.model
+            const checker = models[stage.id]?.verifier
+            return {
+              ...stage,
+              model,
+              effort: models[stage.id]?.effort ?? stage.effort,
+              ...(stage.verify && checker && checker !== model ? { verify: { ...stage.verify, model: checker } } : {}),
+            }
+          }),
           ...(named ? { saved: { name: named.name, source: named.source } } : {}),
         }
         return {
@@ -546,8 +549,11 @@ const layer = Layer.effect(
             revision,
             callerAgent: call.ctx.agent,
             permissionKey: WorkflowPlan.key(prepared.parent.permission ?? []),
+            codium: Billing.onlyCodium(prepared.built.plan.stages),
+            // A run the owner starts finishes quietly. One the owner resumes reports as it did before: the main agent
+            // that started it was told a report would come.
             ...(call.ctx.extra?.[WorkflowMarkers.USER_START] === true
-              ? { quiet: input.quiet ?? true }
+              ? { quiet: input.quiet ?? (previous?.workflow?.role === "run" ? previous.workflow.quiet === true : true) }
               : previous?.workflow?.role === "run" && previous.workflow.quiet
                 ? { quiet: true }
                 : {}),
@@ -560,7 +566,7 @@ const layer = Layer.effect(
                 if (prompt.sessionID !== state.runID || prompt.agent !== WorkflowMarkers.WORKFLOW_AGENT)
                   return yield* real.prompt(prompt)
                 const now = yield* Clock.currentTimeMillis
-                const userID = prompt.messageID ?? MessageID.ascending()
+                const userID = prompt.messageID ?? MessageID.after(yield* sessions.newestMessageID(prompt.sessionID))
                 yield* sessions.updateMessage({
                   id: userID,
                   sessionID: prompt.sessionID,

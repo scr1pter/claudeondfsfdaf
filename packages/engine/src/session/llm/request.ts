@@ -9,6 +9,7 @@ import type { MessageV2 } from "../message-v2"
 import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { BrainDistill } from "@vectordevai/core/brain/distill"
+import { HEADROOM } from "../overflow"
 import { SystemPrompt } from "../system"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Effect, Record } from "effect"
@@ -33,6 +34,9 @@ type PrepareInput = {
   readonly system: string[]
   readonly messages: ModelMessage[]
   readonly small?: boolean
+  readonly room?: number
+  readonly most?: number
+  readonly limited?: (reply: { cut: boolean; shortest: boolean }) => void
   // Reasoning effort from the request's task size. The user's own pick wins, except that a greeting ("off") never
   // reasons at whatever effort the user chose for real work.
   readonly effort?: TaskSize.Effort
@@ -67,6 +71,22 @@ export type Prepared = {
 
 const mergeOptions = (target: Record<string, any>, source: Record<string, any> | undefined): Record<string, any> =>
   mergeDeep(target, source ?? {}) as Record<string, any>
+
+// The package for compatible servers writes these two fields itself, and only from its own names for them.
+const NAMES = new Map([
+  ["reasoning_effort", "reasoningEffort"],
+  ["verbosity", "textVerbosity"],
+])
+
+const named = (model: Provider.Model, options: Record<string, any>) => {
+  if (model.api.npm !== "@ai-sdk/openai-compatible") return options
+  return Object.fromEntries(
+    Object.entries(options).map(([key, value]) => {
+      const name = NAMES.get(key)
+      return [name && typeof value === "string" && !(name in options) ? name : key, value]
+    }),
+  )
+}
 
 // System text every request this process sends carries after the session's own, whatever its session, agent or user
 // message. `vector github run` pins its repository-work policy here (INV-S14): one user message's `system` reaches only
@@ -198,8 +218,11 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
         providerOptions: input.provider.options,
       })
   const options = mergeOptions(
-    mergeOptions(mergeOptions(mergeOptions(base, input.model.options), sized), input.agent.options),
-    variant,
+    mergeOptions(
+      mergeOptions(mergeOptions(base, named(input.model, input.model.options)), sized),
+      named(input.model, input.agent.options),
+    ),
+    named(input.model, variant),
   )
   // A fork's first request of a run names its root's key, so it is routed to the cache that holds the parent's prefix.
   if (input.cacheKey)
@@ -263,6 +286,16 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     },
   )
 
+  // After the hooks too, so that neither a setting nor a plugin makes a request these models refuse.
+  if (!ProviderTransform.takesSampling(input.model)) {
+    params.temperature = undefined
+    params.topP = undefined
+    params.topK = undefined
+    params.options = ProviderTransform.withoutSampling(params.options)
+  }
+  // The Claude models before them take a temperature or a top_p, never both.
+  if (params.temperature !== undefined && input.model.api.id.includes("claude-")) params.topP = undefined
+
   // Apply after the final model/agent/variant and hook merge. A transport's
   // runtime-owned OAuth instructions are rebuilt from the admitted system
   // context afterwards; an ambient `systemMessageMode: remove` cannot erase it.
@@ -276,6 +309,22 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
       params.options.systemMessageMode = "developer"
     }
   }
+
+  // A provider that counts the reply it is asked for as part of the window refuses one there is no room for.
+  // A thinking budget comes on top of the limit with the packages of Anthropic and Bedrock; elsewhere it is part of the
+  // limit, which is refused when it is no larger.
+  const budget = ProviderTransform.thinkingBudget(params.options)
+  const least = budget.within + HEADROOM
+  const whole = params.maxOutputTokens
+  if (input.room !== undefined && params.maxOutputTokens !== undefined)
+    params.maxOutputTokens = Math.min(
+      params.maxOutputTokens,
+      Math.max(Math.min(input.room - budget.beside, input.most ?? Infinity), least),
+    )
+  input.limited?.({
+    cut: params.maxOutputTokens !== whole,
+    shortest: params.maxOutputTokens === undefined || params.maxOutputTokens <= least,
+  })
 
   // Provider hooks may omit a normal task's limit. An automatic title must keep its smaller ceiling afterwards.
   if (input.small && input.agent.name === "title")
@@ -369,8 +418,11 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
 export function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "permission" | "user">) {
   const disabled = Permission.disabled(
     Object.keys(input.tools),
-    Permission.merge(input.agent.permission, input.permission ?? []),
+    Permission.joined(input.agent.permission, input.permission),
   )
+  // A request with an output schema is answered only through StructuredOutput, which acts on nothing. The runtime adds
+  // it, so no agent's rules take it away: a read-only agent denies every tool it does not list and could not answer.
+  if (input.user.format?.type === "json_schema") disabled.delete("StructuredOutput")
   const offered = Record.filter(input.tools, (_, k) => input.user.tools?.[k] !== false && !disabled.has(k))
   // A workflow launches its agents through the task tool, so it is withheld whenever task is (G.3, G.9).
   if (!Object.hasOwn(offered, "task")) delete offered.workflow

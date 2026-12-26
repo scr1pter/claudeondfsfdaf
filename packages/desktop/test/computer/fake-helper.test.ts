@@ -1984,6 +1984,26 @@ describe("the never floor from blocklist.json", () => {
         signals: {},
       })),
     ),
+    // The same program where its signed name is another one, another form of it, or cannot be read, and as a store app.
+    ...(entry.windows?.binary ?? []).flatMap((binary) => {
+      const exe = `C:\\Portable\\${binary.toUpperCase()}`
+      const signed = windowsExe("other.exe", false, entry.name)
+      return [
+        { ...signed, exe },
+        { ...signed, binary: `${binary}.mui` },
+        { ...signed, binary: binary.replace(/\.exe$/i, "") },
+        { ...signed, binary: "unverified-0123", verified: false, pid: 7, exe },
+        {
+          platform: "windows" as const,
+          kind: "aumid" as const,
+          aumid: "Other.App_1234!App",
+          system: false,
+          verified: true,
+          name: entry.name,
+          exe,
+        },
+      ].map((app) => ({ app, signals: {} }))
+    }),
     ...(entry.windows?.windowClass ?? []).map((windowClass) => ({
       app: windowsExe("host.exe", false, entry.name),
       signals: { windowClass },

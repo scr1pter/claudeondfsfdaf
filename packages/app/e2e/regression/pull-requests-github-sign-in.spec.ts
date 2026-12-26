@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -8,6 +8,9 @@ const sessionID = "ses_pull_requests_sign_in"
 
 // The Pull Requests panel signs in to GitHub inside Vector (GitHub's device code) and never asks the user to
 // install or sign in to the GitHub CLI.
+// The new design's page has the same in e2e/signature/vectorscope.spec.ts ("signed out: …") and its reviews beside it.
+test.use({ design: "old" })
+
 test("Pull Requests signs in to GitHub in Vector and then lists pull requests", async ({ page }, testInfo) => {
   await mockVectorServer(page, {
     directory,

@@ -51,6 +51,7 @@ function value<A>(result: ReviewMemory.Result<A>): A {
   if (!result.ok) throw new Error(result.reason)
   return result.value
 }
+const none = { notes: [], leftOut: 0 }
 const it = testEffect(Layer.empty)
 const store = ReviewMemory.layerWith(authority).pipe(Layer.provideMerge(BrainDatabase.layerFor(":memory:")))
 
@@ -102,13 +103,22 @@ describe("approved review memory context (VS-11)", () => {
       // A file the store cannot name is left out of the request instead of refusing the whole review.
       expect(
         yield* memory({ place, source, files: ["src/a.ts", "src/odd name.ts", "src/../a.ts", ".git/config"] }),
-      ).toEqual([note])
-      expect(yield* memory({ place, source, files: ["lib/b.ts"] })).toEqual([])
+      ).toEqual({ notes: [note], leftOut: 0 })
+      expect(yield* memory({ place, source, files: ["lib/b.ts"] })).toEqual(none)
       // Another review's source, or a changed head, has no binding to read through.
-      expect(yield* memory({ place, source: { ...source, reviewID: "ses_other" }, files: ["src/a.ts"] })).toEqual([])
-      expect(yield* memory({ place, source: { ...source, head: "b".repeat(40) }, files: ["src/a.ts"] })).toEqual([])
+      expect(yield* memory({ place, source: { ...source, reviewID: "ses_other" }, files: ["src/a.ts"] })).toEqual(none)
+      expect(yield* memory({ place, source: { ...source, head: "b".repeat(40) }, files: ["src/a.ts"] })).toEqual(none)
+      // An approved note that names something specific stays out of the prompt, and only its count comes back.
+      value(
+        yield* reviews.record(place, {
+          ...draft({ text: "Callers of parseLedgerRow already check the index.", citations: [] }),
+          expected: yield* generation,
+        }),
+      )
+      expect(yield* memory({ place, source, files: ["src/a.ts"] })).toEqual({ notes: [note], leftOut: 1 })
+      expect(yield* memory({ place, source, files: ["lib/b.ts"] })).toEqual(none)
       value(yield* reviews.configure(place, { expected: yield* generation, enabled: false }))
-      expect(yield* memory({ place, source, files: ["src/a.ts"] })).toEqual([])
+      expect(yield* memory({ place, source, files: ["src/a.ts"] })).toEqual(none)
     }).pipe(Effect.provide(store)),
   )
 
@@ -117,11 +127,11 @@ describe("approved review memory context (VS-11)", () => {
       const denied = Layer.mock(ReviewMemory.Service, { context: () => Effect.die("must not read review memory") })
       expect(
         yield* memory({ place: { ...place, held: true }, source, files: ["src/a.ts"] }).pipe(Effect.provide(denied)),
-      ).toEqual([])
-      expect(yield* memory({ place, source, files: [] }).pipe(Effect.provide(denied))).toEqual([])
+      ).toEqual(none)
+      expect(yield* memory({ place, source, files: [] }).pipe(Effect.provide(denied))).toEqual(none)
       expect(
         yield* memory({ place, source, files: ["src/a b.ts", "../a.ts", ".git/HEAD"] }).pipe(Effect.provide(denied)),
-      ).toEqual([])
+      ).toEqual(none)
     }),
   )
 })

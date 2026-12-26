@@ -47,6 +47,7 @@ import { ReviewMemoryFence } from "@vectordevai/core/review/memory-fence"
 import { ComputerNative } from "@/computer/native"
 import { ComputerModels } from "@/computer/models"
 import { ComputerGeneric } from "@/computer/generic"
+import { ZdrLog } from "@/zdr/log"
 import { ReviewRoutes } from "@/review/route"
 
 export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
@@ -71,6 +72,13 @@ export type StreamInput = {
   system: string[]
   messages: ModelMessage[]
   small?: boolean
+  // The longest reply there is room for, where that is less than the model's own limit.
+  room?: number
+  // The longest reply to ask for before a provider has counted anything, not counting thinking that comes on top of it.
+  most?: number
+  // Hears what became of the limit of this request's reply: whether it was cut to `room` or `most`, and whether it is the
+  // shortest there is (or none is named), so that the same request with less room would be the same again.
+  limited?: (reply: { cut: boolean; shortest: boolean }) => void
   // Reasoning effort from the request's task size (LLMRequestPrep.prepare).
   effort?: TaskSize.Effort
   tools: Record<string, Tool>
@@ -94,6 +102,8 @@ export type StreamInput = {
   cacheKey?: string
   // The index in `messages` of a fork's last inherited message, which takes the non-final cache breakpoint.
   boundary?: number
+  // Runs with the request's system blocks and tool definitions as they are about to be sent.
+  prepared?: (request: { readonly system: string[]; readonly tools: Record<string, Tool> }) => Effect.Effect<void>
   // Called with usage the provider reports as it starts a response, before the step finishes. Interrupted streams
   // may report nothing more, so these counters remain a known subtotal with incomplete final usage.
   started?: (usage: UsageInput) => void
@@ -101,6 +111,8 @@ export type StreamInput = {
   accepted?: () => void
   // Called at the first event of the response, once the provider has the request and is answering it.
   answering?: () => void
+  // Asked before each attempt, so also before one that waited: why these messages may no longer go to this model.
+  withheld?: Effect.Effect<string | undefined>
   // What the request carries out of the brain (personal memory, private document passages, repository excerpts), for
   // Vector Local's network log. It travels in the request's attribution, never in a header.
   carried?: LocalMode.Carried
@@ -180,11 +192,12 @@ const live: Layer.Layer<
           )
         : Effect.succeed(session)
 
-    // Who a model call is for, for Vector Local's network log: the session, the root of its chain (so a subagent, a title,
+    // Who a model call is for, for the network log: the session, the root of its chain (so a subagent, a title,
     // a compaction, the judge and Vectorscope's helpers count in the session that started them), the agent, or a helper
-    // session's internal name, and what the call carried out of the brain. It is read only while Vector Local is on.
+    // session's internal name, and what the call carried out of the brain. It is read only while Vector Local or zero data
+    // retention is on.
     const attribution = Effect.fnUntraced(function* (input: StreamRequest) {
-      if (!Egress.policy().enabled) return undefined
+      if (!Egress.recording()) return undefined
       const session = yield* sessions.get(SessionID.make(input.sessionID)).pipe(Effect.option)
       const root = Option.isSome(session) ? yield* rootOf(session.value) : undefined
       return {
@@ -218,7 +231,15 @@ const live: Layer.Layer<
         agent: input.agent.name,
         small: input.small,
       })
-      if (zdr && "refusal" in zdr) return yield* Effect.fail(new ReviewRoutes.Refused(zdr.refusal, "session"))
+      if (zdr && "refusal" in zdr) {
+        ZdrLog.refusedCall({
+          providerID: input.model.providerID,
+          refusal: zdr.refusal,
+          reason: "A review under zero data retention sends only its own turns.",
+          session: yield* attribution(input),
+        })
+        return yield* Effect.fail(new ReviewRoutes.Refused(zdr.refusal, "session"))
+      }
 
       // A small request is a title or a name: on a model server someone hosts, its reply stays short.
       const laned = input.small ? Provider.brief(input.model) : input.model
@@ -255,12 +276,19 @@ const live: Layer.Layer<
       // A workflow model sends over a connection of its own (the GitLab Duo workflow service's), which provider.ts's
       // fetch never sees, so a "zdr" review session never sends on one, nor does anything while zero data retention is
       // on for this computer.
-      if (zdr && isWorkflow)
+      if (zdr && isWorkflow) {
+        ZdrLog.refusedCall({
+          providerID: input.model.providerID,
+          refusal: "forwarding-provider",
+          url: input.model.api.url,
+          session: yield* attribution(input),
+        })
         return yield* Effect.fail(
           zdr.site === "global"
             ? new ReviewRoutes.Refused("forwarding-provider", "global", { provider: input.model.providerID })
             : new ReviewRoutes.Refused("unknown-destination", "session"),
         )
+      }
       const prepared = yield* LLMRequestPrep.prepare({
         ...input,
         provider: item,
@@ -287,6 +315,7 @@ const live: Layer.Layer<
         if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0 || tokens === undefined || tokens > maxTokens)
           return yield* Effect.fail(new SessionAdmission.ReviewFirstRequestBudget())
       }
+      if (input.prepared) yield* input.prepared(prepared)
       if (
         input.model.providerID === "openai" &&
         info &&
@@ -295,7 +324,9 @@ const live: Layer.Layer<
       )
         Object.assign(prepared.headers, { [REQUEST_ID_HEADER]: input.requestID })
       const options =
-        input.thinking === false ? ProviderTransform.withoutThinking(prepared.params.options) : prepared.params.options
+        input.thinking === false
+          ? ProviderTransform.withoutThinking(prepared.params.options, input.model)
+          : prepared.params.options
       const toolChoice = ProviderTransform.toolChoice(input.model, options, input.toolChoice)
       input.chose?.(toolChoice)
 
@@ -333,7 +364,7 @@ const live: Layer.Layer<
           }
         }
 
-        const ruleset = Permission.merge(input.agent.permission ?? [], input.permission ?? [])
+        const ruleset = Permission.joined(input.agent.permission ?? [], input.permission)
         workflowModel.sessionPreapprovedTools = Object.keys(prepared.tools).filter((name) => {
           const match = ruleset.findLast((rule) => Wildcard.match(name, rule.permission))
           return !match || match.action !== "ask"
@@ -501,7 +532,12 @@ const live: Layer.Layer<
           const held = Stream.unwrap(
             Effect.gen(function* () {
               if (line)
-                yield* slots.take({ origin: line.origin, permits: line.permits, priority: Provider.priorityOf(laned) })
+                yield* slots.take({
+                  origin: line.origin,
+                  permits: line.permits,
+                  priority: Provider.priorityOf(laned),
+                  waits: Provider.waitsOf(laned),
+                })
               // The native request is deferred. Its actual consumption can
               // follow a line/permit wait after the pure request lowerer ran.
               yield* ordinary(input.sessionID)

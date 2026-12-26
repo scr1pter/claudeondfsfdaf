@@ -237,6 +237,42 @@ describe("prompt refusals", () => {
     offline,
   )
 
+  it.live("a client message ID that sorts before the last answer is refused, and an exact retry is not", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLMServer
+      const directory = yield* tmpdirScoped({ trusted: true, git: true, config: testProviderConfig(llm.url) })
+      const sessionID = yield* createSession(directory)
+      const early = Identifier.create("msg", "ascending", Date.now() - 600_000)
+      const post = (route: string, body: Record<string, unknown>) =>
+        send(directory, path(route, { sessionID }), { agent: "build", model, ...body })
+      const first = yield* post(SessionPaths.prompt, { messageID: early, parts: hello })
+      expect(first.status).toBe(200)
+      yield* first.json
+      const stored = yield* messages(directory, sessionID)
+      expect(stored.map((message) => message.info.role)).toEqual(["user", "assistant"])
+
+      const behind = Identifier.create("msg", "ascending", Date.now() - 300_000)
+      for (const response of [
+        yield* post(SessionPaths.prompt, { messageID: behind, parts: hello }),
+        yield* post(SessionPaths.promptAsync, { messageID: behind, parts: hello }),
+        yield* post(SessionPaths.shell, { messageID: behind, command: "true" }),
+      ]) {
+        expect(response.status).toBe(400)
+        expect(yield* response.text).toContain("this device's clock is behind the server's")
+      }
+      expect(yield* messages(directory, sessionID)).toEqual(stored)
+
+      // The answer to the first try was lost on its way, so the sender tries the same message again.
+      const retry = yield* post(SessionPaths.prompt, { messageID: early, parts: hello })
+      expect(retry.status).toBe(200)
+      yield* retry.json
+      expect((yield* messages(directory, sessionID)).map((message) => message.info.id)).toEqual(
+        stored.map((message) => message.info.id),
+      )
+      expect(yield* llm.calls).toBe(1)
+    }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
+  )
+
   it.live("a client message ID a moment ahead waits for the server's clock and is answered once", () =>
     Effect.gen(function* () {
       const llm = yield* TestLLMServer

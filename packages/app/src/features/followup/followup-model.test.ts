@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Identifier } from "@vectordevai/core/id/id"
 import {
   adopt,
   ATTACHMENT_LIMIT,
@@ -9,10 +10,12 @@ import {
   lastRunEnded,
   legacyQueues,
   markFailed,
+  lastRunBefore,
   nextToSend,
   parseQueue,
   pause,
   previewText,
+  putBack,
   release,
   remove,
   resume,
@@ -49,6 +52,26 @@ const image = (bytes: number) => ({
   dataUrl: "x".repeat(bytes),
 })
 
+describe("follow-up model: what a stopped run had not read", () => {
+  test("goes in front of what waited, and the queue holds until the person resumes it", () => {
+    const result = putBack({ ...queueOf("c"), resumed: "a1" }, [item("a"), item("b")], 1, 5)
+    expect(result).toMatchObject({ queue: { paused: { reason: "aborted", at: 5 } } })
+    if ("refused" in result) return
+    expect(result.queue.items.map((entry) => entry.id)).toEqual(["a", "b", "c"])
+    expect(nextToSend(result.queue, open)).toEqual({ hold: "paused" })
+    expect(nextToSend(resume(result.queue, "a2"), open)).toMatchObject({ send: { id: "a" } })
+  })
+
+  test("is refused as one, by the limits of every message that waits", () => {
+    const full = { items: Array.from({ length: SESSION_LIMIT - 1 }, (_, index) => item(`i${index}`)) }
+    expect(putBack(full, [item("a"), item("b")], SESSION_LIMIT - 1, 5)).toEqual({ refused: "session" })
+    expect(putBack(undefined, [item("a")], SERVER_LIMIT, 5)).toEqual({ refused: "server" })
+    expect(putBack(undefined, [item("a", { prompt: [image(ATTACHMENT_LIMIT + 1)] })], 0, 5)).toEqual({
+      refused: "attachments",
+    })
+  })
+})
+
 describe("follow-up model: limits", () => {
   test("accepts messages until the per-session limit", () => {
     const queue = { items: Array.from({ length: SESSION_LIMIT - 1 }, (_, index) => item(`i${index}`)) }
@@ -78,11 +101,39 @@ describe("follow-up model: limits", () => {
     })
     expect(attachmentBytes([first])).toBe(half)
   })
+
+  test("counts the picture an element picked in Preview carries", () => {
+    const picked = { ...image(100), shot: { mime: "image/png", dataUrl: "x".repeat(ATTACHMENT_LIMIT) } }
+    expect(attachmentBytes([item("a", { prompt: [picked] })])).toBe(ATTACHMENT_LIMIT + 100)
+    expect(enqueue(undefined, item("a", { prompt: [picked] }), 0)).toEqual({ refused: "attachments" })
+  })
 })
 
 describe("follow-up model: the gate", () => {
   test("sends the head when everything is open", () => {
     expect(nextToSend(queueOf("a", "b"), open)).toEqual({ send: item("a") })
+  })
+
+  test("words queued for another agent before a plan was written are no go-ahead for it", () => {
+    const ok = { id: "msg_4", ended: "ok" } as const
+    const queued = item("msg_2")
+    expect(lastRunBefore(queued, ok, "msg_3")).toEqual({ id: "msg_4", ended: "plan" })
+    // No plan waits, the plan was there already, or the words are for the plan itself.
+    expect(lastRunBefore(queued, ok, undefined)).toEqual(ok)
+    expect(lastRunBefore(queued, ok, "msg_1")).toEqual(ok)
+    expect(lastRunBefore({ ...queued, agent: "plan" }, ok, "msg_3")).toEqual(ok)
+    expect(lastRunBefore(queued, { id: "msg_4", ended: "aborted" }, "msg_3").ended).toBe("aborted")
+    // In a conversation from before the time in an ID started over, the plan's ID says nothing about when it was written.
+    const now = Date.UTC(2026, 11, 25)
+    const later = item(Identifier.create("msg", "ascending", now))
+    const july = Identifier.create("msg", "ascending", Date.UTC(2026, 6, 20))
+    expect(lastRunBefore(later, ok, july, now - 60_000)).toEqual(ok)
+    expect(lastRunBefore(later, ok, july, now + 60_000).ended).toBe("plan")
+    // Resume is the person saying it may go now.
+    const queue = { items: [queued] }
+    const gate = { ...open, lastRun: lastRunBefore(queued, ok, "msg_3") }
+    expect(nextToSend(queue, gate)).toEqual({ hold: "ended", reason: "plan" })
+    expect(nextToSend(resume(pause(queue, "plan", 1), "msg_4") ?? queue, gate)).toEqual({ send: queued })
   })
 
   test("holds on an empty queue", () => {
@@ -108,7 +159,7 @@ describe("follow-up model: the gate", () => {
     expect(nextToSend(markFailed(queueOf("a", "b"), "b"), open)).toEqual({ send: item("a") })
   })
 
-  test.each(["budget", "aborted", "error"] as const)(
+  test.each(["budget", "aborted", "error", "plan"] as const)(
     "holds and asks for a pause when the last run ended %s",
     (ended) => {
       expect(nextToSend(queueOf("a"), { ...open, lastRun: { id: "msg_run", ended } })).toEqual({
@@ -219,6 +270,13 @@ describe("follow-up model: stored and legacy queues", () => {
     expect(parsed?.resumed).toBe("msg_x")
     expect(parseQueue({ items: [{ id: "broken" }] })).toBeUndefined()
     expect(parseQueue("nope")).toBeUndefined()
+  })
+
+  test("a queue held between two runs says so after a reload too", () => {
+    const held = pause(queueOf("a"), "aborted", 1, true)
+    expect(held?.paused).toEqual({ reason: "aborted", at: 1, idle: true })
+    expect(parseQueue(JSON.parse(JSON.stringify(held)))?.paused).toEqual(held?.paused)
+    expect(pause(held, "aborted", 2)?.paused).toEqual({ reason: "aborted", at: 2 })
   })
 
   test("adopt reads followup.v1, marks every item replied, and carries the pause and the failure", () => {

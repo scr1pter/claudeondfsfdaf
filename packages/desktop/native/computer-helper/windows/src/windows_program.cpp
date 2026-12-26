@@ -311,6 +311,7 @@ struct NativePrograms final : std::enable_shared_from_this<NativePrograms> {
         commit();
         if(!allowed(context))changed();
         if (ResumeThread(child->thread.get()) == static_cast<DWORD>(-1)) return;
+        context.acted->store(true);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION released{};
         if (!SetInformationJobObject(child->job.get(), JobObjectExtendedLimitInformation, &released, sizeof(released))) return;
         child->job.close(); resumed = true;
@@ -334,7 +335,7 @@ struct NativePrograms final : std::enable_shared_from_this<NativePrograms> {
         std::lock_guard guard(mutex);
         if (closed || !call.current() || !app.lease || !same_stamp(app.image, stamp(app.lease->file_handle()))) return;
         if (policy.refusal(app.identity) || policy.protected_path(app.image.path)) protected_route();
-        commit();if(!allowed(context))changed();initiated = true;
+        commit();if(!allowed(context))changed();initiated = true; context.acted->store(true);
         result = manager->ActivateApplication(app.identity.aumid.c_str(), L"", static_cast<ACTIVATEOPTIONS>(AO_NOERRORUI | AO_NOSPLASHSCREEN), &pid);
       })) changed();
       timely = call.current();
@@ -445,7 +446,7 @@ OperationContext WindowsProgramService::scoped(const OperationContext& original)
         if (!closed_.load()) { body(); ran = true; }
       });
       return accepted && ran;
-    }};
+    }, original.acted};
 }
 void WindowsProgramService::resolve(const JsonObject& args, const OperationContext& original, Dispatcher::Completion done) {
   const auto context = scoped(original);

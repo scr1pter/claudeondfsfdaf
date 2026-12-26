@@ -119,6 +119,8 @@ export const createDirSyncContext = (
       diff: serverSync.session.diff,
       todo: serverSync.session.todo,
       history: serverSync.session.history,
+      whole: serverSync.session.whole,
+      markDeleted: serverSync.session.markDeleted,
       evict(sessionID: string) {
         serverSync.session.evict(sessionID)
       },
@@ -150,7 +152,8 @@ export const createDirSyncContext = (
         serverSync.mcp.add(directory, name, config, secrets),
       remove: (name: string) => serverSync.mcp.remove(directory, name),
       refresh: () => serverSync.mcp.refresh(directory),
-      toggle: (name: string) => serverSync.mcp.toggle(directory, name),
+      toggle: (name: string, showSignInLink: (url: string) => void) =>
+        serverSync.mcp.toggle(directory, name, showSignInLink),
       signIn: (name: string, prompt: Parameters<typeof serverSync.mcp.signIn>[2]) =>
         serverSync.mcp.signIn(directory, name, prompt),
     },

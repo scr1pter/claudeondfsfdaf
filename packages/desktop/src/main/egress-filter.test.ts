@@ -33,6 +33,8 @@ describe("decideChromium", () => {
     ["research-browser", "http://127.0.0.1:4096/", OFF, "allow", "local-off", "research-browser"],
     // Vector's own windows: their files, this computer, Vector servers on your network and the model servers.
     ["app", "oc://renderer/index.html", NONE, "allow", "loopback", "unlabelled"],
+    ["other", "vector-artifact://artifact/", NONE, "allow", "loopback", "unlabelled"],
+    ["research-browser", "vector-artifact://artifact/", ASK, "block", "unlabelled", "research-browser"],
     ["app", "file:///Applications/Vector.app/icon.png", NONE, "allow", "loopback", "unlabelled"],
     ["app", "data:image/png;base64,AAAA", NONE, "allow", "loopback", "unlabelled"],
     ["app", "blob:oc://renderer/1f0e", NONE, "allow", "loopback", "unlabelled"],
@@ -371,6 +373,45 @@ describe("the Chromium dispatcher", () => {
       "subresource https://cdn.example.net",
       "subresource https://cdn.example.net",
     ])
+  })
+
+  test("with only zero data retention on, lists what each window sends off this computer and stops none of it", async () => {
+    const zdr = { on: true }
+    const recorded: { source: string; origin: string; class: string; decision: string }[] = []
+    const filter = createEgressFilter({
+      policy: () => OFF,
+      recording: () => zdr.on,
+      record: (request, verdict) =>
+        recorded.push({
+          source: request.source,
+          origin: new URL(String(request.url)).origin,
+          class: verdict.class,
+          decision: verdict.decision,
+        }),
+    })
+    const app = fakeSession()
+    filter.prepare(app, "app")
+    expect(await send(app, details("https://vectordev.ai/changelog.json", "xhr", { webContentsId: 1 }))).toEqual({})
+    expect(
+      await send(app, details("https://avatars.githubusercontent.com/u/1", "image", { webContentsId: 1 })),
+    ).toEqual({})
+    expect(await send(app, details("http://192.168.1.20:4096/session", "xhr", { webContentsId: 1 }))).toEqual({})
+    // Its own files and its engine stay on this computer, so they are not listed.
+    expect(await send(app, details("oc://renderer/index.html", "mainFrame", { webContentsId: 1 }))).toEqual({})
+    expect(await send(app, details("http://127.0.0.1:4096/session", "xhr", { webContentsId: 1 }))).toEqual({})
+    const browser = fakeSession()
+    filter.prepare(browser, "agent-browser")
+    expect(await send(browser, details("https://example.org/", "mainFrame", { webContentsId: 2 }))).toEqual({})
+    expect(recorded).toEqual([
+      { source: "release-notes", origin: "https://vectordev.ai", class: "internet", decision: "allow" },
+      { source: "unlabelled", origin: "https://avatars.githubusercontent.com", class: "internet", decision: "allow" },
+      { source: "unlabelled", origin: "http://192.168.1.20:4096", class: "your-network", decision: "allow" },
+      { source: "agent-browser", origin: "https://example.org", class: "internet", decision: "allow" },
+    ])
+
+    zdr.on = false
+    expect(await send(browser, details("https://example.net/", "mainFrame", { webContentsId: 2 }))).toEqual({})
+    expect(recorded).toHaveLength(4)
   })
 
   test("logs a blocked host once per page, with the source it was decided as", async () => {

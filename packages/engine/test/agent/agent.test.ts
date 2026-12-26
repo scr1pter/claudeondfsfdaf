@@ -11,6 +11,7 @@ import PROMPT_REVIEW from "../../src/agent/prompt/review.txt"
 import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { GENERAL_SUBAGENT } from "../../src/agent/subagent-kind"
 import { NATIVE_SPECIALISTS } from "@vectordevai/core/agent/specialists"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { WorkflowMarkers } from "../../src/orchestration/constants"
 import { Auth } from "../../src/auth"
@@ -27,6 +28,7 @@ import { FSUtil } from "@vectordevai/core/fs-util"
 import { assertExternalDirectoryEffect } from "../../src/tool/external-directory"
 import { SessionID, MessageID } from "../../src/session/schema"
 import type { Tool } from "../../src/tool/tool"
+import { LLMRequestPrep } from "../../src/session/llm/request"
 
 const agentLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
   LayerNode.compile(
@@ -128,6 +130,22 @@ const expectDefaultAgentError = Effect.fn("AgentTest.expectDefaultAgentError")(f
 afterEach(async () => {
   await disposeAllInstances()
 })
+
+it.instance("an output schema adds StructuredOutput to every agent's tools and nothing else", () =>
+  Effect.gen(function* () {
+    const names = ["read", "grep", "bash", "edit", "write", "apply_patch", "task", "question", "StructuredOutput"]
+    const tools = Object.fromEntries(names.map((name) => [name, {}])) as never
+    const offered = (agent: Agent.Info, format?: object) =>
+      Object.keys(LLMRequestPrep.resolveTools({ tools, agent, user: { format } as never }))
+    for (const agent of yield* load((svc) => svc.list())) {
+      const before = offered(agent).filter((name) => name !== "StructuredOutput")
+      expect(offered(agent, { type: "json_schema", schema: {} })).toEqual([...before, "StructuredOutput"])
+      expect(offered(agent, { type: "text" })).toEqual(offered(agent))
+    }
+    const review = (yield* load((svc) => svc.get("review")))!
+    expect(offered(review)).toEqual(["read", "grep", "bash"])
+  }),
+)
 
 it.instance("returns default native agents when no config", () =>
   Effect.gen(function* () {
@@ -380,6 +398,69 @@ it.instance(
       },
     },
   },
+)
+
+it.instance(
+  "a question about one command leaves a specialist's others refused",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (command: string) => Permission.evaluate("bash", command, agent!.permission).action
+        expect(action("bun test")).toBe("ask")
+        expect(action("bun test --coverage-reporter=x")).toBe("deny")
+        expect(action("git diff --stat")).toBe("ask")
+        expect(action("git diff --stat -p")).toBe("deny")
+      }
+    }),
+  {
+    trusted: true,
+    config: {
+      permission: {
+        bash: { "bun *": "deny", "bun test": "ask", "git *": "deny", "git diff --stat": "ask" },
+      },
+    },
+  },
+)
+
+it.instance(
+  "a specialist asks about a folder the person allows inside a refused one",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (folder: string) =>
+          Permission.evaluate("external_directory", `${folder}/*`, agent!.permission).action
+        expect({
+          name,
+          private: action("/work/private"),
+          below: action("/work/private/a"),
+          shared: action("/work/private/shared"),
+          notes: action("/work/notes"),
+          saved: Permission.evaluate("external_directory", Truncate.GLOB, agent!.permission).action,
+        }).toEqual({ name, private: "deny", below: "deny", shared: "ask", notes: "ask", saved: "allow" })
+      }
+    }),
+  {
+    trusted: true,
+    config: {
+      permission: { external_directory: { "*": "allow", "/work/private": "deny", "/work/private/shared/*": "allow" } },
+    },
+  },
+)
+
+it.instance(
+  "a specialist asks about a command the person's question names by its end",
+  () =>
+    Effect.gen(function* () {
+      for (const name of ["build", "explore", "review", "judge", "security"] as const) {
+        const agent = yield* load((svc) => svc.get(name))
+        const action = (command: string) => Permission.evaluate("bash", command, agent!.permission).action
+        expect({ name, kept: action("git log -- kept.txt") }).toEqual({ name, kept: "ask" })
+        expect({ name, status: action("git status") }).toEqual({ name, status: "allow" })
+      }
+    }),
+  { trusted: true, config: { permission: { bash: { "* kept.txt": "ask" } } } },
 )
 
 it.instance("read-only specialists require approval before repository-controlled test and build scripts", () =>
@@ -898,7 +979,7 @@ it.instance("research agents are never handed a terminal", () =>
   }),
 )
 
-it.instance("Vector Cloud publishing, database and host environment changes ask by default", () =>
+it.instance("cloud account publishing, database and host environment changes ask by default", () =>
   Effect.gen(function* () {
     for (const name of ["build", "plan", "general", "debug", "test", "performance", "migration"]) {
       const agent = yield* load((svc) => svc.get(name))
@@ -914,7 +995,7 @@ it.instance("Vector Cloud publishing, database and host environment changes ask 
 )
 
 it.instance(
-  "a wildcard allow does not approve Vector Cloud changes",
+  "a wildcard allow does not approve cloud account changes",
   () =>
     Effect.gen(function* () {
       for (const name of ["build", "deployer"]) {
@@ -968,6 +1049,76 @@ it.instance("sensitive credential files require approval by default", () =>
     expect(Permission.evaluate("read", ".ssh/id_ed25519", build.permission).action).toBe("ask")
     expect(Permission.evaluate("read", "src/index.ts", build.permission).action).toBe("allow")
   }),
+)
+
+it.instance("a file that holds secrets by its name asks first, a repository's own settings files do not", () =>
+  Effect.gen(function* () {
+    const held = [
+      ".env",
+      "server.key",
+      "signing.p12",
+      "certs/app.pfx",
+      "putty.ppk",
+      "android/release.jks",
+      "debug.keystore",
+      "deploy/.netrc",
+      ".pypirc",
+      ".pgpass",
+      "web/.htpasswd",
+      "credentials",
+      "gcloud/credentials",
+      "keys/id_rsa",
+      "id_dsa",
+      "id_ecdsa",
+      "id_ecdsa_sk",
+      "keys/id_ed25519",
+      "id_ed25519_sk",
+      "home/.docker/config.json",
+      ".kube/config",
+    ].flatMap((file) => [file, file.toUpperCase()])
+    const open = [
+      ".npmrc",
+      "packages/app/.npmrc",
+      ".envrc",
+      ".git/config",
+      ".env.example",
+      "keys/id_rsa.pub",
+      "src/credentials.ts",
+      "src/credentials/chain.ts",
+      "README.md",
+    ]
+    for (const name of ["build", "plan", "general", "explore", "review", "judge", "security", "research"]) {
+      const agent = yield* load((svc) => svc.get(name))
+      const actions = (files: string[]) =>
+        files.map((file) => `${name} ${file} ${Permission.evaluate("read", file, agent.permission).action}`)
+      expect(actions(held)).toEqual(held.map((file) => `${name} ${file} ask`))
+      expect(actions(open)).toEqual(open.map((file) => `${name} ${file} allow`))
+    }
+    // The second engine's agents start from the same read rules.
+    const build = yield* load((svc) => svc.get("build"))
+    expect(
+      build.permission
+        .filter((rule) => rule.permission === "read")
+        .map((rule) => ({ action: "read", resource: rule.pattern, effect: rule.action })),
+    ).toEqual([...AgentV2.readDefaults])
+  }),
+)
+
+it.instance(
+  "a person's own read rules decide about files that hold secrets",
+  () =>
+    Effect.gen(function* () {
+      const build = yield* load((svc) => svc.get("build"))
+      const action = (file: string) => Permission.evaluate("read", file, build.permission).action
+      expect(action("deploy/.netrc")).toBe("allow")
+      expect(action("debug.keystore")).toBe("deny")
+      expect(action(".npmrc")).toBe("ask")
+      expect(action("keys/id_rsa")).toBe("ask")
+    }),
+  {
+    trusted: true,
+    config: { permission: { read: { "*.netrc": "allow", "*.keystore": "deny", ".npmrc": "ask" } } },
+  },
 )
 
 it.instance(
@@ -1046,7 +1197,11 @@ it.instance(
         Bun.write(
           path.join(dir, "vector.json"),
           JSON.stringify({
-            permission: { bash: { "*": "deny", "git status*": "allow" }, edit: { "*.lock": "deny" } },
+            permission: {
+              bash: { "*": "deny", "git status*": "allow" },
+              edit: { "*.lock": "deny" },
+              terminal_input: "allow",
+            },
             tools: { webfetch: false },
             agent: { build: { permission: { websearch: "deny" } } },
           }),
@@ -1070,6 +1225,8 @@ it.instance(
       const explore = yield* load((svc) => svc.get("explore"))
       expect(action(build, "bash", "curl https://example.com")).toBe("deny")
       expect(action(plan, "bash", "curl https://example.com")).toBe("deny")
+      expect(action(build, "terminal_input", "own:pty_1")).toBe("allow")
+      expect(action(plan, "terminal_input", "own:pty_1")).toBe("deny")
       expect(action(explore, "bash", "git diff")).toBe("deny")
       expect(action(explore, "edit", "src/index.ts")).toBe("deny")
       // The user's own exception to the deny still holds.
@@ -1087,6 +1244,57 @@ it.instance(
       permission: { bash: "allow", edit: "allow", webfetch: "allow", websearch: "allow" },
       agent: { build: { permission: { bash: { "curl *": "allow" }, websearch: "allow" } } },
     },
+  },
+)
+
+it.instance(
+  "an agent without tools has none, whatever the rules for every agent allow",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Service
+      const dir = yield* Effect.acquireRelease(
+        Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-global-"))),
+        (dir) => Effect.promise(() => fs.rm(dir, { recursive: true, force: true })),
+      )
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(dir, "vector.json"),
+          JSON.stringify({
+            permission: { bash: { "*": "deny", "git status*": "allow" } },
+            agent: { quick: { permission: { websearch: "allow" } } },
+          }),
+        ),
+      )
+      const previous = Global.Path.config
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          ;(Global.Path as { config: string }).config = dir
+        }).pipe(Effect.andThen(config.invalidate())),
+        () =>
+          Effect.sync(() => {
+            ;(Global.Path as { config: string }).config = previous
+          }).pipe(Effect.andThen(config.invalidate())),
+      )
+
+      const asked = [
+        ["bash", "git status"],
+        ["edit", "src/index.ts"],
+        ["edit", "docs/index.md"],
+        ["webfetch", "https://example.com"],
+        ["websearch", "query"],
+      ] as const
+      const answers = Effect.fnUntraced(function* (name: string) {
+        const agent = yield* load((svc) => svc.get(name))
+        return asked.map(([permission, pattern]) => Permission.evaluate(permission, pattern, agent!.permission).action)
+      })
+      expect(yield* answers("build")).toEqual(["allow", "deny", "allow", "allow", "ask"])
+      expect(yield* answers("quick")).toEqual(["deny", "deny", "deny", "deny", "allow"])
+      expect(yield* answers("autocomplete")).toEqual(["deny", "deny", "deny", "deny", "deny"])
+      expect(yield* answers("distill")).toEqual(["deny", "deny", "deny", "deny", "deny"])
+    }),
+  {
+    trusted: true,
+    config: { permission: { webfetch: "allow", edit: { "*": "deny", "docs/*": "allow" } } },
   },
 )
 

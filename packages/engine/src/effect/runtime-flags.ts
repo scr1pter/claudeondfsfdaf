@@ -48,7 +48,7 @@ export class Service extends ConfigService.Service<Service>()("@vector/RuntimeFl
   outputTokenMax: positiveInteger("VECTOR_EXPERIMENTAL_OUTPUT_TOKEN_MAX"),
   bashDefaultTimeoutMs: positiveInteger("VECTOR_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS"),
   runBackgroundWaitMs: positiveInteger("VECTOR_RUN_BACKGROUND_WAIT_MS"),
-  // Exactly "1" on a Vector cloud workspace's engine container, set by its supervisor; never read from a request.
+  // Exactly "1" on a cloud workspace's engine container, set by its supervisor; never read from a request.
   cloudWorkspace: Config.string("VECTOR_CLOUD_WORKSPACE_WORKER").pipe(
     Config.map((value) => value === "1"),
     Config.withDefault(false),

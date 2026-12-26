@@ -1,10 +1,11 @@
 export * as Brain from "./brain"
 
 import { createHash, randomBytes } from "node:crypto"
+import { watch } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Stream } from "effect"
 import { makeGlobalNode } from "../effect/app-node"
 import { Global } from "../global"
 import { Glob } from "../util/glob"
@@ -343,7 +344,8 @@ export type Consolidation = {
 }
 
 export interface Interface {
-  readonly sync: (place: Place) => Effect.Effect<void>
+  /** Reads the files again that changed. False when one could not be read: what Vector read of it before stays. */
+  readonly sync: (place: Place) => Effect.Effect<boolean>
   /** Read a fresh reviewer's outward context without mirroring sources or counting them as used. */
   readonly previewReviewContext?: (
     place: Place,
@@ -528,9 +530,44 @@ const build = (input: { readonly data?: string; readonly config?: string }) =>
     Effect.gen(function* () {
       const global = yield* Global.Service
       const database = yield* BrainDatabase.Service
-      return make(database.db, { data: input.data ?? global.data, config: input.config ?? global.config })
+      const config = input.config ?? global.config
+      const brain = make(database.db, { data: input.data ?? global.data, config })
+      // What the user takes out of MEMORY.md or RULES.md, or erases with it, goes from Vector's copy at once, and at the
+      // next start when Vector was not running: the next prompt or list may be days away. No repository is read for it.
+      // An editor or a virus scanner may still hold a file that was just saved, so one that cannot be read is tried
+      // again for half a minute.
+      const own = brain
+        .sync({ repository: PERSONAL, root: config, sources: [], held: false })
+        .pipe(Effect.repeat({ until: (read) => read, times: 30, schedule: Schedule.spaced("1 second") }))
+      yield* own.pipe(
+        Effect.andThen(Stream.runForEach(ownFiles(config), () => own)),
+        Effect.catchCause((cause) => Effect.logDebug("the user's memory files are not watched", { cause })),
+        Effect.forkScoped,
+      )
+      return brain
     }),
   )
+
+/**
+ * Speaks a moment after MEMORY.md or RULES.md changed. It fails for a folder that cannot be watched, and is silent for a
+ * file that is linked in and edited where it lives: those are read with the next prompt or list.
+ */
+const ownFiles = (config: string) =>
+  Stream.callback<void, unknown>((queue) =>
+    Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          const watcher = watch(config, { persistent: false }, (_event, name) => {
+            if (name === "MEMORY.md" || name === "RULES.md") Queue.offerUnsafe(queue, undefined)
+          })
+          // Without a listener, a folder removed under it would take the whole process down.
+          return watcher.on("error", () => undefined)
+        },
+        catch: (error) => error,
+      }),
+      (watcher) => Effect.sync(() => watcher.close()),
+    ),
+  ).pipe(Stream.debounce("200 millis"))
 
 /** The brain over the process's one brain.db, which document knowledge shares. */
 export const layer = build({})
@@ -578,6 +615,23 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       })
       .run()
       .pipe(Effect.orDie)
+
+  // Something the user's own MEMORY.md or RULES.md said is gone from it: a conversation that is open drops its snapshot
+  // of the file (BrainRevocation), as it does when an entry is forgotten. A repository's file is the agent's to edit
+  // too, and its text stays until the snapshot is taken again.
+  const takenBack = Effect.fnUntraced(function* (source: Mirror) {
+    if (source.repository === PERSONAL)
+      yield* db
+        .insert(BrainStateTable)
+        .values({ repository_id: PERSONAL, revocation_revision: 1 })
+        .onConflictDoUpdate({
+          target: BrainStateTable.repository_id,
+          set: { revocation_revision: sql`${BrainStateTable.revocation_revision} + 1` },
+        })
+        .run()
+        .pipe(Effect.orDie)
+    yield* BrainDatabase.scrub(db)
+  })
 
   const event = (
     row: Pick<Row, "id" | "repository_id">,
@@ -627,7 +681,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .get()
       .pipe(Effect.orDie)
     if (!stat || !stat.isFile()) {
-      if (!known) return
+      if (!known) return true
       yield* db
         .transaction((tx) =>
           Effect.gen(function* () {
@@ -636,20 +690,23 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
           }),
         )
         .pipe(Effect.orDie)
-      return yield* bump(source.repository)
+      yield* takenBack(source)
+      yield* bump(source.repository)
+      return true
     }
     const mtime = Math.round(stat.mtimeMs)
-    if (known && known.size === stat.size && known.mtime === mtime && known.held === source.held) return
-    const content = yield* Effect.promise(() =>
-      fs
-        .open(source.path, "r")
-        .then(async (handle) => {
-          const buffer = Buffer.alloc(Math.min(stat.size, LIMIT.file))
-          await handle.read(buffer, 0, buffer.length, 0).finally(() => handle.close())
-          return buffer.toString("utf8")
-        })
-        .catch(() => ""),
-    )
+    if (known && known.size === stat.size && known.mtime === mtime && known.held === source.held) return true
+    const read = yield* Effect.tryPromise(() =>
+      fs.open(source.path, "r").then(async (handle) => {
+        const buffer = Buffer.alloc(Math.min(stat.size, LIMIT.file))
+        await handle.read(buffer, 0, buffer.length, 0).finally(() => handle.close())
+        return buffer.toString("utf8")
+      }),
+    ).pipe(Effect.option)
+    // The file is there, so what it says is not known: neither its entries nor its record change, and the next sync
+    // reads it. What a repository says that is no longer trusted goes all the same.
+    if (Option.isNone(read) && !(source.held && known?.held === false)) return false
+    const content = Option.getOrElse(read, () => "")
     const hash = createHash("sha256").update(content).digest("hex")
     if (known && known.content_hash === hash && known.held === source.held) {
       yield* db
@@ -658,7 +715,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         .where(eq(BrainSourceTable.path, source.path))
         .run()
         .pipe(Effect.orDie)
-      return
+      return true
     }
     const items = parse(source, content)
     const existing = new Map(
@@ -758,11 +815,14 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         }),
       )
       .pipe(Effect.orDie)
+    // A line the person took out of the file is gone from Vector's copy of it as well.
+    if (rows.filter((row) => existing.has(row.id)).length < existing.size) yield* takenBack(source)
     yield* bump(source.repository)
+    return true
   })
 
   const sync = Effect.fn("Brain.sync")(function* (place: Place) {
-    yield* Effect.forEach(mirrors(place), mirror, { discard: true })
+    return !(yield* Effect.forEach(mirrors(place), mirror)).includes(false)
   })
 
   // --- Reading ----------------------------------------------------------------------------------------------------
@@ -1660,8 +1720,8 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
   const quoted = Effect.fnUntraced(function* (repository: string, quote: string) {
     const hash = normHash(quote)
     if ((yield* tombstoned(repository, hash)) || (yield* tombstoned(PERSONAL, hash))) return true
-    const terms = BrainLexical.terms(quote)
-    const turns = new Set(BrainLexical.polarity(quote).split(" ").filter(Boolean))
+    const terms = sealTerms(BrainLexical.terms(quote))
+    const turns = new Set(sealTurns(BrainLexical.polarity(quote)).split(" "))
     const forgotten = yield* db
       .select({ terms: BrainTombstoneTable.terms, polarity: BrainTombstoneTable.polarity })
       .from(BrainTombstoneTable)
@@ -1675,11 +1735,11 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .all()
       .pipe(Effect.orDie)
     return forgotten.some((row) => {
-      const own = decode(row.terms!)
+      const own = sealTerms(decode(row.terms!))
       return (
         own.size > 0 &&
         [...own].every(([term, count]) => (terms.get(term) ?? 0) >= count) &&
-        (row.polarity ?? "")
+        sealTurns(row.polarity ?? "")
           .split(" ")
           .filter(Boolean)
           .every((turn) => turns.has(turn))
@@ -2144,9 +2204,9 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     fresh: { readonly body: string; readonly terms: ReadonlyMap<string, number> },
   ) {
     const way = BrainLexical.polarity(fresh.body)
-    const again = (terms: ReadonlyMap<string, number>) =>
-      BrainLexical.similarity(terms, fresh.terms) >= SIMILAR ||
-      [...fresh.terms].every(([term, count]) => (terms.get(term) ?? 0) >= count)
+    const again = (terms: ReadonlyMap<string, number>, said = fresh.terms) =>
+      BrainLexical.similarity(terms, said) >= SIMILAR ||
+      [...said].every(([term, count]) => (terms.get(term) ?? 0) >= count)
     const forgotten = yield* db
       .select({ terms: BrainTombstoneTable.terms, polarity: BrainTombstoneTable.polarity })
       .from(BrainTombstoneTable)
@@ -2159,7 +2219,13 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       )
       .all()
       .pipe(Effect.orDie)
-    if (forgotten.some((row) => row.polarity === way && again(decode(row.terms!)))) return true
+    const sealed = { way: sealTurns(way), terms: sealTerms(fresh.terms) }
+    if (
+      forgotten.some(
+        (row) => sealTurns(row.polarity ?? "") === sealed.way && again(sealTerms(decode(row.terms!)), sealed.terms),
+      )
+    )
+      return true
     const away = peers.filter(
       (row) => row.status === "archived" && BrainLexical.polarity(row.body) === way && again(decode(row.terms)),
     )
@@ -2383,7 +2449,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
               .values({ ...tombstoneOf(row), until: now + 180 * DAY })
               .onConflictDoUpdate({
                 target: [BrainTombstoneTable.repository_id, BrainTombstoneTable.norm_hash],
-                set: { until: now + 180 * DAY, terms: row.terms, polarity: BrainLexical.polarity(row.body) },
+                set: { until: now + 180 * DAY, ...sealedWords(row) },
               })
               .run()
             if (replaced)
@@ -2426,7 +2492,13 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     yield* bump(row.repository_id)
     const next = yield* find(place, id, true)
     return next ? { type: "merged" as const, entry: toEntry(next) } : undefined
-  }, (effect) => db.transaction(() => effect).pipe(Effect.orDie))
+  }, (effect, _place, _id, change) =>
+    db.transaction(() => effect).pipe(
+      Effect.orDie,
+      // Rejecting forgets, and the log can only be emptied outside the transaction.
+      Effect.tap(() => (change.action === "reject" ? BrainDatabase.scrub(db) : Effect.void)),
+    ),
+  )
 
   // Forgetting is a real delete: the row and its evidence go, and only a hash of the text stays so it is not learned
   // again for 180 days.
@@ -2449,7 +2521,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .values({ ...tombstoneOf(row), until: Date.now() + 180 * DAY })
       .onConflictDoUpdate({
         target: [BrainTombstoneTable.repository_id, BrainTombstoneTable.norm_hash],
-        set: { until: Date.now() + 180 * DAY, terms: row.terms, polarity: BrainLexical.polarity(row.body) },
+        set: { until: Date.now() + 180 * DAY, ...sealedWords(row) },
       })
       .run()
     yield* tx.delete(BrainUseTable).where(eq(BrainUseTable.entry_id, row.id)).run()
@@ -2478,6 +2550,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       yield* db.delete(BrainSourceTable).where(eq(BrainSourceTable.path, row.source_file)).run().pipe(Effect.orDie)
     }
     yield* forgetRow(row)
+    yield* BrainDatabase.scrub(db)
     return "forgotten" as const
   })
 
@@ -2517,11 +2590,15 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
           const reviews =
             scope === "personal"
               ? 0
-              : yield* tx.transaction((review) => ReviewStore.eraseScope(review, repositories)).pipe(
-                  Effect.catchDefect((defect) =>
-                    purgedReviews("Brain.erase", defect).pipe(Effect.andThen(ReviewStore.purgeScope(tx, repositories))),
-                  ),
-                )
+              : yield* tx
+                  .transaction((review) => ReviewStore.eraseScope(review, repositories))
+                  .pipe(
+                    Effect.catchDefect((defect) =>
+                      purgedReviews("Brain.erase", defect).pipe(
+                        Effect.andThen(ReviewStore.purgeScope(tx, repositories)),
+                      ),
+                    ),
+                  )
           yield* tx.delete(BrainEntryTable).where(where).run()
           yield* tx
             .delete(BrainEventTable)
@@ -2662,13 +2739,14 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     }
     if (scope === "all") yield* db.run("VACUUM").pipe(Effect.orDie)
     yield* bump(scope === "personal" ? PERSONAL : place.repository)
+    yield* BrainDatabase.scrub(db)
     return rows.length + skills
   })
 
   // What Vector learned in one session alone: its entries whose every piece of evidence came from that session. An
   // entry another session also taught, or the user wrote, stays; what goes is forgotten, so it is not learned again.
   const eraseSession = Effect.fn("Brain.eraseSession")(function* (place: Place, sessionID: string) {
-    return yield* db
+    const erased = yield* db
       .transaction((tx) =>
         Effect.gen(function* () {
           // Review memory is erased first, in its own savepoint. When inconsistent review state kills the validated
@@ -2726,6 +2804,8 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         }),
       )
       .pipe(Effect.orDie)
+    yield* BrainDatabase.scrub(db)
+    return erased
   })
 
   // --- Tidying ----------------------------------------------------------------------------------------------------
@@ -3007,6 +3087,30 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .run()
       .pipe(Effect.orDie)
     yield* db.delete(BrainTombstoneTable).where(lt(BrainTombstoneTable.until, now)).run().pipe(Effect.orDie)
+    // An earlier build, which may share this brain, kept the words of what was forgotten as they were.
+    const readable = (yield* db
+      .select()
+      .from(BrainTombstoneTable)
+      .where(and(isNotNull(BrainTombstoneTable.terms), sql`${BrainTombstoneTable.terms} NOT LIKE ${`{"${SEAL}%`}`))
+      .all()
+      .pipe(Effect.orDie)).filter((row) => decode(row.terms!).size > 0)
+    yield* Effect.forEach(
+      readable,
+      (row) =>
+        db
+          .update(BrainTombstoneTable)
+          .set({ terms: encode(sealTerms(decode(row.terms!))), polarity: sealTurns(row.polarity ?? "") })
+          .where(
+            and(
+              eq(BrainTombstoneTable.repository_id, row.repository_id),
+              eq(BrainTombstoneTable.norm_hash, row.norm_hash),
+            ),
+          )
+          .run()
+          .pipe(Effect.orDie),
+      { discard: true },
+    )
+    if (readable.length > 0) yield* BrainDatabase.scrub(db)
     yield* db
       .delete(BrainUseTable)
       .where(lt(BrainUseTable.at, now - 30 * DAY))
@@ -3425,9 +3529,34 @@ function tombstoneOf(row: Row) {
   return {
     repository_id: row.repository_id,
     norm_hash: row.norm_hash,
-    terms: row.terms,
-    polarity: BrainLexical.polarity(row.body),
+    ...sealedWords(row),
   }
+}
+
+// What a tombstone keeps of an entry's words: a short hash of each, and of each turn ("never" and what it applies to),
+// so a close rewording is still known. It keeps forgotten words from being read or searched for in brain.db, a backup
+// or a copy of it. It is no secret from someone set on finding them: the hashes have no key, which would lie beside
+// them, so whoever holds the file can try a word list and learn which of those words the entry had, never their order.
+//
+// An earlier build kept the words, which seal to the same hashes, so rows of either kind are compared alike. That build
+// reads these rows too: the same text stays refused there (norm_hash), and only a rewording can be learned again.
+const SEAL = "#"
+
+function seal(word: string) {
+  // No term or turn starts with the mark (BrainLexical drops it), so a word that does is sealed already.
+  return word.startsWith(SEAL) ? word : `${SEAL}${createHash("sha256").update(word).digest("hex").slice(0, 16)}`
+}
+
+function sealTerms(terms: ReadonlyMap<string, number>): ReadonlyMap<string, number> {
+  return new Map([...terms].map(([term, count]) => [seal(term), count]))
+}
+
+function sealTurns(polarity: string) {
+  return polarity.split(" ").filter(Boolean).map(seal).toSorted().join(" ")
+}
+
+function sealedWords(row: Pick<Row, "terms" | "body">) {
+  return { terms: encode(sealTerms(decode(row.terms))), polarity: sealTurns(BrainLexical.polarity(row.body)) }
 }
 
 /** An entry row as the brain hands it out. A learned skill's own fields are BrainSkill's to add. */

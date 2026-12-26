@@ -1,0 +1,148 @@
+/*
+ * Row pill (SIG 4.2, 5.4, 5.5, 5.8; FRAME 3.2): sidebar verbs, session rows and any pill row.
+ * 28 tall (density: 26 / 28 / 32), padding 0 10, gap 8, radius 7, glyph slot 16, label 13/18, meta 11/14.
+ * Colour changes between states; the weight never does. Focus is the inset ring (base-overrides.css).
+ */
+html[data-shell="signature"] [data-component="vxs-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text-row);
+  font: var(--vxs-type-row);
+  text-align: left;
+  text-decoration: none;
+  cursor: default;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    color var(--vxs-dur-select) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-density="compact"] {
+  min-height: 26px;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-density="comfortable"] {
+  min-height: 32px;
+  font: var(--vxs-type-row-comfortable);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-lines="2"] {
+  align-items: flex-start;
+  min-height: 44px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-lines="2"][data-density="compact"] {
+  min-height: 40px;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-lines="2"][data-density="comfortable"] {
+  min-height: 50px;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-lines="2"] [data-slot="glyph"] {
+  margin-top: 1px;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"] [data-slot="body"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"] [data-slot="label"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Session titles fade over their last 20 px instead of an ellipsis. */
+html[data-shell="signature"] [data-component="vxs-row"][data-fade] [data-slot="label"] {
+  text-overflow: clip;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"] [data-slot="line2"] {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-line2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-component="vxs-row"] [data-slot="meta"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in), var(--vxs-dur-select);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"]:active,
+html[data-shell="signature"] [data-component="vxs-row"][data-open],
+html[data-shell="signature"] [data-component="vxs-row"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+
+/* Text colour for rows that need you, are unread or failed (colour only, never weight). */
+html[data-shell="signature"] [data-component="vxs-row"][data-emphasis] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-selected],
+html[data-shell="signature"] [data-component="vxs-row"][aria-current="page"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-selected] [data-slot="meta"],
+html[data-shell="signature"] [data-component="vxs-row"][aria-current="page"] [data-slot="meta"] {
+  color: var(--vxs-text-2);
+}
+
+/* The window lost focus: the selected pill dims. */
+html[data-shell="signature"] [data-component="vxs-row"][data-selected][data-inactive],
+html[data-shell="signature"] [data-component="vxs-row"][aria-current="page"][data-inactive] {
+  background: var(--vxs-row-selected-inactive);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"][data-selected]:hover,
+html[data-shell="signature"] [data-component="vxs-row"][aria-current="page"]:hover {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-component="vxs-row"]:disabled,
+html[data-shell="signature"] [data-component="vxs-row"][data-disabled] {
+  color: var(--vxs-text-disabled);
+  pointer-events: none;
+}

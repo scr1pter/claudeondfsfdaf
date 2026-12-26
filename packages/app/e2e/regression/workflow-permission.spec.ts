@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test"
+import { readPermission } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
+import { signature } from "../utils/app"
 import { composer, posts, rootID, setup, toast, userMessage } from "../utils/multiagent"
 
 // Workflow approval (5.G.3, 5.I.4, I15): the permission dock shows the plan and every ceiling; an ask after outside
@@ -77,6 +79,7 @@ test("the workflow permission dock shows the plan and every ceiling", async ({ p
     (request) =>
       request.method() === "POST" && new URL(request.url()).pathname === `/session/${rootID}/permissions/per_workflow`,
   )
+  await readPermission(page)
   await prompt.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
 })
@@ -144,7 +147,9 @@ test("/workflow opens the saved workflow's form, shows the plan from validate, t
   })
   const view = dialog.locator('[data-component="workflow-plan"]')
   await expect(view).toContainText("Review the parser")
-  await expect(view.locator('[data-slot="workflow-plan-ceilings"]')).toContainText("Up to 12 agents · 4 at once")
+  await expect(view.locator('[data-slot="workflow-plan-ceilings"]')).toContainText(
+    (await signature(page)) ? "Up to 12 agents, 4 at once" : "Up to 12 agents · 4 at once",
+  )
   expect(posts(app.capture.workflow, `/experimental/session/${rootID}/workflow`)).toHaveLength(0)
 
   await dialog.getByRole("button", { name: "Run", exact: true }).click()

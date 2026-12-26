@@ -1,0 +1,206 @@
+/* Settings › Hands (U39A): what the shared parts (settings.css) do not draw. Sizes are Settings-More's. */
+html[data-shell="signature"] [data-vxs-hands] [data-component="vxs-button"][data-kind="ghost"][data-size="24"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="granted"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="granted"] > svg {
+  display: block;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="diamond"] {
+  flex: none;
+  width: 6.67px;
+  height: 6.67px;
+  margin: 0 1.67px;
+  border-radius: 1.25px;
+  background: var(--vxs-needs);
+  transform: rotate(45deg);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="managed"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="chord"] {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  vertical-align: middle;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="recorder"] {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: 28px;
+  box-sizing: border-box;
+  margin: 8px 0 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-active-border);
+  border-radius: 7px;
+  background: var(--vxs-active-fill);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+}
+
+/* The accent border shows that it listens; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-hands] [data-part="recorder"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="error"] {
+  display: block;
+  margin: 6px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="empty"],
+html[data-shell="signature"] [data-vxs-hands] [data-part="deleted"] {
+  margin: 0;
+  padding: 12px 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="deleted"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="group"] + [data-part="group"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="group"] > h3 {
+  margin: 0 0 8px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-vxs-settings="card-row"][data-height="40"] {
+  padding: 7px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="results"] [data-vxs-settings="card-row"] {
+  padding: 6px 8px 6px 14px;
+}
+
+/* The ban and check marks are 14 px in a 14 px box. */
+html[data-shell="signature"]
+  [data-vxs-hands]
+  :is([data-blocked="builtin"], [data-blocked="default"])
+  [data-part="glyph"] {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="aside"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="below"] {
+  padding: 10px 0 0;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="search"] {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-component="vxs-text-field"].vxs-hands-search {
+  flex: 1;
+  max-width: 320px;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] .vxs-hands-search [data-slot="leading"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-hands] .vxs-hands-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="results"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="delete"] {
+  padding: 12px 0;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="confirm"] {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="question"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="answer"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-hands] [data-part="buttons"] {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The Windows mouse and keyboard check is the shared component; only its box follows this page. */
+html[data-shell="signature"] [data-vxs-hands] [data-component="computer-input-setup"] {
+  margin: 12px 0;
+  border-color: var(--vxs-hairline);
+  border-radius: 10px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+/* A narrow page puts the long controls under their words. */
+@container vxs-settings-page (max-width: 439px) {
+  html[data-shell="signature"]
+    [data-vxs-hands]
+    [data-vxs-settings="row"]:has([data-vxs-settings="segmented"], [data-vxs-settings="status"]) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  html[data-shell="signature"] [data-vxs-hands] [data-vxs-settings="card-row"] {
+    flex-wrap: wrap;
+  }
+
+  html[data-shell="signature"] [data-vxs-hands] [data-blocked="builtin"] [data-part="aside"] {
+    flex: 1 0 100%;
+    margin-left: 26px;
+  }
+}

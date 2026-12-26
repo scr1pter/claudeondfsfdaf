@@ -1,0 +1,26 @@
+/* A page or pane that failed (part-boundary.tsx): one sentence and its buttons, in the middle of its own place. */
+html[data-shell="signature"] [data-vxs-part-error] {
+  height: 100%;
+  min-height: 160px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 44px 24px 24px;
+  text-align: center;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part-error] p {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part-error] [data-part="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}

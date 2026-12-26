@@ -230,9 +230,8 @@ export function originLabel(origin: MemoryDocument["origin"]) {
 
 /** What a document's visibility means for who may use it. */
 export function visibilityLabel(visibility: MemoryDocument["visibility"]) {
-  if (visibility === "repository")
-    return "Part of this repository, so it is used like the repository's own files, also with guests."
-  return "Private: kept from invited guests and from models that may train on prompts."
+  if (visibility === "repository") return "Part of this repository, so it is used like the repository's own files."
+  return "Private: kept from models that may train on prompts."
 }
 
 export function warningLabel(warning: DocumentWarning, document?: Pick<MemoryDocument, "unread">) {
@@ -660,7 +659,7 @@ export function pageList(pages: readonly number[]) {
 }
 
 export const REPOSITORY_DOCS =
-  "Vector reads this repository's READMEs, docs folder, decision records and API specs, in repositories you trust. Turning it off forgets what it read of them. Unlike documents you add, these are not private: they are shared like the repository's memory, with invited guests and with models that may train on prompts."
+  "Vector reads this repository's READMEs, docs folder, decision records and API specs, in repositories you trust. Turning it off forgets what it read of them. Unlike documents you add, these are not private: they are shared like the repository's memory, also with models that may train on prompts."
 
 export const KEEP_ORIGINALS =
   "Keep a copy of each file you add on this computer, so Vector can read it again with a better reader. The copy is the file as you added it, secrets included; turning this off deletes the copies."
@@ -670,8 +669,7 @@ export const DROP = {
   idle: "Drop documents here, or add them from your computer",
   over: "Drop to add",
   formats: "PDF, Word, PowerPoint, Excel, Markdown, HTML, OpenAPI, JSON, YAML, CSV and text, up to 64 MB each",
-  private:
-    "Documents you add are read on this computer and stay private: kept from invited guests and from models that may train on prompts.",
+  private: "Documents you add are read on this computer and stay private: kept from models that may train on prompts.",
 }
 
 export function bytes(size: number) {
@@ -730,7 +728,8 @@ export const DISTILL =
 export function distillEstimateLabel(estimate: MemoryDistillEstimate) {
   if (estimate.refused) return estimate.refused.message
   if (estimate.costKind === "codium") return `Runs on ${estimate.model ?? "the model"} (Codium).`
-  if (estimate.input === undefined || estimate.output === undefined) return `Runs on ${estimate.model ?? "the model"}. The usage estimate is unavailable. ${distillCostLabel(estimate)}`
+  if (estimate.input === undefined || estimate.output === undefined)
+    return `Runs on ${estimate.model ?? "the model"}. The usage estimate is unavailable. ${distillCostLabel(estimate)}`
   return `Vector would send ${count(estimate.sections, "section")} (about ${tokens(estimate.input)} tokens) to ${estimate.model ?? "the model"}, with up to ${tokens(estimate.output)} tokens back. ${distillCostLabel(estimate)}`
 }
 
@@ -991,6 +990,12 @@ export function modelHeadline(status: MemoryModelStatus | undefined) {
     return `The model cannot be used on this computer: ${status.error ?? "it failed its check"}. Until then Vector searches by keywords and code links.`
   if (status.state === "ready") return "Searching documents by meaning, keywords and code links, all on this computer."
   return `Searching by keywords and code links. Download the ${megabytes(option?.bytes ?? 0)} model to search by meaning.`
+}
+
+/** Why the last download gave no model, kept by the engine until the next one starts. A failed check is the headline's. */
+export function modelProblem(status: Pick<MemoryModelStatus, "state" | "error"> | undefined) {
+  if (!status?.error || status.state === "failed" || modelBusy(status)) return undefined
+  return `${status.error.replace(/\.$/, "")}. Nothing was installed. You can try the download again.`
 }
 
 /** What a download is, said before it starts. */

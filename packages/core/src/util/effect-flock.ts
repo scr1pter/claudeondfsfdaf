@@ -1,8 +1,7 @@
 import path from "path"
-import os from "os"
 import { randomUUID } from "crypto"
-import { Clock, Context, Effect, Function, Layer, Option, Schedule, Schema, Semaphore } from "effect"
-import type { FileSystem, Scope } from "effect"
+import { Clock, Context, Effect, Function, Layer, Schedule, Schema, Semaphore } from "effect"
+import type { Scope } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { FSUtil } from "../fs-util"
 import { Global } from "../global"
@@ -66,24 +65,15 @@ export namespace EffectFlock {
     Schedule.while((meta) => meta.elapsed < LockFs.TRANSIENT_WINDOW_MS),
   )
 
-  const retryTransient = <A, R>(effect: Effect.Effect<A, PlatformError, R>) =>
+  const retryTransient = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.retry({ while: LockFs.isTransient, schedule: transientSchedule }))
 
   // ---------------------------------------------------------------------------
   // Lock metadata schema
   // ---------------------------------------------------------------------------
 
-  const LockMetaJson = Schema.fromJsonString(
-    Schema.Struct({
-      token: Schema.String,
-      pid: Schema.Number,
-      hostname: Schema.String,
-      createdAt: Schema.String,
-    }),
-  )
-
-  const decodeMeta = Schema.decodeUnknownSync(LockMetaJson)
-  const encodeMeta = Schema.encodeSync(LockMetaJson)
+  // Written by LockFs.owner.
+  const decodeMeta = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ token: Schema.String })))
 
   // ---------------------------------------------------------------------------
   // Service
@@ -102,12 +92,6 @@ export namespace EffectFlock {
   // ---------------------------------------------------------------------------
   // Layer
   // ---------------------------------------------------------------------------
-
-  function wall() {
-    return performance.timeOrigin + performance.now()
-  }
-
-  const mtimeMs = (info: FileSystem.File.Info) => Option.getOrElse(info.mtime, () => new Date(0)).getTime()
 
   // Fibers of this process queue here for a lock file before they try it, so a fiber waiting on another fiber of the
   // same process takes the lock as soon as it is released, instead of finding it held and polling with the backoff
@@ -151,14 +135,12 @@ export namespace EffectFlock {
       const global = yield* Global.Service
       const fs = yield* FSUtil.Service
       const lockRoot = path.join(global.state, "locks")
-      const hostname = os.hostname()
       const ensuredDirs = new Set<string>()
 
       // -- helpers (close over fs) --
 
-      const safeStat = (file: string) =>
-        fs.stat(file).pipe(
-          Effect.catchIf(isPathGone, () => Effect.void),
+      const inspect = (target: string) =>
+        retryTransient(Effect.tryPromise({ try: () => LockFs.inspect(target), catch: (cause) => cause })).pipe(
           Effect.orDie,
         )
 
@@ -182,18 +164,20 @@ export namespace EffectFlock {
           Effect.catchIf(LockFs.isExists, () => Effect.succeed(false)),
         )
 
-      /** Atomic mkdir of the lock dir — dies on errors other than "already exists" (above). */
-      const atomicMkdir = (dir: string) => exclusiveMkdir(dir).pipe(Effect.orDie)
-
-      /** Write with exclusive create — compromised error, naming the lock dir and the failure, if it fails. */
-      const exclusiveWrite = (filePath: string, content: string, lockDir: string, name: string) =>
-        fs.writeFileString(filePath, content, { flag: "wx" }).pipe(
+      /**
+       * Write with exclusive create — compromised error, naming the lock dir and the failure, if it fails, which takes
+       * the lock dir away unless another process has made it its own meanwhile.
+       */
+      const exclusiveWrite = (lockDir: string, name: string, content: string, token: string) =>
+        fs.writeFileString(path.join(lockDir, name), content, { flag: "wx" }).pipe(
           Effect.catch((cause) =>
             Effect.gen(function* () {
-              const removal = yield* removeDir(lockDir).pipe(
-                Effect.as(undefined),
-                Effect.catch((error) => Effect.succeed({ error })),
-              )
+              const removal = (yield* Effect.promise(() => LockFs.heldByOther(lockDir, token)))
+                ? undefined
+                : yield* removeDir(lockDir).pipe(
+                    Effect.as(undefined),
+                    Effect.catch((error) => Effect.succeed({ error })),
+                  )
               return yield* new LockCompromisedError({
                 path: lockDir,
                 detail: LockFs.writeFailed(name, cause, removal),
@@ -203,77 +187,105 @@ export namespace EffectFlock {
           ),
         )
 
-      const cleanStaleBreaker = Effect.fnUntraced(function* (breakerPath: string) {
-        const bs = yield* safeStat(breakerPath)
-        if (bs && wall() - mtimeMs(bs) > STALE_MS) yield* removeDir(breakerPath).pipe(Effect.orDie)
-        return false
-      })
-
       const ensureDir = Effect.fnUntraced(function* (dir: string) {
         if (ensuredDirs.has(dir)) return
         yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orDie)
         ensuredDirs.add(dir)
       })
 
-      const isStale = Effect.fnUntraced(function* (lockDir: string, heartbeatPath: string, metaPath: string) {
-        const now = wall()
-
-        const hb = yield* safeStat(heartbeatPath)
-        if (hb) return now - mtimeMs(hb) > STALE_MS
-
-        const meta = yield* safeStat(metaPath)
-        if (meta) return now - mtimeMs(meta) > STALE_MS
-
-        const dir = yield* safeStat(lockDir)
-        if (!dir) return false
-
-        return now - mtimeMs(dir) > STALE_MS
-      })
-
       // -- single lock attempt --
 
-      type Handle = { token: string; metaPath: string; heartbeatPath: string; lockDir: string }
+      type Handle = {
+        token: string
+        metaPath: string
+        heartbeatPath: string
+        lockDir: string
+        discard: Effect.Effect<void>
+      }
 
+      // The same steps as tryAcquireLockDir in flock.ts.
       const tryAcquireLockDir = (lockDir: string, key: string) =>
         Effect.gen(function* () {
           const token = randomUUID()
-          const metaPath = path.join(lockDir, "meta.json")
-          const heartbeatPath = path.join(lockDir, "heartbeat")
+          const owner = LockFs.owner(token)
+          const prepared = LockFs.prepared(lockDir, token)
 
-          // Atomic mkdir — the POSIX lock primitive
-          const created = yield* atomicMkdir(lockDir)
+          // The folder with this attempt's owner in it, made once, when a lock turns out to be free.
+          const prepare = yield* Effect.cached(
+            Effect.gen(function* () {
+              yield* fs.makeDirectory(prepared, { mode: 0o700 })
+              yield* fs.writeFileString(path.join(prepared, "heartbeat"), "", { flag: "wx" })
+              yield* fs.writeFileString(path.join(prepared, "meta.json"), owner, { flag: "wx" })
+            }),
+          )
 
-          if (!created) {
-            if (!(yield* isStale(lockDir, heartbeatPath, metaPath))) return yield* new NotAcquired()
+          // Best effort: the folder holds nothing by itself, and a later owner of the lock sweeps what is left of it.
+          const discard = removeDir(prepared).pipe(Effect.ignore)
 
-            // Stale — race for breaker ownership
-            const breakerPath = lockDir + ".breaker"
-
-            const claimed = yield* exclusiveMkdir(breakerPath).pipe(
-              Effect.flatMap((created) => (created ? Effect.succeed(true) : cleanStaleBreaker(breakerPath))),
-              Effect.catchIf(LockFs.isGone, () => Effect.succeed(false)),
-              Effect.orDie,
+          // Makes the lock dir (or breaker) with its owner in it, and returns the folder the owner is in, or nothing
+          // when the lock exists already. Anything in the way of the link, a file system without links above all,
+          // leaves it to the two steps after it, which report their own errors.
+          const create = Effect.fnUntraced(function* (target: string) {
+            const linked = yield* prepare.pipe(
+              Effect.andThen(Effect.tryPromise(() => LockFs.link(prepared, target))),
+              Effect.catch(() => Effect.undefined),
             )
+            if (linked !== undefined) return linked ? prepared : undefined
+            if (!(yield* exclusiveMkdir(target).pipe(Effect.orDie))) return undefined
+            yield* exclusiveWrite(target, "heartbeat", "", token)
+            yield* exclusiveWrite(target, "meta.json", owner, token)
+            return target
+          })
 
-            if (!claimed) return yield* new NotAcquired()
+          // Makes the target ours, taking it from an owner that is gone. Only the holder of the target's breaker may
+          // delete a target that is not its own, and only one it finds abandoned while it holds the breaker. Where it
+          // finds none, the lock was taken over and given back meanwhile, and anyone may be making the next one, so it
+          // deletes nothing and has to make its own like everyone else. A breaker is taken the same way, so one left by
+          // a process that ended in here is no obstacle either.
+          const take = (target: string): Effect.Effect<string | undefined, LockCompromisedError> =>
+            Effect.gen(function* () {
+              const seen = yield* inspect(target)
+              if (!seen) return yield* create(target)
+              if (!LockFs.abandoned(seen, STALE_MS)) return undefined
 
-            // We own the breaker — double-check staleness, nuke, recreate
-            const recreated = yield* Effect.gen(function* () {
-              if (!(yield* isStale(lockDir, heartbeatPath, metaPath))) return false
-              yield* removeDir(lockDir).pipe(Effect.orDie)
-              return yield* atomicMkdir(lockDir)
-            }).pipe(Effect.ensuring(removeDir(breakerPath).pipe(Effect.orDie)))
+              const breaker = target + ".breaker"
+              if (!(yield* take(breaker))) return undefined
 
-            if (!recreated) return yield* new NotAcquired()
-          }
+              return yield* Effect.gen(function* () {
+                const current = yield* inspect(target)
+                if (current && !LockFs.abandoned(current, STALE_MS)) return undefined
+                if (current) {
+                  const left = yield* retryTransient(
+                    Effect.tryPromise({
+                      try: () => LockFs.claim(target, current, token, STALE_MS),
+                      catch: (cause) => cause,
+                    }),
+                  ).pipe(Effect.orDie)
+                  if (!left) return undefined
+                  yield* removeDir(left).pipe(Effect.orDie)
+                }
+                const folder = yield* create(target)
+                if (folder && target === lockDir) yield* Effect.promise(() => LockFs.sweep(lockDir, STALE_MS))
+                return folder
+              }).pipe(
+                // Tolerant on purpose: by now the target may be ours. Failing would leave it to every contender to wait
+                // out a lock nobody uses. A breaker left behind is taken like any other, and that reports one it cannot
+                // delete.
+                Effect.ensuring(removeDir(breaker).pipe(Effect.ignore)),
+              )
+            })
 
-          // We own the lock dir — write heartbeat + meta with exclusive create
-          yield* exclusiveWrite(heartbeatPath, "", lockDir, "heartbeat")
+          const folder = yield* take(lockDir).pipe(Effect.onError(() => discard))
+          if (folder !== prepared) yield* discard
+          if (!folder) return yield* new NotAcquired()
 
-          const metaJson = encodeMeta({ token, pid: process.pid, hostname, createdAt: new Date().toISOString() })
-          yield* exclusiveWrite(metaPath, metaJson, lockDir, "meta.json")
-
-          return { token, metaPath, heartbeatPath, lockDir } satisfies Handle
+          return {
+            token,
+            metaPath: path.join(lockDir, "meta.json"),
+            heartbeatPath: path.join(folder, "heartbeat"),
+            lockDir,
+            discard,
+          } satisfies Handle
         }).pipe(
           Effect.withSpan("EffectFlock.tryAcquire", {
             attributes: { key },
@@ -314,6 +326,7 @@ export namespace EffectFlock {
               Effect.die(new ReleaseError({ detail: LockFs.notRemoved(handle.lockDir, cause), cause })),
             ),
           )
+          yield* handle.discard
         })
 
       // -- build service --

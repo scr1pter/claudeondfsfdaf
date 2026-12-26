@@ -1,0 +1,909 @@
+/*
+ * An installed agent's session (AgentDashboard view=agent and view=opening). The header, the chips, the composer box,
+ * the menus and the buttons are the shell's own; this sheet lays them out and draws the conversation.
+ */
+
+/*
+ * The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel higher than the
+ * board does. The universal rule has no specificity.
+ */
+html[data-shell="signature"] [data-vxs-agent],
+html[data-shell="signature"] [data-vxs-agent] * {
+  text-rendering: auto;
+}
+
+/* ---- The frame of the session ---- */
+
+html[data-shell="signature"] [data-vxs-agent="session"] {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+/* Background tasks is the row's last column. */
+html[data-shell="signature"] [data-vxs-agent="session"] > [data-slot="body"] {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="files"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] h1[data-vxs-part="header-title"] {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-vxs-part="header-title-group"] > [data-slot="tag"] {
+  flex: none;
+  box-sizing: border-box;
+  height: 16px;
+  margin-left: 2px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"]
+  [data-vxs-agent="session"]
+  [data-vxs-part="header-status"][data-status="failed"]
+  [data-vxs-part="header-status-dot"] {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"]
+  [data-vxs-agent="session"]
+  [data-vxs-part="header-status"][data-status="stopped"]
+  [data-vxs-part="header-status-dot"] {
+  background: var(--vxs-dot-neutral);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="stage"] {
+  container: vxs-agent-stage / inline-size;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="chat"] {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="conversation"] {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-agent] [data-slot="space"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="scroll-area"] {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="scroller"] {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 0 32px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 24px);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="latest"] {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 12px;
+  background: var(--vxs-raised);
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="latest"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="terminal"] {
+  flex: 0 0 40%;
+  min-height: 160px;
+  border-top: 1px solid var(--vxs-hairline);
+  background: var(--vxs-terminal);
+}
+
+/* ---- The conversation ---- */
+
+html[data-shell="signature"] [data-vxs-agent="column"] {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 8px 0 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font: 400 14.5px/22px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] > [data-slot="log"] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] p {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-agent-turn] {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-agent-turn="user"] {
+  align-self: flex-end;
+  max-width: 80%;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="bubble"] {
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--vxs-row-hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The time and Copy hang under a message and show on hover or focus, so they take no room of their own. */
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="meta"] {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 120ms;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-agent-turn="user"] > [data-slot="meta"] {
+  left: auto;
+  right: 0;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-agent-turn]:hover [data-slot="meta"],
+html[data-shell="signature"] [data-vxs-agent="column"] [data-agent-turn]:has(:focus-visible) [data-slot="meta"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-component="text-part"] {
+  position: relative;
+  margin: 0;
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="working"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 14.5px/20px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="working"] > svg {
+  flex: none;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="working"] > span {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent] [data-slot="notice"],
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="notices"] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="alert"] {
+  padding: 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-del-text);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="empty"] {
+  padding: 48px 0;
+  text-align: center;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="column"] [data-slot="empty"] strong {
+  display: block;
+  margin-bottom: 4px;
+  font: 600 16px/24px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+/* ---- Edited files ---- */
+
+html[data-shell="signature"] [data-vxs-agent="edited"] {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] > header {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="title"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="counts"] {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] > header [data-slot="counts"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-added] {
+  color: var(--vxs-diff-add);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-removed] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="file"] {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 0 12px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="file"] > svg {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="path"] {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="path"] > span:last-child {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="file"] [data-component="vxs-button"]:not(:hover) {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="edited"] [data-slot="file"] [data-component="vxs-button"] {
+  font-weight: 400;
+}
+
+/* ---- Rows that open: Shell, tool calls, checks ---- */
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  list-style: none;
+  font: 400 14.5px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary::-webkit-details-marker {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary > svg {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary > [data-slot="title"] {
+  flex: none;
+  font-weight: 500;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary > [data-slot="command"] {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--vxs-font-mono);
+  font-size: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary > [data-slot="result"] {
+  flex: none;
+  font-size: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"][data-check="failed"] > summary > [data-slot="result"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > summary > [data-slot="arrow"] {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"][open] > summary > [data-slot="arrow"] {
+  transform: rotate(90deg);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="output"] {
+  position: relative;
+  margin: 4px 0 4px 24px;
+  padding: 8px 40px 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="output"] > span:first-child {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="output"] > [data-slot="copy"] {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="output"]:hover > [data-slot="copy"],
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="output"]:has(:focus-visible) > [data-slot="copy"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="steps"] {
+  margin: 4px 0 4px 24px;
+  padding: 0;
+  list-style: none;
+  font: 400 12px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="steps"] > li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="steps"] > li > span {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-dot-neutral);
+}
+
+html[data-shell="signature"]
+  [data-vxs-agent="row"]
+  > [data-slot="steps"]
+  > li
+  > :is([data-state="done"], [data-state="passed"]) {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="steps"] > li > [data-state="failed"] {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-agent="row"] > [data-slot="steps"] > li > [data-state="running"] {
+  background: var(--vxs-running);
+}
+
+/* ---- A failed check, with Try a fix ---- */
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] > [data-slot="head"] {
+  min-height: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] strong {
+  font-weight: 500;
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] code {
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] > pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 0 solid var(--vxs-hairline);
+  border-width: 1px 0;
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] > [data-slot="foot"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 6px 8px 12px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="failed-check"] > [data-slot="foot"] > p {
+  flex: 1;
+}
+
+/* ---- The message box ---- */
+
+html[data-shell="signature"] [data-vxs-agent="problem"] {
+  flex: none;
+  box-sizing: border-box;
+  width: calc(100% - 64px);
+  max-width: 720px;
+  max-height: 120px;
+  overflow: auto;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-del-text);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-slot="pane"] > [data-vxs-agent="problem"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="composer"] {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 784px;
+  margin: 0 auto;
+  padding: 0 32px 16px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="composer"] textarea[data-slot="editor"] {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 28px;
+  max-height: 200px;
+  margin: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  resize: none;
+  background: transparent;
+  font: 400 14.5px/22px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+  field-sizing: content;
+  scrollbar-width: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="composer"] textarea[data-slot="editor"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-agent="composer"] > [data-slot="notice"] {
+  padding-top: 8px;
+}
+
+/* This board's empty Send is a shade quieter than the chat's. In the base layer because docks.css is !important there. */
+@layer base {
+  /* The field's own box shows the focus. */
+  html[data-shell="signature"] [data-vxs-agent="custom-model"] [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+
+  /* The box shows the focus, so the field inside it draws no ring of its own. */
+  html[data-shell="signature"] [data-vxs-agent="composer"] textarea[data-slot="editor"]:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  html[data-shell="signature"] [data-vxs-agent="composer"] [data-component="vxs-send"]:disabled {
+    background: rgba(255, 255, 255, 0.06) !important;
+  }
+}
+
+/* ---- The pane beside the chat ---- */
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane"] {
+  box-sizing: border-box;
+  flex: 0 0 calc(100% - 481px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--vxs-hairline);
+  background: var(--vxs-main);
+}
+
+/* With no room for two columns the pane takes the stage; closing it brings the chat back. */
+@container vxs-agent-stage (max-width: 900px) {
+  html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane"] {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    border-left: 0;
+  }
+
+  html[data-shell="signature"] [data-slot="pane"] > [data-vxs-agent="problem"] {
+    display: block;
+    margin-top: 8px;
+  }
+
+  html[data-shell="signature"]
+    [data-slot="stage"][data-beside="changes"]
+    [data-slot="chat"]
+    [data-vxs-agent="problem"] {
+    display: none;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane-head"] {
+  flex: none;
+  box-sizing: border-box;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane-head"] > h2 {
+  margin: 0;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane-body"] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px 16px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Today's review draws its hunks 760 wide at least and clips them, so a narrow pane scrolls sideways instead. */
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="review"] {
+  min-width: 800px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane-foot"] {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane-foot"] > [data-slot="where"] {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="browser"] {
+  flex: 1;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="facts"] {
+  margin: 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="facts"] > div {
+  display: flex;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="facts"] dt {
+  flex: 0 0 72px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="facts"] dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="ownership"] {
+  margin: 8px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="lines"] {
+  margin-top: 16px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="lines"] > header {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="lines"] h3 {
+  margin: 0;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="lines"] > p {
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="lines"] > pre {
+  max-height: 420px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border-top: 1px solid var(--vxs-hairline);
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Before the session: the opening card ---- */
+
+html[data-shell="signature"] [data-vxs-agent="opening"],
+html[data-shell="signature"] [data-vxs-agent="loading"] {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0 24px;
+  background: var(--vxs-main);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="opening"] > [data-slot="card"] {
+  box-sizing: border-box;
+  width: 360px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 12px;
+  background: var(--vxs-card);
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-agent="opening"] [data-slot="tile"] {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-shell="signature"] [data-vxs-agent="opening"] h1 {
+  margin: 12px 0 0;
+  font: 600 16px/24px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-agent="opening"] p {
+  max-width: 100%;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-agent="opening"] [data-slot="actions"] {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* The model menu: the models scroll, and "Custom model ID…" stays in view under them. */
+html[data-shell="signature"] [data-vxs-agent="models"][data-vxs="menu"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] > [role="group"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] [data-slot="list"] {
+  min-height: 0;
+  /* Half a row shows that there are more. */
+  max-height: 294px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] [data-vxs="menu-heading"] {
+  flex: none;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] > :not([role="group"]) {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-agent="custom-model"] [data-slot="hint"] {
+  min-height: 16px;
+  margin: 8px 0 0;
+  font: 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="custom-model"] [data-slot="hint"][data-tone="error"] {
+  color: var(--vxs-failed);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-agent] .vxs-orbit {
+    animation: none !important;
+  }
+}

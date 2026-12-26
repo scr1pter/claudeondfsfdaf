@@ -1,7 +1,7 @@
 import { expect, newSession, openProject, restartEngine, test } from "../helpers"
+import { openVectorscope } from "../quality/support"
 import {
   changedProject,
-  openVectorscope,
   patchGlobalConfig,
   reviewerHits,
   reviewerReply,

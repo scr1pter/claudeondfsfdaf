@@ -247,6 +247,41 @@ describe("Instruction.resolve", () => {
       }).pipe(Effect.provide(layer))
     }),
   )
+
+  it.live("a read that may send nothing takes the text a prompt was already sent, or none", () =>
+    provideTmpdirInstance((dir) => {
+      const requests: string[] = []
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests.push(request.url)
+          return HttpClientResponse.fromWeb(request, new Response("Remote rules"))
+        }),
+      )
+      const layer = AppNodeBuilder.build(LayerNode.group([Instruction.node, Brain.node]), [
+        [
+          Config.node,
+          Layer.succeed(
+            Config.Service,
+            TestConfig.make({ get: () => Effect.succeed({ instructions: ["https://1.1.1.1/rules"] }) }),
+          ),
+        ],
+        [Global.node, Global.layerWith({ home: dir, config: dir })],
+        [RuntimeFlags.node, RuntimeFlags.layer({})],
+        [httpClient, Layer.succeed(HttpClient.HttpClient, client)],
+      ])
+
+      return Effect.gen(function* () {
+        const instruction = yield* Instruction.Service
+        expect(yield* instruction.system({ cached: true })).toEqual([])
+        expect(requests).toEqual([])
+        yield* instruction.system()
+        expect(yield* instruction.system({ cached: true })).toEqual([
+          "Instructions from: https://1.1.1.1/rules\nRemote rules",
+        ])
+        expect(requests).toEqual(["https://1.1.1.1/rules"])
+      }).pipe(Effect.provide(layer))
+    }),
+  )
 })
 
 describe("Instruction.system", () => {
@@ -279,6 +314,39 @@ describe("Instruction.system", () => {
         expect(rules[0]).toBe(`Instructions from: ${path.join(globalTmp, "AGENTS.md")}\n# Global Instructions`)
         expect(rules[1]).toBe(`Instructions from: ${path.join(projectTmp, "AGENTS.md")}\n# Project Instructions`)
       }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
+    }),
+  )
+
+  it.live("takes the files a pattern names by name, the nearest folder first", () =>
+    Effect.gen(function* () {
+      const names = ["f", "b", "h", "d", "a", "g", "c", "e"].map((name) => `${name}.md`)
+      const files = Object.fromEntries(names.map((name) => [`rules/${name}`, name]))
+      const home = yield* tmpWithFiles(files)
+      const repository = yield* tmpWithFiles({
+        ...files,
+        ...Object.fromEntries(names.map((name) => [`app/rules/${name}`, name])),
+      })
+      const layer = AppNodeBuilder.build(LayerNode.group([Instruction.node, Brain.node]), [
+        [
+          Config.node,
+          Layer.succeed(
+            Config.Service,
+            TestConfig.make({
+              get: () => Effect.succeed({ instructions: ["~/rules/*.md", "rules/*.md"] }),
+            }),
+          ),
+        ],
+        [Global.node, Global.layerWith({ home, config: home })],
+        [RuntimeFlags.node, RuntimeFlags.layer({})],
+      ])
+      yield* Effect.gen(function* () {
+        const instruction = yield* Instruction.Service
+        expect([...(yield* instruction.systemPaths())]).toEqual(
+          [home, path.join(repository, "app"), repository].flatMap((folder) =>
+            names.toSorted().map((name) => path.join(folder, "rules", name)),
+          ),
+        )
+      }).pipe(provideInstance(path.join(repository, "app")), Effect.provide(layer))
     }),
   )
 
@@ -377,6 +445,39 @@ describe("Instruction project links", () => {
   }
 })
 
+// A link that stays inside the project may still lead to a file an agent reads only after asking.
+describe("Instruction links to guarded files", () => {
+  it.live("never reads a guarded file of the project through an instruction file's name", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+          yield* writeFiles(dir, {
+            ".env": "GUARDED=env",
+            "certs/server.key": "GUARDED key",
+            "docs/rules.md": "# Shared rules",
+            "src/nested/file.ts": "const x = 1",
+          })
+          yield* fs.makeDirectory(path.join(dir, ".vector"), { recursive: true })
+          yield* fs.symlink(".env", path.join(dir, "AGENTS.md"))
+          yield* fs.symlink(path.join("docs", "rules.md"), path.join(dir, "CLAUDE.md"))
+          yield* fs.symlink(path.join("..", ".env"), path.join(dir, ".vector", "BRAIN.md"))
+          yield* fs.symlink(path.join("..", "certs", "server.key"), path.join(dir, "src", "AGENTS.md"))
+
+          const svc = yield* Instruction.Service
+          const rules = (yield* svc.system()).join("\n")
+          expect(rules).not.toContain("GUARDED")
+          expect(rules).toContain("# Shared rules")
+          expect((yield* svc.place()).sources).toEqual([])
+          expect(
+            yield* svc.resolve([], path.join(dir, "src", "nested", "file.ts"), MessageID.make("msg_message-link-2")),
+          ).toEqual([])
+        }).pipe(provideInstruction({ home: "/nowhere", config: "/nowhere/.config/vector" })),
+      { git: true },
+    ),
+  )
+})
+
 describe("Instruction.systemPaths global config", () => {
   it.live("uses Global.Service config AGENTS.md", () =>
     Effect.gen(function* () {
@@ -450,7 +551,7 @@ describe("Instruction.systemPaths global config", () => {
           // A scoped rule binds an edit, a write or a patch as much as a read, so every request carries it.
           const digest = yield* brain.digest(place, { personal: true, index: true })
           expect(digest.text).toContain("Keep handlers thin (applies to src/routes/**)")
-          yield* brain.propose(place, {
+          const lesson = yield* brain.propose(place, {
             kind: "lesson",
             text: "Route handlers validate input with the shared schema helpers.",
             scope: "repository",
@@ -459,9 +560,11 @@ describe("Instruction.systemPaths global config", () => {
           })
           const first = yield* svc.resolve([], path.join(dir, "src", "routes", "user.ts"), MessageID.make("msg_memory-1"))
           const attached = first.map((item) => item.content).join("\n")
-          expect(attached).toContain("shared schema helpers")
-          // The rule is already in the digest, so a read never repeats it.
-          expect(attached).not.toContain("Keep handlers thin")
+          // It names the lesson alone; each request says what it says (memory-tokens.test.ts). The rule is already in the
+          // digest, so a read never repeats it.
+          expect(attached.split("\n").slice(1)).toEqual([
+            `- [${lesson.type === "refused" ? "" : lesson.entry.id}] (repository memory)`,
+          ])
           // The same message reading the file again gets nothing more.
           expect(yield* svc.resolve([], path.join(dir, "src", "routes", "user.ts"), MessageID.make("msg_memory-1"))).toEqual(
             [],
@@ -514,7 +617,7 @@ describe("Instruction.systemPaths global config", () => {
           expect(owner.map((item) => item.content).join("\n")).toContain(
             "Vector's memory for src/billing/retry.ts (rules bind; the rest is advisory):\n",
           )
-          expect(owner.map((item) => item.content).join("\n")).toContain("back off with jitter")
+          expect(owner.map((item) => item.content).join("\n")).toMatch(/^- \[m\w+\] \(repository memory\)$/m)
         }),
     ),
   )

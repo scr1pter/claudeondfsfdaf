@@ -1,5 +1,5 @@
 import { sanitizeReply, secretLike, WITHHELD } from "@vectordevai/schema/everywhere-policy"
-import type { EverywhereJob } from "@vectordevai/schema/everywhere"
+import type { EverywhereJob, Outcome, Settle } from "@vectordevai/schema/everywhere"
 
 export type PostingCheck = (parts: readonly string[], sessions: readonly string[]) => Promise<{
   readonly status: "clean" | "changed" | "ask"
@@ -174,6 +174,31 @@ export async function checkedSummary(job: EverywhereJob, text: string, sessions:
     if (result.status === "ask" || !Array.isArray(result.parts)) return WITHHELD.posting
     return sanitizeReply(result.parts.join("\n"), { platform: job.platform, repository: job.repository.fullName, maxChars: job.reply.maxChars }).text
   } catch { return WITHHELD.posting }
+}
+
+const ZDR_OUTCOME: Record<Outcome, string> = {
+  changes: "Its changes are on the branch.",
+  "no-changes": "It made no changes.",
+  failed: "The job failed.",
+  refused: "The job was refused.",
+  "needs-approval": "It stopped at something only a person can approve.",
+  "over-budget": "It reached its limit.",
+  cancelled: "It was stopped.",
+  interrupted: "It was interrupted.",
+  held: "Its changes stay on that computer.",
+  expired: "It ran out of time.",
+}
+
+/**
+ * What a job under zero data retention answers with in place of its reply, which the service would store: the outcome,
+ * how many files changed and the pull request's link. Every word is fixed; none is the model's.
+ */
+export function zdrSummary(result: Pick<Settle, "outcome" | "files" | "prUrl">) {
+  return [
+    `Zero data retention keeps this job's reply on the computer that ran it. ${ZDR_OUTCOME[result.outcome]}`,
+    ...(result.files ? [`${result.files} ${result.files === 1 ? "file" : "files"} changed.`] : []),
+    ...(result.prUrl ? [`Pull request: ${result.prUrl}`] : []),
+  ].join(" ")
 }
 
 /**

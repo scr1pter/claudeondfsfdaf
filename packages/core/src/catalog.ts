@@ -11,6 +11,7 @@ import { EventV2 } from "./event"
 import { Policy } from "./policy"
 import { State } from "./state"
 import { Integration } from "./integration"
+import { ConfigProviderOptionsV1 } from "./v1/config/provider-options"
 import { FREE_ROUTER_ID, isFreeModelRef } from "@vectordevai/schema/free-model"
 
 export type ProviderRecord = {
@@ -44,6 +45,26 @@ export const PolicyActions = Schema.Literals(["provider.use"])
 
 // The headers a V1 config's options.apiKey becomes for OpenAI, Anthropic, Google and Azure.
 const KEY_HEADERS = new Set(["authorization", "x-api-key", "x-goog-api-key", "api-key"])
+
+/**
+ * Whether a provider or model carries a key itself, such as one its config or a plugin set: in the request body, an SDK
+ * setting or an auth header, the places v1/config/provider-options.ts puts a V1 config's options.apiKey.
+ */
+export function carriesKey(item: Pick<ProviderV2.Info, "api" | "request">) {
+  if (typeof item.request.body.apiKey === "string") return true
+  if (typeof item.api.settings?.apiKey === "string") return true
+  return Object.keys(item.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))
+}
+
+// A model with a package of its own sends the key in the settings as that package does, so it leaves out the header the
+// provider's package makes of it.
+function providerHeaders(provider: ProviderV2.Info, model: ModelV2.Info) {
+  const headers = provider.request.headers
+  if (provider.api.type !== "aisdk" || model.api.type !== "aisdk" || provider.api.package === model.api.package)
+    return headers
+  const key = ConfigProviderOptionsV1.get(provider.api.package).provider({ apiKey: provider.api.settings?.apiKey })
+  return Object.fromEntries(Object.entries(headers).filter(([name, value]) => key.headers?.[name] !== value))
+}
 
 export const Event = Catalog.Event
 
@@ -106,11 +127,7 @@ const layer = Layer.effect(
       const provider = record.provider
       if (provider.disabled) return false
       if (record.configured) return true
-      // A key the provider carries itself, such as one a plugin set: in the request body, an SDK setting or an auth
-      // header, the places v1/config/provider-options.ts puts a V1 config's options.apiKey.
-      if (typeof provider.request.body.apiKey === "string") return true
-      if (typeof provider.api.settings?.apiKey === "string") return true
-      if (Object.keys(provider.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))) return true
+      if (carriesKey(provider)) return true
       if (integration?.connections.length) return true
       return provider.integrationID === undefined && !integration
     }
@@ -125,7 +142,7 @@ const layer = Layer.effect(
               ? { ...model.api, settings: { ...provider.api.settings, ...model.api.settings } }
               : model.api
       const request = {
-        headers: { ...provider.request.headers, ...model.request.headers },
+        headers: { ...providerHeaders(provider, model), ...model.request.headers },
         body: { ...provider.request.body, ...model.request.body },
         variant: model.request.variant,
       }

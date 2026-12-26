@@ -330,6 +330,76 @@ describe("FSUtil", () => {
         expect(result).toContain(path.join(tmp, "root.md"))
       }),
     )
+
+    it(
+      "lists the files of a folder by name, the nearest folder first",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const child = path.join(tmp, "child")
+        yield* filesys.makeDirectory(child)
+        const names = ["f", "b", "h", "d", "a", "g", "c", "e"].map((name) => `${name}.md`)
+        yield* Effect.forEach([tmp, child], (folder) =>
+          Effect.forEach(names, (name) => filesys.writeFileString(path.join(folder, name), name)),
+        )
+
+        expect(yield* fs.globUp("*.md", child, tmp)).toEqual(
+          [child, tmp].flatMap((folder) => names.toSorted().map((name) => path.join(folder, name))),
+        )
+      }),
+    )
+
+    it(
+      "stops at the folder it is given, however that is written",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = path.resolve(yield* filesys.makeTempDirectoryScoped())
+        const repository = path.join(tmp, "repository")
+        const child = path.join(repository, "child")
+        yield* filesys.makeDirectory(child, { recursive: true })
+        yield* Effect.forEach([tmp, repository], (folder) =>
+          filesys.writeFileString(path.join(folder, "notes.md"), "notes"),
+        )
+        const inside = [path.join(repository, "notes.md")]
+        // As git prints a folder on Windows, with a slash at its end, and by a longer way.
+        for (const stop of [repository.replaceAll("\\", "/"), `${repository}/`, `${child}/..`]) {
+          expect(yield* fs.globUp("*.md", child, stop)).toEqual(inside)
+          expect(yield* fs.findUp("notes.md", child, stop)).toEqual(inside)
+          expect(yield* fs.up({ targets: ["notes.md"], start: child, stop })).toEqual(inside)
+        }
+      }),
+    )
+
+    it(
+      "leaves out what it is told to skip, and what lies behind it",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = path.resolve(yield* filesys.makeTempDirectoryScoped())
+        const child = path.join(tmp, "child")
+        for (const folder of ["child", "own", "other"]) {
+          yield* filesys.makeDirectory(path.join(tmp, folder))
+          yield* filesys.writeFileString(path.join(tmp, folder, "notes.md"), "notes")
+        }
+        yield* filesys.writeFileString(path.join(tmp, "notes.md"), "notes")
+        const own = path.join(tmp, "own", "notes.md")
+        const skip = (file: string) => FSUtil.contains(path.join(tmp, "other"), path.resolve(file))
+        for (const pattern of ["*/notes.md", "**/own/*.md", "{own,other}/notes.md", "o*/notes.md"])
+          expect({ pattern, found: yield* fs.globUp(pattern, tmp, tmp, skip) }).toMatchObject({
+            pattern,
+            found: pattern === "*/notes.md" ? [path.join(child, "notes.md"), own] : [own],
+          })
+        for (const pattern of ["other/notes.md", "other/*.md", "own/../other/*.md"])
+          expect({ pattern, found: yield* fs.globUp(pattern, tmp, tmp, skip) }).toEqual({ pattern, found: [] })
+        const nearest = (file: string) => file === path.join(child, "notes.md")
+        const above = [path.join(tmp, "notes.md")]
+        expect(yield* fs.findUp("notes.md", child, tmp, nearest)).toEqual(above)
+        expect(yield* fs.up({ targets: ["notes.md"], start: child, stop: tmp, skip: nearest })).toEqual(above)
+        expect(yield* fs.globUp("notes.md", child, tmp, nearest)).toEqual(above)
+      }),
+    )
   })
 
   describe("built-in passthrough", () => {
@@ -376,6 +446,42 @@ describe("FSUtil", () => {
       expect(FSUtil.contains("/a/b", "/a/c")).toBe(false)
       expect(FSUtil.contains("/a/b", "/a/bad")).toBe(false)
       if (process.platform === "win32") expect(FSUtil.contains("C:\\a", "D:\\b")).toBe(false)
+    })
+
+    test("relativePath is path.relative, asked once or again", () => {
+      const names = [
+        ...[
+          "/",
+          "/a",
+          "/a/",
+          "/a/b",
+          "/a/../b",
+          "/a//b",
+          "/A/b",
+          "",
+          ".",
+          "..",
+          "b",
+          "a/b",
+          "//srv/share/a",
+          "\\\\srv\\share",
+        ],
+        ...[
+          "C:",
+          "C:\\",
+          "C:\\a",
+          "c:\\A\\b",
+          "C:/a/b",
+          "C:a",
+          "D:\\a",
+          "\\a\\b",
+          process.cwd(),
+          path.join(process.cwd(), "a"),
+        ],
+      ]
+      for (const from of [...names, ...names])
+        for (const to of names)
+          expect({ from, to, is: FSUtil.relativePath(from, to) }).toEqual({ from, to, is: path.relative(from, to) })
     })
 
     test("within finds a path under every spelling of a root", async () => {

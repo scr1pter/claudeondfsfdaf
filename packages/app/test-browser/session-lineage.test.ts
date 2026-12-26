@@ -229,3 +229,15 @@ test("throws not found when the settled session is deleted", async () => {
     dispose()
   })
 })
+
+test("a route left without a session reads nothing instead of failing", () => {
+  createRoot((dispose) => {
+    // While the route is taken down its address no longer has a session, before anything was resolved.
+    const [id] = createSignal("")
+    const fixture = createFixture()
+    const [gone] = createSignal(undefined as unknown as string)
+    expect(createSessionLineage(id, () => fixture.lineage)()).toBeUndefined()
+    expect(createSessionLineage(gone, () => fixture.lineage)()).toBeUndefined()
+    dispose()
+  })
+})

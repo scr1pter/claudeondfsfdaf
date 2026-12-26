@@ -5,6 +5,7 @@ import type { Task } from "@vectordevai/schema/task"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { DirectorySync } from "@/context/sync"
 import { createServerSession } from "@/context/server-session"
+import { stopSignal } from "@/utils/stop-signal"
 import { createBackgroundTasks, type BackgroundTasksInput } from "@/features/background-tasks/background-tasks"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 
@@ -264,6 +265,7 @@ async function open(
   return {
     tasks: root.tasks,
     dispose: root.dispose,
+    apply: store.apply,
     reconnect: () => setReconnects((value) => value + 1),
     agent: () => root.tasks.cards()[0]?.agents[0],
   }
@@ -332,6 +334,24 @@ describe("Background tasks after the event stream dropped", () => {
     page.dispose()
   })
 
+  // Its page is still open for a moment then, on a busy computer for longer than a refresh waits.
+  test("a deleted conversation is not asked about again", async () => {
+    const fake = engine()
+    const page = await open(fake, [ROOT])
+    await until(() => fake.boards.length > 0)
+    await pause(200)
+    const asked = fake.boards.length
+    const info = session(ROOT, 1_200)
+    page.apply({ type: "session.updated", properties: { sessionID: ROOT, info } })
+    page.apply({ type: "session.deleted", properties: { sessionID: ROOT, info } })
+    await pause(250)
+    expect(fake.boards.length).toBe(asked)
+
+    page.apply({ type: "session.created", properties: { sessionID: ROOT, info } })
+    await until(() => fake.boards.length > asked)
+    page.dispose()
+  })
+
   test("a reconnect reloads what the stream missed and settles the card", async () => {
     const fake = engine()
     const page = await open(fake, [ROOT, CHILD])
@@ -386,6 +406,7 @@ describe("Stop", () => {
     const fake = engine()
     const task: Task.Info = {
       id: "workspace:one",
+      sessionID: "ses_desktop",
       parentSessionID: ROOT,
       source: "external",
       title: "Desktop worker",
@@ -420,7 +441,18 @@ describe("Stop", () => {
       },
     }
     const page = await open(fake, [ROOT, CHILD], { desktop })
-    await until(() => page.tasks.cards().some((card) => card.agents.some((agent) => agent.task?.id === task.id)))
+    const listed = () =>
+      page.tasks
+        .cards()
+        .flatMap((card) => card.agents)
+        .find((agent) => agent.task?.id === task.id)
+    await until(() => !!listed())
+    // One stopped by itself ends what waits to go out in its own chat as well.
+    const waits = stopSignal("ses_desktop")
+    await page.tasks.stopAgent(listed()!)
+    expect(state.stops).toBe(1)
+    expect(waits.aborted).toBe(true)
+    state.stops = 0
     state.failed = true
     page.reconnect()
     await until(() => Boolean(page.tasks.error()?.includes("Desktop task updates unavailable")))
@@ -517,6 +549,33 @@ describe("Background commands", () => {
     } finally {
       page.dispose()
     }
+  })
+
+  test("stay the same rows across a refresh, so a focused button in one keeps the keyboard", async () => {
+    const fake = engine()
+    const shell = {
+      id: "shl_dev",
+      title: "bun run dev",
+      command: "bun run dev",
+      status: "running" as const,
+      startedAt: 1_000,
+      outputBytes: 0,
+    }
+    fake.state.shells = [shell]
+    const page = await open(fake, [ROOT], {
+      capabilities: () => ({ ...NO_CAPABILITIES, backgroundSubagents: true, backgroundShells: true }),
+    })
+    await until(() => page.tasks.shells().length === 1)
+    const row = page.tasks.shells()[0]!
+    fake.state.shells = [
+      { ...shell, id: "shl_new" },
+      { ...shell, outputBytes: 48 },
+    ]
+    page.reconnect()
+    await until(() => page.tasks.shells().length === 2)
+    expect(page.tasks.shells()[1]).toBe(row)
+    expect(row.outputBytes).toBe(48)
+    page.dispose()
   })
 
   // The flags can answer after the board's first load (a cold start, a restored tab), and an idle conversation with

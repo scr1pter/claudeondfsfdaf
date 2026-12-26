@@ -98,6 +98,14 @@ describe("cloud CLI commands in the shell", () => {
       "unbuffer vercel --prod",
       "setsid vercel --prod",
       "find . -maxdepth 0 -exec vercel --prod ;",
+      "env - vercel --prod",
+      "env -i -- A=1 vercel --prod",
+      "timeout --kill 9 60 vercel --prod",
+      "flock --wait 5 deploy.lock vercel --prod",
+      "taskset 0x3 vercel --prod",
+      "taskset -c 0,1 vercel --prod",
+      "chrt -f 10 vercel --prod",
+      "xargs --max-lines vercel --prod",
     ]) {
       expect({ command, request: ask(command) }).toMatchObject({
         command,
@@ -130,6 +138,49 @@ describe("cloud CLI commands in the shell", () => {
     }
   })
 
+  test("names the folders that env and sudo change to before what they start", () => {
+    for (const [command, folders] of [
+      ["env -C src sh -c ls", ["src"]],
+      ["env -Csrc ls", ["src"]],
+      ["env -iC src A=1 ls", ["src"]],
+      ["env --chdir=src ls", ["src"]],
+      ["env --chdir src ls", ["src"]],
+      ["env -C a -C b ls", ["b"]],
+      ["sudo -nD src env '-C' lib ls", ["src", "lib"]],
+      ["timeout 5 env -C src ls", ["src"]],
+      // Behind the name of the command it is an option of that.
+      ["env git -C src log", []],
+      ["sudo -u bob make -C src", []],
+      ["sudo -C 5 ls", []],
+      ["unshare -r --wd src sh -c ls", ["src"]],
+      ["unshare -rw src sh -c ls", ["src"]],
+      ["unshare --wd=src sudo -D lib ls", ["src", "lib"]],
+      ["unshare -R src ls", []],
+      ["nsenter -t 1 --wd=src ls", ["src"]],
+      ["nsenter -t 1 --wd ls", []],
+      ["git -C src log", []],
+    ] as const)
+      expect({ command, folders: CloudCli.moved(command.split(" ")) }).toEqual({ command, folders: [...folders] })
+  })
+
+  test("tells the words that the line for a shell is given", () => {
+    for (const [words, given] of [
+      [
+        ["sh", "-c", "'cat $1'", "_", '"$X"'],
+        ["_", '"$X"'],
+      ],
+      [["sudo", "-u", "bob", "bash", "-euc", "ls", "a"], ["a"]],
+      [
+        ["find", ".", "-exec", "sh", "-c", "ls", "_", "{}", "\\;", "-print"],
+        ["_", "{}"],
+      ],
+      [["xargs", "-n1", "sh", "-c", "ls"], []],
+      [["bash", "a.sh", "b"], []],
+      [["grep", "-c", "sh", "a.txt"], []],
+    ] as const)
+      expect({ words, given: CloudCli.given(words) }).toEqual({ words, given: [...given] })
+  })
+
   test("hands a command line run from a string back to the shell to check", () => {
     const cases: Array<[string[], string]> = [
       [["eval", "vercel", "--prod"], "vercel --prod"],
@@ -140,6 +191,10 @@ describe("cloud CLI commands in the shell", () => {
       [["bash", "-euo", "pipefail", "-c", "'supabase db push'"], "supabase db push"],
       [["zsh", "-c", "'vercel --prod'", "zsh"], "vercel --prod"],
       [["env", "-S", "'vercel --prod'"], "vercel --prod"],
+      [["env", "-i", "-S'vercel --prod'"], "vercel --prod"],
+      [["env", "-S", "'A=1 vercel --prod'"], "env A=1 vercel --prod"],
+      [["env", "-S", "'-i vercel --prod'"], "env -i vercel --prod"],
+      [["flock", "deploy.lock", "-c", "'vercel --prod'"], "vercel --prod"],
       [["npx", "-c", "'vercel --prod'"], "vercel --prod"],
       [["npm", "exec", "-c", "'vercel --prod'"], "vercel --prod"],
       [["pnpm", "-c", "exec", "'vercel --prod'"], "vercel --prod"],

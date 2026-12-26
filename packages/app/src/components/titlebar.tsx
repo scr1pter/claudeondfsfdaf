@@ -14,14 +14,17 @@ import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
-import { applyPath, backPath, forwardPath } from "./titlebar-history"
+import { useSignature } from "@/signature/flag"
+import { leavesNoSettings, parsePlacePath } from "@/signature/registry/places"
+import { stepped } from "@/signature/sidebar/top/history"
+import { applyPath, backPath, followPath, forwardPath } from "./titlebar-history"
 import { desktopWindowCommands } from "./titlebar-window-commands"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/components/titlebar-session-events"
 import { useGlobal } from "@/context/global"
 import { ServerConnection, useServer } from "@/context/server"
-import { useTabs } from "@/context/tabs"
+import { tabHref, useTabs } from "@/context/tabs"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { NativeWindowChrome } from "./native-window-chrome"
 import "./titlebar.css"
@@ -58,6 +61,8 @@ export function Titlebar() {
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const signature = useSignature()
+  const tabs = useTabs()
   const theme = useTheme()
   const server = useServer()
   const navigate = useNavigate()
@@ -101,9 +106,10 @@ export function Titlebar() {
 
   createEffect(() => {
     const current = path()
+    const drafts = signature() ? tabs.drafts() : undefined
 
     untrack(() => {
-      const next = applyPath(history, current)
+      const next = signature() ? followPath(history, current, drafts, tabs.sentTo) : applyPath(history, current)
       if (next === history) return
       setHistory(next)
     })
@@ -118,14 +124,16 @@ export function Titlebar() {
     const next = backPath(history)
     if (!next) return
     setHistory(next.state)
-    navigate(next.to)
+    if (signature()) stepped("back")
+    navigate(next.to, { replace: signature() && leavesNoSettings(location.pathname) })
   }
 
   const forward = () => {
     const next = forwardPath(history)
     if (!next) return
     setHistory(next.state)
-    navigate(next.to)
+    if (signature()) stepped("forward")
+    navigate(next.to, { replace: signature() && leavesNoSettings(location.pathname) })
   }
 
   command.register(() => [
@@ -220,10 +228,11 @@ export function Titlebar() {
       onDblClick={maximize}
     >
       <NativeWindowChrome
-        enabled={useV2Titlebar()}
+        enabled={useV2Titlebar() && !platform.surface}
         platform={platform.platform}
         os={platform.os}
         zoom={zoom()}
+        signature={signature()}
         onMouseDown={drag}
         onDblClick={maximize}
       />
@@ -238,9 +247,21 @@ export function Titlebar() {
             const tabsStoreActions = tabs
             const listedServer = (route: { server?: string }) =>
               global.servers.list().find((item) => ServerConnection.key(item) === (route.server ?? server.key))
+            const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+            // A place (Settings, Artifacts) covers the work the person came from and does not leave it: the session, or
+            // the draft and the session it becomes meanwhile.
+            const work = createMemo((covered: LayoutRoute | undefined): LayoutRoute => {
+              if (!onPlace() || !covered) return layout.route()
+              const sent = covered.type === "draft" && !tabs.drafts()?.includes(covered.draftID)
+              const href = sent ? tabs.sentTo(covered.draftID) : undefined
+              const became = href ? tabsStore.find((tab) => tab.type === "session" && tabHref(tab) === href) : undefined
+              return became?.type === "session"
+                ? { type: "session", server: became.server, sessionId: became.sessionId }
+                : covered
+            })
             const [session] = createResource(
               () => {
-                const route = layout.route()
+                const route = work()
                 if (route.type !== "session") return undefined
                 const conn = listedServer(route)
                 // A missing source keeps the last session, which the tab effect below would re-add under a server
@@ -305,21 +326,32 @@ export function Titlebar() {
               tabsStoreActions.removeSessions(detail)
             })
 
+            // While a session loads, `session()` is still the one before it, and it stays empty when the server does not
+            // answer; the sidebar's own list knows the directory then.
+            const sessionDirectory = (route: { server?: ServerConnection.Key; sessionId: string }) => {
+              const loaded = session()
+              if (!signature() || loaded?.id === route.sessionId) return loaded?.directory
+              const conn = listedServer(route)
+              return conn && global.ensureServerCtx(conn).sync.session.get(route.sessionId)?.directory
+            }
             const openNewTab = () => {
-              const route = layout.route()
-              const activeSession = session()
-              if (route.type === "session" && activeSession) {
-                tabs.newDraft({ server: route.server ?? server.key, directory: activeSession.directory }, "")
+              const route = work()
+              const directory = route.type === "session" ? sessionDirectory(route) : undefined
+              if (route.type === "session" && directory) {
+                tabs.newDraft({ server: route.server ?? server.key, directory }, "")
                 return
               }
 
-              const activeTab = currentTab()
+              const activeTab = matchRoute(route)
               if (activeTab?.type === "draft") {
                 tabs.newDraft({ server: activeTab.server, directory: activeTab.directory }, "")
                 return
               }
 
-              const current = layout.projects.list()[0]
+              // With nothing open under a place, the repository used last, as Home has it.
+              const last = signature() ? server.projects.last() : undefined
+              const projects = layout.projects.list()
+              const current = projects.find((project) => project.worktree === last) ?? projects[0]
               if (current) {
                 tabs.newDraft({ server: server.key, directory: current.worktree }, "")
                 return
@@ -329,7 +361,11 @@ export function Titlebar() {
                 const project = global.ensureServerCtx(conn).projects.list()[0]
                 return project ? [{ server: ServerConnection.key(conn), project }] : []
               })[0]
-              if (!fallback) return
+              if (!fallback) {
+                // No repository anywhere: the first run asks for one.
+                if (signature()) navigate("/")
+                return
+              }
 
               tabs.newDraft({ server: fallback.server, directory: fallback.project.worktree }, "")
             }
@@ -340,7 +376,8 @@ export function Titlebar() {
                 id: "home.toggle",
                 title: language.t("home.title"),
                 category: language.t("command.category.view"),
-                keybind: "mod+b",
+                // In the Signature shell ⌘B is the sidebar's: once that gets another key, it must not turn into "go Home".
+                keybind: signature() ? undefined : "mod+b",
                 hidden: true,
                 onSelect: toggleHome,
               },

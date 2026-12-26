@@ -2,6 +2,7 @@ import { Effect, Stream } from "effect"
 import { define } from "../internal"
 import { Credential } from "../../credential"
 import { Integration } from "../../integration"
+import { Location } from "../../location"
 import { EventV2 } from "../../event"
 import { digitalOceanOAuthConfiguration, ownedOAuthMatches } from "../../provider-policy"
 import { createDigitalOceanOAuth } from "../../oauth/digitalocean"
@@ -43,7 +44,7 @@ export const DigitalOceanPlugin = define({
       }),
     )
     const events = yield* EventV2.Service
-    yield* events.subscribe(Integration.Event.Updated).pipe(
+    yield* Integration.changes(events, yield* Location.Service).pipe(
       Stream.runForEach(() => ctx.catalog.reload()),
       Effect.forkScoped(),
     )

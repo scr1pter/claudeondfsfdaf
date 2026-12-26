@@ -548,7 +548,17 @@
       "patch": {
         "tags": ["global"],
         "operationId": "global.config.update",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "reset",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["compaction.max_context"]
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successfully updated global config",
@@ -610,6 +620,134 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.config.update({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/global/config/forget": {
+      "post": {
+        "tags": ["global"],
+        "operationId": "global.config.forget",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Whether the global config changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean",
+                  "description": "Whether the global config changed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConfigLocked | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConfigLocked"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Take permission rules out of the global Vector configuration again, such as the ones an import of sign-ins added. A rule that says something else by now stays.",
+        "summary": "Take back permission rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "permission": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/PermissionObjectConfig"
+                    }
+                  }
+                },
+                "required": ["permission"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.config.forget({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/global/zdr": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.zdr",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Whether zero data retention is on for this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalZdr"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
+        "summary": "Get whether zero data retention is on",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.zdr({\n  ...\n})"
           }
         ]
       }
@@ -1091,6 +1229,89 @@
         ]
       }
     },
+    "/artifact": {
+      "get": {
+        "tags": ["artifact"],
+        "operationId": "artifact.list",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artifacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "List the pages, documents, diagrams, reports and screenshots made in one session, or in the most recently updated sessions of this directory. Never carries file contents or images.",
+        "summary": "List artifacts",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.artifact.list({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/computer/protected-paths": {
       "get": {
         "tags": ["computer"],
@@ -1486,6 +1707,14 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "fingerprint",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -1527,7 +1756,7 @@
             }
           }
         },
-        "description": "Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
+        "description": "Approve the project's config and .vector content in the version `fingerprint` names, or without one as the folder last reported them, so Vector loads them once no work runs in the folder. If they are others by now, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
         "summary": "Trust project",
         "x-codeSamples": [
           {
@@ -5518,6 +5747,16 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -6037,6 +6276,214 @@
         ]
       }
     },
+    "/file/undo": {
+      "post": {
+        "tags": ["file"],
+        "operationId": "file.undo",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUndoResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "FileUndoError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FileUndoError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.",
+        "summary": "Undo a block of a change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "description": "The path the diff names: relative to the repository's root"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": ["git", "branch", "turn"]
+                  },
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^ses"
+                  },
+                  "messageID": {
+                    "type": "string",
+                    "pattern": "^msg"
+                  },
+                  "block": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "description": "First line of the block in the version the file is compared with"
+                      },
+                      "before": {
+                        "type": "string"
+                      },
+                      "after": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["line", "before", "after"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["file", "source", "block"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.file.undo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/file/undo/restore": {
+      "post": {
+        "tags": ["file"],
+        "operationId": "file.undoRestore",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block put back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUndoRestoreResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "FileUndoError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FileUndoError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.",
+        "summary": "Put an undone block back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id", "file"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.file.undoRestore({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/file/status": {
       "get": {
         "tags": ["file"],
@@ -6318,6 +6765,22 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "stats",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -6336,11 +6799,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6356,7 +6826,7 @@
             }
           }
         },
-        "description": "Retrieve changed files in the current working tree without patches.",
+        "description": "Retrieve changed files in the current working tree without patches. With stats=false the lines are not counted and every count is 0, which is much faster with many untracked files.",
         "summary": "Get VCS status",
         "x-codeSamples": [
           {
@@ -6422,11 +6892,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6486,11 +6963,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6872,6 +7356,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -6910,7 +7403,7 @@
             }
           }
         },
-        "description": "Get a list of all available commands in the Vector system.",
+        "description": "Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.",
         "summary": "List commands",
         "x-codeSamples": [
           {
@@ -7961,11 +8454,35 @@
               ]
             },
             "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
+            },
+            "required": false
+          },
+          {
+            "name": "kept",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
           "200": {
-            "description": "The network log in memory, oldest first",
+            "description": "The network log's latest requests, oldest first",
             "content": {
               "application/json": {
                 "schema": {
@@ -7973,7 +8490,7 @@
                   "items": {
                     "$ref": "#/components/schemas/EgressEvent"
                   },
-                  "description": "The network log in memory, oldest first"
+                  "description": "The network log's latest requests, oldest first"
                 }
               }
             }
@@ -7999,7 +8516,7 @@
             }
           }
         },
-        "description": "The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.",
+        "description": "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.",
         "summary": "List what Vector sent",
         "x-codeSamples": [
           {
@@ -8141,7 +8658,7 @@
             }
           }
         },
-        "description": "Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
+        "description": "While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
         "summary": "Summarize what Vector sent",
         "x-codeSamples": [
           {
@@ -8202,6 +8719,14 @@
                   "enum": ["true", "false"]
                 }
               ]
+            },
+            "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
             },
             "required": false
           },
@@ -8312,7 +8837,7 @@
             }
           }
         },
-        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.",
+        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.",
         "summary": "Add events to the network log",
         "requestBody": {
           "content": {
@@ -8872,6 +9397,94 @@
         ]
       }
     },
+    "/local/requirement": {
+      "get": {
+        "tags": ["local"],
+        "operationId": "local.requirement",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["agent", "subagent", "review", "judge", "research"]
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The context the role needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRequirement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "LocalError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocalError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.",
+        "summary": "Get the context a model needs",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.local.requirement({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/local/recommend": {
       "get": {
         "tags": ["local"],
@@ -9067,7 +9680,7 @@
             }
           }
         },
-        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system.",
+        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.",
         "summary": "Add MCP server",
         "requestBody": {
           "content": {
@@ -9093,6 +9706,10 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^ses"
                   }
                 },
                 "required": ["name", "config"],
@@ -9684,6 +10301,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -9737,7 +10363,7 @@
             }
           }
         },
-        "description": "Disconnect and remove a dynamically added Model Context Protocol (MCP) server.",
+        "description": "Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.",
         "summary": "Remove MCP server",
         "x-codeSamples": [
           {
@@ -15971,11 +16597,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "ProjectGitInitError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectGitInitError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -16714,6 +17347,10 @@
                     },
                     "required": ["rows", "cols"],
                     "additionalProperties": false
+                  },
+                  "dismissedFailure": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -16807,6 +17444,89 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.pty.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/pty/{ptyID}/failure": {
+      "get": {
+        "tags": ["pty"],
+        "operationId": "pty.failure",
+        "parameters": [
+          {
+            "name": "ptyID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^pty"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Failed command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyFailureOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PtyNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyNotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
+        "summary": "Get a terminal's failed command",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.pty.failure({\n  ...\n})"
           }
         ]
       }
@@ -19347,6 +20067,22 @@
             "required": false
           },
           {
+            "name": "archived",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
+          },
+          {
             "name": "start",
             "in": "query",
             "schema": {
@@ -20156,6 +20892,96 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.todo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/context": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.context",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the session's context is made of",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.",
+        "summary": "Get session context",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.context({\n  ...\n})"
           }
         ]
       }
@@ -21007,6 +21833,118 @@
         ]
       }
     },
+    "/session/{sessionID}/mode": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.mode",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session in its new mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session6"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again. Without a key, a session that has no mode and in which no agent has answered starts in manual, which the first window to set a mode takes over; any other session stays as it is.",
+        "summary": "Set the mode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": ["manual", "full"]
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 32,
+                    "maxLength": 256
+                  }
+                },
+                "required": ["mode"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.mode({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/session/{sessionID}/abort": {
       "post": {
         "tags": ["session"],
@@ -21349,7 +22287,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session6"
+                  "$ref": "#/components/schemas/Session7"
                 }
               }
             }
@@ -21458,6 +22396,14 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"]
+            },
+            "required": false
+          },
+          {
+            "name": "untilMessageID",
+            "in": "query",
+            "schema": {
+              "type": "string"
             },
             "required": false
           }
@@ -21605,6 +22551,183 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.shareFlush({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/share/automatic": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.shareAutomatic",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PublicSession.Automatic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSessionAutomatic"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "PublicSessionError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PublicSessionError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether this account agreed to share future sessions automatically",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.shareAutomatic({\n  ...\n})"
+          }
+        ]
+      },
+      "delete": {
+        "tags": ["session"],
+        "operationId": "session.shareAutomaticStop",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PublicSession.Automatic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSessionAutomatic"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "PublicSessionError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PublicSessionError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Copies that are public already stay until they are removed.",
+        "summary": "Take back the consent to share future sessions automatically",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.shareAutomaticStop({\n  ...\n})"
           }
         ]
       }
@@ -22048,6 +23171,9 @@
                   "codeReview": {
                     "type": "boolean"
                   },
+                  "plan": {
+                    "type": "boolean"
+                  },
                   "parts": {
                     "type": "array",
                     "items": {
@@ -22280,7 +23406,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session7"
+                  "$ref": "#/components/schemas/Session8"
                 }
               }
             }
@@ -22355,6 +23481,12 @@
                   "partID": {
                     "type": "string",
                     "pattern": "^prt"
+                  },
+                  "overwrite": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": ["messageID"],
@@ -22371,10 +23503,10 @@
         ]
       }
     },
-    "/session/{sessionID}/unrevert": {
-      "post": {
+    "/session/{sessionID}/revert/changed": {
+      "get": {
         "tags": ["session"],
-        "operationId": "session.unrevert",
+        "operationId": "session.revertChanged",
         "parameters": [
           {
             "name": "sessionID",
@@ -22400,15 +23532,24 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "messageID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^msg"
+            },
+            "required": false
           }
         ],
         "responses": {
           "200": {
-            "description": "Updated session",
+            "description": "Files that changed since the pending undo",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session8"
+                  "$ref": "#/components/schemas/SessionRevertChanged"
                 }
               }
             }
@@ -22468,8 +23609,133 @@
             }
           }
         },
-        "description": "Restore all previously reverted messages in a session.",
+        "description": "List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.",
+        "summary": "List files changed since an undo",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.revertChanged({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/unrevert": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.unrevert",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session9"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SessionBusyError | ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionBusyError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConflictError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.",
         "summary": "Restore reverted messages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "overwrite": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "x-codeSamples": [
           {
             "lang": "js",
@@ -25903,6 +27169,14 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"]
+            },
+            "required": false
+          },
+          {
+            "name": "untilMessageID",
+            "in": "query",
+            "schema": {
+              "type": "string"
             },
             "required": false
           }
@@ -30978,7 +32252,7 @@
             }
           }
         },
-        "description": "Update the title or viewport size of one PTY session.",
+        "description": "Update the title or viewport size of one PTY session, or dismiss its failed command.",
         "summary": "Update PTY session",
         "requestBody": {
           "content": {
@@ -31003,6 +32277,10 @@
                     },
                     "required": ["rows", "cols"],
                     "additionalProperties": false
+                  },
+                  "dismissedFailure": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -31103,6 +32381,113 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.v2.pty.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/api/pty/{ptyID}/failure": {
+      "get": {
+        "tags": ["pty"],
+        "operationId": "v2.pty.failure",
+        "parameters": [
+          {
+            "name": "ptyID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^pty"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string"
+                },
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/LocationInfo"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PtyFailureOutput"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PtyNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyNotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
+        "summary": "Get a terminal's failed command",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.v2.pty.failure({\n  ...\n})"
           }
         ]
       }
@@ -32965,6 +34350,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -34491,6 +35888,26 @@
         "required": ["kind", "sessionID"],
         "additionalProperties": false
       },
+      "PtyFailure": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "command", "cwd", "exitCode"],
+        "additionalProperties": false
+      },
       "Pty": {
         "type": "object",
         "properties": {
@@ -34527,6 +35944,9 @@
           },
           "owner": {
             "$ref": "#/components/schemas/PtyOwner"
+          },
+          "failure": {
+            "$ref": "#/components/schemas/PtyFailure"
           }
         },
         "required": ["id", "title", "command", "args", "cwd", "status", "pid"],
@@ -34617,6 +36037,19 @@
               "type": {
                 "type": "string",
                 "enum": ["busy"]
+              },
+              "waiting": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  }
+                },
+                "required": ["model"],
+                "additionalProperties": false
               }
             },
             "required": ["type"],
@@ -36684,6 +38117,9 @@
                       },
                       "delta": {
                         "type": "string"
+                      },
+                      "at": {
+                        "type": "number"
                       }
                     },
                     "required": ["sessionID", "messageID", "partID", "field", "delta"],
@@ -40335,6 +41771,9 @@
                   "type": "string"
                 }
               },
+              "browser_check": {
+                "type": "boolean"
+              },
               "continue_loop_on_deny": {
                 "type": "boolean"
               },
@@ -40982,6 +42421,9 @@
                   "type": "string"
                 }
               },
+              "browser_check": {
+                "type": "boolean"
+              },
               "continue_loop_on_deny": {
                 "type": "boolean"
               },
@@ -41026,6 +42468,16 @@
           }
         },
         "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "GlobalZdr": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["enabled"],
         "additionalProperties": false
       },
       "ConsoleState": {
@@ -41073,6 +42525,181 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "ArtifactKind": {
+        "type": "string",
+        "enum": ["page", "document", "diagram", "report", "screenshot"]
+      },
+      "ArtifactSource": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["file"]
+              },
+              "path": {
+                "type": "string"
+              },
+              "exists": {
+                "type": "boolean"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["type", "path"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["url"]
+              },
+              "url": {
+                "type": "string"
+              },
+              "shotPartID": {
+                "type": "string"
+              }
+            },
+            "required": ["type", "url", "shotPartID"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["part"]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["report"]
+              },
+              "runID": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["type", "runID", "version"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Artifact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ArtifactKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "sessionID": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          },
+          "partID": {
+            "type": "string"
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/ArtifactSource"
+          }
+        },
+        "required": ["id", "kind", "title", "sessionID", "messageID", "partID", "created", "updated", "source"],
+        "additionalProperties": false
+      },
+      "ArtifactSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["id", "title", "updated"],
+        "additionalProperties": false
+      },
+      "ArtifactList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Artifact"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactSession"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": ["items", "sessions", "more"],
+        "additionalProperties": false
+      },
+      "NotFoundError": {
+        "type": "object",
+        "required": ["name", "data"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["NotFoundError"]
+          },
+          "data": {
+            "type": "object",
+            "required": ["message"],
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "UnknownError1": {
         "type": "object",
         "properties": {
@@ -41110,6 +42737,12 @@
           },
           "revoked": {
             "type": "boolean"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "fingerprint": {
+            "type": "string"
           }
         },
         "required": ["workspace", "trusted", "ignored", "settings", "approvable"],
@@ -41456,6 +43089,12 @@
           "release_date": {
             "type": "string"
           },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "variants": {
             "type": "object",
             "additionalProperties": {
@@ -41588,6 +43227,12 @@
             "type": "boolean"
           },
           "zeroDataRetention": {
+            "type": "boolean"
+          },
+          "sessionContext": {
+            "type": "boolean"
+          },
+          "permissionMode": {
             "type": "boolean"
           }
         },
@@ -41928,6 +43573,18 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -42447,6 +44104,58 @@
         "required": ["path", "bytes"],
         "additionalProperties": false
       },
+      "FileUndoResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": ["block", "file-removed", "file-restored"]
+          }
+        },
+        "required": ["id", "file", "change"],
+        "additionalProperties": false
+      },
+      "FileUndoError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["FileUndoError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["busy", "changed", "unsupported", "read-only", "too-large", "expired", "failed"]
+              }
+            },
+            "required": ["message", "reason"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "FileUndoRestoreResult": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": ["file"],
+        "additionalProperties": false
+      },
       "File": {
         "type": "object",
         "properties": {
@@ -42523,6 +44232,27 @@
         "required": ["file", "additions", "deletions", "status"],
         "additionalProperties": false
       },
+      "VcsReadError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["VcsReadError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
       "VcsFileDiff": {
         "type": "object",
         "properties": {
@@ -42561,7 +44291,7 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["non-git", "not-clean"]
+                "enum": ["non-git", "not-clean", "refused"]
               }
             },
             "required": ["message", "reason"],
@@ -42579,6 +44309,12 @@
           },
           "sha": {
             "type": "string"
+          },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["committed"],
@@ -43493,6 +45229,10 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "EgressSetting": {
+        "type": "string",
+        "enum": ["local", "zdr"]
+      },
       "EgressClass": {
         "type": "string",
         "enum": ["this-computer", "your-network", "listed", "internet"]
@@ -43527,7 +45267,8 @@
           "private-destination",
           "web-port",
           "proxy-environment",
-          "window-rule"
+          "window-rule",
+          "zero-data-retention"
         ]
       },
       "EgressCarried": {
@@ -43547,6 +45288,33 @@
           }
         },
         "required": ["personal", "documents", "repository"],
+        "additionalProperties": false
+      },
+      "EgressZdrRule": {
+        "type": "string",
+        "enum": ["agreement", "this-computer", "refused", "web-allowed", "not-a-model-call", "unchecked", "unlabelled"]
+      },
+      "EgressZdr": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": ["allow", "block"]
+          },
+          "rule": {
+            "$ref": "#/components/schemas/EgressZdrRule"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refusal": {
+            "type": "string"
+          },
+          "agreement": {
+            "type": "string"
+          }
+        },
+        "required": ["decision", "rule", "reason"],
         "additionalProperties": false
       },
       "EgressEvent": {
@@ -43609,6 +45377,21 @@
           "resource": {
             "type": "string",
             "enum": ["page", "subresource"]
+          },
+          "zdr": {
+            "$ref": "#/components/schemas/EgressZdr"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EgressSetting"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
           }
         },
         "required": [
@@ -43991,6 +45774,31 @@
           }
         },
         "required": ["enabled", "result", "rows"],
+        "additionalProperties": false
+      },
+      "LocalRequirement": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "number"
+          },
+          "context": {
+            "type": "number"
+          },
+          "output": {
+            "type": "number"
+          },
+          "hosted": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "boolean"
+          }
+        },
+        "required": ["model", "tokens", "context", "output", "hosted", "tools"],
         "additionalProperties": false
       },
       "LocalSuggestion": {
@@ -47088,6 +48896,27 @@
         "required": ["id", "worktree", "time", "sandboxes"],
         "additionalProperties": false
       },
+      "ProjectGitInitError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ProjectGitInitError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
       "ProjectNotFoundError": {
         "type": "object",
         "properties": {
@@ -47120,6 +48949,32 @@
           }
         },
         "required": ["_tag", "ptyID", "message"],
+        "additionalProperties": false
+      },
+      "PtyFailureOutput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "command", "cwd", "exitCode", "output", "truncated"],
         "additionalProperties": false
       },
       "PtyForbiddenError": {
@@ -47707,6 +49562,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -47933,6 +49800,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -47944,24 +49823,152 @@
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
         "additionalProperties": false
       },
-      "NotFoundError": {
+      "SessionContextItem": {
         "type": "object",
-        "required": ["name", "data"],
         "properties": {
           "name": {
             "type": "string",
-            "enum": ["NotFoundError"]
+            "description": "An MCP server's name, a skill's name, or a rules file's path, relative to the project when it is inside it"
           },
-          "data": {
-            "type": "object",
-            "required": ["message"],
-            "properties": {
-              "message": {
-                "type": "string"
-              }
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tools": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["name", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContextGroup": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "system",
+              "rules",
+              "memory",
+              "skills",
+              "tools",
+              "mcp",
+              "unmeasured",
+              "summary",
+              "prompts",
+              "replies",
+              "results",
+              "files",
+              "notes",
+              "reply"
+            ]
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tools": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextItem"
             }
           }
-        }
+        },
+        "required": ["key", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContext": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["empty", "measured", "estimated"],
+            "description": "empty: no model has answered yet. measured: the parts add up to the tokens the provider reported for the last request and its reply. estimated: the history was compacted since, so the total is an estimate too."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tokens of the context in use"
+          },
+          "input": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tokens of the last request, cached ones included"
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compact": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reserved": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tokens of the window that auto-compact keeps free"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "last": {
+                "type": "number"
+              }
+            },
+            "required": ["auto", "reserved"],
+            "additionalProperties": false
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextGroup"
+            }
+          },
+          "last": {
+            "type": "object",
+            "properties": {
+              "messageID": {
+                "type": "string"
+              },
+              "providerID": {
+                "type": "string"
+              },
+              "modelID": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "time": {
+                "type": "number"
+              }
+            },
+            "required": ["messageID", "providerID", "modelID", "agent", "time"],
+            "additionalProperties": false
+          },
+          "codium": {
+            "type": "boolean",
+            "description": "Vector Codium answered it, whose usage is shown in percent only"
+          }
+        },
+        "required": ["state", "tokens", "input", "compact", "groups", "codium"],
+        "additionalProperties": false
       },
       "SessionBusyError": {
         "type": "object",
@@ -48194,6 +50201,18 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -48467,6 +50486,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -48693,6 +50724,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -48702,17 +50745,6 @@
           }
         },
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
-        "additionalProperties": false
-      },
-      "effect_HttpApiError_InternalServerError": {
-        "type": "object",
-        "properties": {
-          "_tag": {
-            "type": "string",
-            "enum": ["InternalServerError"]
-          }
-        },
-        "required": ["_tag"],
         "additionalProperties": false
       },
       "Session6": {
@@ -48930,6 +50962,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -48941,149 +50985,15 @@
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
         "additionalProperties": false
       },
-      "TextPartInput": {
+      "effect_HttpApiError_InternalServerError": {
         "type": "object",
         "properties": {
-          "id": {
+          "_tag": {
             "type": "string",
-            "pattern": "^prt"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["text"]
-          },
-          "text": {
-            "type": "string"
-          },
-          "synthetic": {
-            "type": "boolean"
-          },
-          "ignored": {
-            "type": "boolean"
-          },
-          "time": {
-            "type": "object",
-            "properties": {
-              "start": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "end": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "required": ["start"],
-            "additionalProperties": false
-          },
-          "metadata": {
-            "type": "object"
+            "enum": ["InternalServerError"]
           }
         },
-        "required": ["type", "text"],
-        "additionalProperties": false
-      },
-      "FilePartInput": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^prt"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["file"]
-          },
-          "mime": {
-            "type": "string"
-          },
-          "filename": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/components/schemas/FilePartSource"
-          }
-        },
-        "required": ["type", "mime", "url"],
-        "additionalProperties": false
-      },
-      "AgentPartInput": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^prt"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["agent"]
-          },
-          "name": {
-            "type": "string"
-          },
-          "source": {
-            "type": "object",
-            "properties": {
-              "value": {
-                "type": "string"
-              },
-              "start": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "end": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "required": ["value", "start", "end"],
-            "additionalProperties": false
-          }
-        },
-        "required": ["type", "name"],
-        "additionalProperties": false
-      },
-      "SubtaskPartInput": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^prt"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["subtask"]
-          },
-          "prompt": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "agent": {
-            "type": "string"
-          },
-          "model": {
-            "type": "object",
-            "properties": {
-              "providerID": {
-                "type": "string"
-              },
-              "modelID": {
-                "type": "string"
-              }
-            },
-            "required": ["providerID", "modelID"],
-            "additionalProperties": false
-          },
-          "command": {
-            "type": "string"
-          }
-        },
-        "required": ["type", "prompt", "description", "agent"],
+        "required": ["_tag"],
         "additionalProperties": false
       },
       "Session7": {
@@ -49301,6 +51211,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -49310,6 +51232,151 @@
           }
         },
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
+        "additionalProperties": false
+      },
+      "TextPartInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^prt"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["text"]
+          },
+          "text": {
+            "type": "string"
+          },
+          "synthetic": {
+            "type": "boolean"
+          },
+          "ignored": {
+            "type": "boolean"
+          },
+          "time": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["start"],
+            "additionalProperties": false
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": ["type", "text"],
+        "additionalProperties": false
+      },
+      "FilePartInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^prt"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["file"]
+          },
+          "mime": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FilePartSource"
+          }
+        },
+        "required": ["type", "mime", "url"],
+        "additionalProperties": false
+      },
+      "AgentPartInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^prt"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["agent"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["value", "start", "end"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["type", "name"],
+        "additionalProperties": false
+      },
+      "SubtaskPartInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^prt"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["subtask"]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "providerID": {
+                "type": "string"
+              },
+              "modelID": {
+                "type": "string"
+              }
+            },
+            "required": ["providerID", "modelID"],
+            "additionalProperties": false
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": ["type", "prompt", "description", "agent"],
         "additionalProperties": false
       },
       "Session8": {
@@ -49526,6 +51593,283 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
+              "diff": {
+                "type": "string"
+              }
+            },
+            "required": ["messageID"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
+        "additionalProperties": false
+      },
+      "SessionRevertChanged": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["file", "removed"],
+              "additionalProperties": false
+            }
+          },
+          "uncovered": {
+            "type": "boolean",
+            "description": "The undo changed files Vector keeps no copy of: ones the repository ignores, or ones too large for a snapshot"
+          }
+        },
+        "required": ["files", "uncovered"],
+        "additionalProperties": false
+      },
+      "Session9": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^ses"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "projectID": {
+            "type": "string"
+          },
+          "workspaceID": {
+            "type": "string",
+            "pattern": "^wrk"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "parentID": {
+            "type": "string",
+            "pattern": "^ses"
+          },
+          "internal": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "additions": {
+                "type": "number"
+              },
+              "deletions": {
+                "type": "number"
+              },
+              "files": {
+                "type": "number"
+              },
+              "diffs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SnapshotFileDiff"
+                }
+              }
+            },
+            "required": ["additions", "deletions", "files"],
+            "additionalProperties": false
+          },
+          "cost": {
+            "type": "number"
+          },
+          "unpricedSteps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "codiumSteps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokensOwnOnly": {
+            "type": "boolean"
+          },
+          "subagentTokensOwnOnly": {
+            "type": "boolean"
+          },
+          "subagentCost": {
+            "type": "number"
+          },
+          "subagentUnpricedSteps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "subagentCodiumSteps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "subagentTokens": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number"
+              },
+              "output": {
+                "type": "number"
+              },
+              "reasoning": {
+                "type": "number"
+              },
+              "cache": {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "type": "number"
+                  },
+                  "write": {
+                    "type": "number"
+                  }
+                },
+                "required": ["read", "write"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["input", "output", "reasoning", "cache"],
+            "additionalProperties": false
+          },
+          "tokens": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number"
+              },
+              "output": {
+                "type": "number"
+              },
+              "reasoning": {
+                "type": "number"
+              },
+              "cache": {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "type": "number"
+                  },
+                  "write": {
+                    "type": "number"
+                  }
+                },
+                "required": ["read", "write"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["input", "output", "reasoning", "cache"],
+            "additionalProperties": false
+          },
+          "share": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+          },
+          "title": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "providerID": {
+                "type": "string"
+              },
+              "variant": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "providerID"],
+            "additionalProperties": false
+          },
+          "version": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "time": {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "updated": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "compacting": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "archived": {
+                "type": "number"
+              }
+            },
+            "required": ["created", "updated"],
+            "additionalProperties": false
+          },
+          "permission": {
+            "$ref": "#/components/schemas/PermissionRuleset"
+          },
+          "revert": {
+            "type": "object",
+            "properties": {
+              "messageID": {
+                "type": "string",
+                "pattern": "^msg"
+              },
+              "partID": {
+                "type": "string",
+                "pattern": "^prt"
+              },
+              "snapshot": {
+                "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -49941,6 +52285,22 @@
             "items": {
               "$ref": "#/components/schemas/ZdrModel"
             }
+          },
+          "log": {
+            "type": "object",
+            "properties": {
+              "directory": {
+                "type": "string"
+              },
+              "retain_days": {
+                "type": "number"
+              },
+              "problem": {
+                "type": "string"
+              }
+            },
+            "required": ["directory", "retain_days"],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -49954,7 +52314,8 @@
           "unreadable",
           "legacy",
           "review",
-          "models"
+          "models",
+          "log"
         ],
         "additionalProperties": false
       },
@@ -52111,6 +54472,18 @@
           "snapshot": {
             "type": "string"
           },
+          "after": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uncovered": {
+            "type": "boolean"
+          },
           "diff": {
             "type": "string"
           },
@@ -52434,6 +54807,10 @@
           "secureInputHolder": {
             "type": "string",
             "maxLength": 256
+          },
+          "problem": {
+            "type": "string",
+            "enum": ["helper_restart", "input_check", "stop_shortcut", "turn_running"]
           },
           "ask": {
             "type": "object",
@@ -55560,6 +57937,9 @@
           "manualOnly": {
             "type": "boolean"
           },
+          "minPlan": {
+            "type": "string"
+          },
           "locked": {
             "type": "object",
             "properties": {
@@ -56834,6 +59214,9 @@
               "maxRounds": {
                 "type": "integer",
                 "exclusiveMinimum": 0
+              },
+              "model": {
+                "type": "string"
               }
             },
             "required": ["agent", "maxRounds"],
@@ -59273,6 +61656,10 @@
           },
           "includeScreenshots": {
             "type": "boolean"
+          },
+          "untilMessageID": {
+            "type": "string",
+            "maxLength": 512
           }
         },
         "required": ["consent", "expiresAt"],
@@ -59521,6 +61908,16 @@
           }
         },
         "required": ["version", "engine", "title", "messages"],
+        "additionalProperties": false
+      },
+      "PublicSessionAutomatic": {
+        "type": "object",
+        "properties": {
+          "agreed": {
+            "type": "boolean"
+          }
+        },
+        "required": ["agreed"],
         "additionalProperties": false
       },
       "WorkspaceEventConnectionStatus": {
@@ -63892,6 +66289,9 @@
               },
               "delta": {
                 "type": "string"
+              },
+              "at": {
+                "type": "number"
               }
             },
             "required": ["sessionID", "messageID", "partID", "field", "delta"],
@@ -68864,6 +71264,9 @@
               },
               "delta": {
                 "type": "string"
+              },
+              "at": {
+                "type": "number"
               }
             },
             "required": ["sessionID", "messageID", "partID", "field", "delta"],
@@ -70655,6 +73058,10 @@
     {
       "name": "event",
       "description": "Instance event stream route."
+    },
+    {
+      "name": "artifact",
+      "description": "What sessions made that a person can look at."
     },
     {
       "name": "computer"

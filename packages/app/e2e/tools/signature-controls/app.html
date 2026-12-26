@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  Test page for signature-controls.ts: the app. "Share" is missing, "Wrap lines" is dead, and the rest are traps.
+  What each control must be judged as is in signature-controls.spec.ts.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>App</title>
+    <style>
+      body { margin: 0; padding: 8px; font: 13px/18px sans-serif; }
+      button, input, .open { display: inline-block; height: 24px; margin: 2px; }
+      #list { height: 80px; width: 300px; overflow: auto; }
+      #list button { display: block; height: 30px; }
+      .lit { background: gold; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <button id="save">Save</button>
+      <button id="wrap">Wrap lines</button>
+      <button id="details" aria-expanded="false">Details</button>
+      <button disabled>Undo</button>
+      <button id="pin" aria-pressed="true">Pin</button>
+      <button id="send">Send</button>
+    </div>
+    <div>
+      <button id="log">Log only</button>
+      <button id="paint">Paint itself</button>
+      <button id="mouse">Mouse only</button>
+      <button id="untabbed" tabindex="-1">Not in the tab order</button>
+      <button id="late">Late answer</button>
+      <button id="beacon">Beacon only</button>
+      <button id="throws">Throws</button>
+    </div>
+    <div><div class="open" id="archive">Archive</div> <a href="#about">About</a> <a href="#nowhere">Nowhere</a></div>
+    <div role="tablist">
+      <button role="tab" id="files" aria-selected="true">Files</button><button role="tab" id="checks" aria-selected="false" tabindex="-1">Checks</button>
+    </div>
+    <div><input aria-label="Find" id="find" /></div>
+    <div id="list">
+      <button>Row 1</button><button>Row 2</button><button>Row 3</button><button>Row 4</button><button>Row 5</button><button id="row6">Row 6</button>
+    </div>
+    <div id="card">
+      <button aria-haspopup="menu" id="more" aria-expanded="false">More</button>
+    </div>
+    <p id="about">About this page</p>
+    <p id="out">Ready</p>
+    <p id="panel">Files panel</p>
+    <p id="clock">0</p>
+    <script>
+      const by = (id) => document.getElementById(id)
+      const say = (text) => () => (by("out").textContent = text)
+      // The page changes by itself all the time: that must not make a dead control look alive.
+      let ticks = 0
+      setInterval(() => (by("clock").textContent = String(++ticks)), 200)
+
+      by("save").onclick = say("Saved")
+      by("send").onclick = say("Sent")
+      by("details").onclick = () => by("details").setAttribute("aria-expanded", String(by("details").getAttribute("aria-expanded") !== "true"))
+      by("pin").onclick = () => by("pin").setAttribute("aria-pressed", String(by("pin").getAttribute("aria-pressed") !== "true"))
+      by("log").onclick = () => console.log("clicked")
+      for (const type of ["pointerenter", "click"]) by("paint").addEventListener(type, () => (by("paint").className = by("paint").className ? "" : "lit"))
+      by("mouse").onmousedown = say("Pressed")
+      by("untabbed").onclick = say("Reached")
+      by("late").onclick = () => setTimeout(say("Late"), 900)
+      by("beacon").onclick = () => navigator.sendBeacon("http://127.0.0.1:9/telemetry", "x")
+      by("throws").onclick = () => {
+        throw new Error("no such thing")
+      }
+      by("archive").addEventListener("click", say("Archived"))
+      const pick = (id) => () => {
+        for (const other of ["files", "checks"]) {
+          by(other).setAttribute("aria-selected", String(other === id))
+          by(other).tabIndex = other === id ? 0 : -1
+        }
+        by(id).focus()
+        by("panel").textContent = id === "files" ? "Files panel" : "Checks panel"
+      }
+      by("files").onclick = pick("files")
+      by("checks").onclick = pick("checks")
+      by("files").onkeydown = (event) => {
+        if (event.key === "ArrowRight") pick("checks")()
+      }
+      by("checks").onkeydown = (event) => {
+        if (event.key === "ArrowLeft") pick("files")()
+      }
+      by("find").oninput = () => (by("out").textContent = `Looking for ${by("find").value}`)
+      for (const row of document.querySelectorAll("#list button")) if (row.id !== "row6") row.onclick = say(row.textContent)
+
+      // A menu: a click anywhere else closes it, its items close it, and only two of the three do anything more.
+      const close = () => {
+        by("menu")?.remove()
+        by("more").setAttribute("aria-expanded", "false")
+      }
+      const open = () => {
+        const menu = document.createElement("div")
+        menu.id = "menu"
+        menu.setAttribute("role", "menu")
+        for (const [name, act] of [["Rename", say("Renaming")], ["Delete", undefined], ["Export", () => navigator.clipboard?.writeText("x")]]) {
+          const item = document.createElement("button")
+          item.setAttribute("role", "menuitem")
+          item.tabIndex = -1
+          item.textContent = name
+          item.onclick = () => {
+            close()
+            by("more").focus()
+            act?.()
+          }
+          menu.append(item)
+        }
+        menu.onkeydown = (event) => {
+          const items = [...menu.children]
+          const at = items.indexOf(document.activeElement)
+          if (event.key === "ArrowDown") items[(at + 1) % items.length].focus()
+          if (event.key === "ArrowUp") items[(at + items.length - 1) % items.length].focus()
+        }
+        by("card").append(menu)
+        by("more").setAttribute("aria-expanded", "true")
+        menu.firstChild.focus()
+      }
+      by("more").onclick = () => (by("menu") ? close() : open())
+      document.addEventListener("pointerdown", (event) => by("menu") && !by("card").contains(event.target) && close())
+      document.addEventListener("keydown", (event) => event.key === "Escape" && by("menu") && (close(), by("more").focus()))
+    </script>
+  </body>
+</html>

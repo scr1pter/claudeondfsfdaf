@@ -28,10 +28,6 @@ const cohere = FREE_MODEL_FALLBACKS[0]
 const keys = [
   "VECTOR_SERVER_USERNAME",
   "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
   "VECTOR_DISABLE_DEFAULT_PLUGINS",
   "VECTOR_CLI_TOKEN",
 ] as const
@@ -40,7 +36,7 @@ type Outbound = { url: string; model?: string; consent?: string; text: string }
 
 /**
  * The owner has accepted the training notice and is signed in to Vector, the cached catalog lists Cohere (no-training)
- * and Laguna (may-train), and an invited guest may work in the test directory. Model fetches are off in tests, so the
+ * and Laguna (may-train). Model fetches are off in tests, so the
  * engine serves that cached catalog. Every request that would leave this machine is refused here and recorded, so
  * nothing reaches vectordev.ai through the legacy route, and a test can say whether the engine tried to send to Laguna.
  */
@@ -87,10 +83,6 @@ async function serve(
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
     // The owner is signed in to Vector, so the engine lists the shared allowance's models.
     VECTOR_CLI_TOKEN: "vct_synthetic-owner.token",
@@ -123,7 +115,8 @@ async function serve(
     { preconnect: local.preconnect },
   )
   const owner = { authorization: ServerAuth.header({ username: "vector", password: "owner-secret" }) ?? "" }
-  const guest = { authorization: ServerAuth.header({ username: "guest", password: "guest-secret" }) ?? "" }
+  // Owner credentials with the mark of a guest, which only ever narrows what they may do.
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   const at = (route: string) => new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url)
   const harness: Harness = {
     owner,
@@ -174,7 +167,7 @@ const messages = async (h: Harness, session: string) =>
 const newSession = async (h: Harness, headers: Record<string, string>) =>
   ((await (await h.send("/session", headers, {})).json()) as { id: string }).id
 
-test("an invited guest is neither offered nor sent to a free model that may train, though the owner accepted", async () => {
+test("a request with the mark of a guest is not sent to a free model that may train, though the owner accepted", async () => {
   await serve(async (h) => {
     const listed = async (headers: Record<string, string>) => {
       const body = (await (await h.get("/provider", headers)).json()) as {
@@ -182,12 +175,9 @@ test("an invited guest is neither offered nor sent to a free model that may trai
       }
       return Object.keys(body.all.find((provider) => provider.id === "vector")?.models ?? {})
     }
-    // The owner is offered the model and has accepted; the guest is offered no-training models only and has no
-    // acceptance of its own.
+    // The owner is offered the model and has accepted.
     expect(await listed(h.owner)).toContain(laguna.id)
-    expect(await listed(h.guest)).toEqual([cohere.id])
     expect(await (await h.get("/provider/free-models/consent", h.owner)).json()).toEqual({ training: true })
-    expect(await (await h.get("/provider/free-models/consent", h.guest)).json()).toEqual({ training: false })
     expect((await h.send("/provider/free-models/consent", h.guest, { training: true })).status).toBe(403)
 
     // A guest's prompt naming the model is refused before anything is saved.
@@ -225,7 +215,7 @@ test("an invited guest is neither offered nor sent to a free model that may trai
   })
 }, 60_000)
 
-test("OpenRouter's free router is offered to the owner with the label, never to a guest, and asks to skip NVIDIA", async () => {
+test("OpenRouter's free router is offered to the owner with the label, takes no guest's prompt, and asks to skip NVIDIA", async () => {
   const router = {
     id: "openrouter/free",
     name: "Free Models Router",
@@ -242,7 +232,6 @@ test("OpenRouter's free router is offered to the owner with the label, never to 
         return body.all.find((provider) => provider.id === "vector")?.models ?? {}
       }
       expect((await vector(h.owner))[router.id]?.freeModel).toEqual({ source: "shared", dataPolicy: "may-train" })
-      expect(Object.keys(await vector(h.guest))).toEqual([cohere.id])
       // A guest's prompt naming it is refused before anything is saved.
       const guest = await newSession(h, h.guest)
       const refused = await h.send(`/session/${guest}/message`, h.guest, {

@@ -3,6 +3,7 @@ import * as http from "node:http"
 import { join } from "node:path"
 import { mkdirSync } from "node:fs"
 import { VECTOR_AGENT_RUNTIME_ENV } from "./agent-runtime"
+import { engineHomes } from "./config-path"
 import { trustCompanyCertificates } from "./local-certificates"
 import { PREFERENCE_MESSAGE, SESSION_MESSAGE, preferenceMessage, requestMessage } from "./everywhere-preference-bridge"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
@@ -117,25 +118,25 @@ async function stop() {
 
 function prepareSidecarEnv(command: StartCommand) {
   const configDir = join(command.userDataPath, "config", "vector")
-  const dataHome = join(command.userDataPath, "xdg-data")
-  const xdgConfigHome = join(command.userDataPath, "xdg-config")
-  const cacheHome = join(command.userDataPath, "xdg-cache")
-  const stateHome = join(command.userDataPath, "xdg-state")
-  for (const dir of [configDir, dataHome, xdgConfigHome, cacheHome, stateHome]) {
+  const folders = ["xdg-data", "xdg-config", "xdg-cache", "xdg-state"].map((name) => join(command.userDataPath, name))
+  for (const dir of [configDir, ...folders]) {
     mkdirSync(dir, { recursive: true })
   }
+  const homes = engineHomes(command.userDataPath)
   Object.assign(process.env, {
     ...command.environment,
     ...VECTOR_AGENT_RUNTIME_ENV,
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: command.password,
     VECTOR_AGENT_CONFIG_DIR: configDir,
+    // The engine never watches it for changes (core/src/filesystem/protected.ts).
+    VECTOR_APP_PROFILE_DIR: command.userDataPath,
 
     VECTOR_APP_NAMESPACE: "vector",
-    XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? dataHome,
-    XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? xdgConfigHome,
-    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? cacheHome,
-    XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? stateHome,
+    XDG_DATA_HOME: homes.data,
+    XDG_CONFIG_HOME: homes.config,
+    XDG_CACHE_HOME: homes.cache,
+    XDG_STATE_HOME: homes.state,
   })
 }
 

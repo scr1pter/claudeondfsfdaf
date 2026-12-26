@@ -169,6 +169,22 @@ describe("computer send gate: local readiness", () => {
     ).toMatchObject({ key: "computer.onboarding.windows.captureBlocked", kind: "setup" })
   })
 
+  test("a check for administrator that gave no answer says so and offers setup, unlike a real administrator", async () => {
+    const script = { prefs: { enabled: true, consentedAt: 1 }, state: { backend: "local-windows" as const } }
+    const engine = capable()
+    expect(
+      await ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({
+          ...script,
+          status: { available: false, reason: "helper_missing", problem: "elevation_unchecked" },
+        }).computer,
+        client: engine.client,
+      }),
+    ).toMatchObject({ key: "computer.availability.elevationUnchecked", kind: "setup" })
+    expect(engine.calls).toEqual([])
+  })
+
   test("what setup cannot fix gets its fixed sentence alone", async () => {
     const cases: [Computer.ComputerPlatform | undefined, ComputerSendGate.RefusalKey][] = [
       [undefined, "computer.availability.desktop"],
@@ -181,10 +197,6 @@ describe("computer send gate: local readiness", () => {
       [
         platform({ ...ready, status: { available: false, reason: "unsupported_os" } }).computer,
         "computer.availability.macos",
-      ],
-      [
-        platform({ ...ready, status: { available: false, reason: "helper_missing" } }).computer,
-        "computer.onboarding.helperFailed",
       ],
       [
         platform({
@@ -244,7 +256,7 @@ describe("computer send gate: local readiness", () => {
     }
     const script = { prefs: { enabled: true, consentedAt: 1 }, state: { backend: "local-windows" as const } }
     // The desktop's status has not caught up with what the probe found, so only the permission view reports it.
-    const cases: [FakeComputerScript, ComputerSendGate.RefusalKey, "setup" | "local"][] = [
+    const cases: [FakeComputerScript, ComputerSendGate.RefusalKey, "setup" | "shortcut" | "local"][] = [
       [
         { ...script, permissions: { ...windows, windows: { captureBlocked: false, elevated: true } } },
         "computer.availability.elevated",
@@ -255,13 +267,19 @@ describe("computer send gate: local readiness", () => {
         "computer.onboarding.windows.captureBlocked",
         "setup",
       ],
-      [{ ...script, permissions: { ...windows, helperStart: "failed" } }, "computer.onboarding.helperFailed", "local"],
-      [{ ...ready, permissions: { ...granted, helperStart: "failed" } }, "computer.onboarding.helperFailed", "local"],
+      [{ ...script, permissions: { ...windows, helperStart: "failed" } }, "computer.onboarding.helperFailed", "setup"],
+      [{ ...ready, permissions: { ...granted, helperStart: "failed" } }, "computer.onboarding.helperFailed", "setup"],
       // Never set up as well: the probe's sentence still comes first, as the same status reason's would.
       [
         { prefs: { enabled: false }, permissions: { ...granted, helperStart: "failed" } },
         "computer.onboarding.helperFailed",
-        "local",
+        "setup",
+      ],
+      [{ ...ready, permissions: { ...granted, stopShortcut: "taken" } }, "computer.stopShortcut.taken", "shortcut"],
+      [
+        { prefs: { enabled: false }, permissions: { ...granted, stopShortcut: "taken" } },
+        "computer.stopShortcut.taken",
+        "setup",
       ],
     ]
     for (const [setup, key, kind] of cases) {
@@ -273,10 +291,90 @@ describe("computer send gate: local readiness", () => {
     }
   })
 
+  test("a lost mouse and keyboard check asks for that check alone, unless Hands was never set up or is off", async () => {
+    const permissions: Computer.PermissionsView = {
+      ...granted,
+      rows: [],
+      windows: {
+        captureBlocked: false,
+        elevated: false,
+        inputSetup: { state: "unavailable", mouse: false, keyboard: false },
+      },
+    }
+    const check = (prefs: FakeComputerScript["prefs"]) =>
+      ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({ prefs, state: { backend: "local-windows" }, permissions }).computer,
+        client: capable().client,
+      })
+    const key = "computer.inputSetup.required"
+    expect(await check({ enabled: true, consentedAt: 1 })).toMatchObject({ key, kind: "input" })
+    expect(await check({ enabled: false, consentedAt: 1 })).toMatchObject({ key, kind: "setup" })
+    expect(await check({ enabled: true })).toMatchObject({ key, kind: "setup" })
+  })
+
+  test("a pick opens only the part to do again, in one read that asks for permissions only from someone set up", async () => {
+    const taken: Computer.PermissionsView = { ...granted, stopShortcut: "taken" }
+    const pick = async (script: FakeComputerScript) => {
+      const local = platform(script)
+      const readiness = await ComputerSendGate.readiness(local.computer, { permissions: "consented" })
+      expect(local.reads).toMatchObject({ prefs: 1, status: 1, state: 1, recheck: 0 })
+      return [readiness.ready, readiness.only, ComputerSendGate.needsSetup(readiness), local.reads.permissions]
+    }
+    const set = { enabled: true, consentedAt: 1 }
+    // The desktop's status says ready while another app has the Stop shortcut: only the permission view knows.
+    expect(await pick({ prefs: set, status: { available: true }, permissions: taken })).toEqual([
+      false,
+      "shortcut",
+      true,
+      1,
+    ])
+    expect(await pick({ prefs: set, permissions: granted })).toEqual([true, undefined, false, 1])
+    const denied = { ...granted, rows: [granted.rows[0], { ...granted.rows[1], status: "denied" as const }] }
+    const missing = { available: false, reason: "permissions" as const }
+    expect(await pick({ prefs: set, status: missing, permissions: denied })).toEqual([false, undefined, true, 1])
+    for (const prefs of [{ enabled: false }, { enabled: false, consentedAt: 1 }, { enabled: true }])
+      expect(await pick({ prefs, permissions: taken })).toEqual([false, undefined, true, 0])
+  })
+
+  test("a pick stops waiting for preferences or a permission check that never answers", async () => {
+    jest.useFakeTimers()
+    try {
+      const never = () => new Promise<never>(() => {})
+      for (const part of ["prefs", "permissions"] as const) {
+        const readiness = ComputerSendGate.readiness(
+          { ...platform().computer, [part]: never },
+          { permissions: "consented" },
+        )
+        for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+        jest.advanceTimersByTime(ComputerSendGate.LIMIT)
+        expect(await readiness).toEqual({ ready: false, blocked: "computer.onboarding.checkFailed" })
+      }
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test("a helper that is missing by status alone offers setup too, where it can be tried again", async () => {
+    expect(
+      await ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({ ...ready, status: { available: false, reason: "helper_missing" } }).computer,
+        client: capable().client,
+      }),
+    ).toMatchObject({ key: "computer.onboarding.helperFailed", kind: "setup" })
+  })
+
   test("only what onboarding can fix needs setup", () => {
     expect(ComputerSendGate.needsSetup({ ready: true })).toBe(false)
     expect(ComputerSendGate.needsSetup({ ready: false })).toBe(true)
-    for (const blocked of ["computer.onboarding.checkFailed", "computer.onboarding.windows.captureBlocked"] as const)
+    for (const blocked of [
+      "computer.availability.elevationUnchecked",
+      "computer.onboarding.checkFailed",
+      "computer.onboarding.windows.captureBlocked",
+      "computer.onboarding.helperFailed",
+      "computer.stopShortcut.taken",
+    ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(true)
     for (const blocked of [
       "computer.availability.company",
@@ -285,7 +383,6 @@ describe("computer send gate: local readiness", () => {
       "computer.availability.macos",
       "computer.availability.desktop",
       "computer.status.linux",
-      "computer.onboarding.helperFailed",
     ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(false)
   })
@@ -379,6 +476,26 @@ describe("computer send gate: destination engine", () => {
           client(async () => ({ data: { backgroundSubagents: false, computer: { available: false, reason } } })).client,
         ),
       ).toBe(key)
+  })
+
+  test("only what setup on this computer cannot change counts as beyond it", async () => {
+    const says = (computer?: Record<string, unknown>) =>
+      ComputerSendGate.beyondSetup(client(async () => ({ data: { backgroundSubagents: false, computer } })).client)
+    expect(await says({ available: true, protocol: Computer.PROTOCOL, reason: "permissions" })).toBeUndefined()
+    // The helper on this computer: the setup starts it again and says what is wrong with it.
+    for (const reason of ["helper_missing", "helper_incompatible", "responsible_missing", "blocked_by_os"])
+      expect(await says({ available: false, reason })).toBeUndefined()
+    expect(await says({ available: false, reason: "bridge_unavailable" })).toBeUndefined()
+    for (const response of [() => Promise.reject(new Error("offline")), async () => ({ error: { status: 500 } })])
+      expect(await ComputerSendGate.beyondSetup(client(response).client)).toBeUndefined()
+
+    expect(await says({ available: false, reason: "policy" })).toBe("computer.availability.company")
+    expect(await says({ available: false, reason: "offline" })).toBe("computer.availability.localNone")
+    expect(await says({ available: false, reason: "disabled" })).toBe("computer.availability.disabled")
+    for (const reason of ["no_desktop_bridge", "remote_unavailable"])
+      expect(await says({ available: false, reason })).toBe("computer.availability.engine")
+    expect(await says()).toBe("computer.availability.engine")
+    expect(await says({ available: true, protocol: Computer.PROTOCOL + 1 })).toBe("computer.availability.engine")
   })
 
   test("a ready platform still refuses a marked message for an engine without the capability", async () => {

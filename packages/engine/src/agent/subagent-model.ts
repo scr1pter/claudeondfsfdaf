@@ -9,6 +9,7 @@ import type { TaskSize } from "@vectordevai/core/task-size"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { SessionWorkflow } from "@/session/workflow"
+import { ZdrLog } from "@/zdr/log"
 import { RESEARCH, RESEARCH_JUDGE, RESEARCHER, type Info as AgentInfo } from "./agent"
 import { GENERAL_SUBAGENT, type SubagentEffort, type SubagentModelSource, type SubagentRecord } from "./subagent-kind"
 
@@ -65,6 +66,7 @@ export const FORK = "A fork runs on your model and effort so it can share your p
 const RESEARCH_AGENTS = new Set([RESEARCH, RESEARCHER, RESEARCH_JUDGE])
 const HIGH_VARIANTS = ["high", "xhigh", "max"]
 const RANK: Record<Level, number> = { off: 0, low: 1, medium: 2, high: 3 }
+const VARIANTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 const LISTED = 12
 
 /**
@@ -82,6 +84,17 @@ export function ceiling(p: { variant?: string; sized?: TaskSize.Effort }): Subag
 export function level(effort: SubagentEffort, model: Provider.Model | undefined): Level {
   if (effort !== "default") return effort
   return model ? ProviderTransform.defaultEffort(model) : "medium"
+}
+
+// The parent's variant on a child's model: the same one, else the nearest below it, else the lowest. Reasoning switched
+// off is not a level to fall to, and a model that thinks only when asked is below every level by itself.
+function nearest(variant: string, model: Provider.Model) {
+  if (model.variants?.[variant]) return variant
+  const top = VARIANTS.indexOf(variant)
+  if (top === -1) return undefined
+  const offered = VARIANTS.filter((item) => item !== "none" && model.variants?.[item])
+  const below = offered.findLast((item) => VARIANTS.indexOf(item) < top)
+  return below ?? (level("default", model) === "off" ? undefined : offered[0])
 }
 
 /** Whether a resumed child's cache is still warm: its last run ended within its model's cache lifetime. */
@@ -201,18 +214,15 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
           (slash > 0 ? providers[ProviderV2.ID.make(text.slice(0, slash))]?.models[text.slice(slash + 1)] : undefined))
     const candidate = found && providers[found.providerID]?.models[found.id]
     // A model zero data retention keeps off is not listed: say so, rather than that no such model exists.
-    const off =
-      !i.zdr || candidate || text === "small"
-        ? undefined
-        : yield* keptOff(
-            slash > 0 && !providers[parent.model.providerID]?.models[text]
-              ? {
-                  providerID: ProviderV2.ID.make(text.slice(0, slash)),
-                  modelID: ModelV2.ID.make(text.slice(slash + 1)),
-                }
-              : { providerID: parent.model.providerID, modelID: ModelV2.ID.make(text) },
-          )
-    if (off) return yield* refuse(`${text} is not offered while zero data retention is on`)
+    const asked =
+      slash > 0 && !providers[parent.model.providerID]?.models[text]
+        ? { providerID: ProviderV2.ID.make(text.slice(0, slash)), modelID: ModelV2.ID.make(text.slice(slash + 1)) }
+        : { providerID: parent.model.providerID, modelID: ModelV2.ID.make(text) }
+    const off = !i.zdr || candidate || text === "small" ? undefined : yield* keptOff(asked)
+    if (off) {
+      yield* ZdrLog.refusedModel(provider, asked)
+      return yield* refuse(`${text} is not offered while zero data retention is on`)
+    }
     if (!candidate)
       return yield* refuse(text === "small" ? "Your provider has no small model" : `Unknown model ${text}`)
     if (!candidate.capabilities.toolcall)
@@ -309,8 +319,8 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
   const explore = next.name === "explore" && !configured && !onSmall && inherit && HIGH_VARIANTS.includes(variant ?? "")
   const info = call?.model ?? (explore || ask.effort !== undefined ? yield* lookup(model) : undefined)
   const capped = explore ? ["medium", "low", "minimal"].find((item) => info?.variants?.[item]) : undefined
-  const base =
-    !inherit && !onSmall ? undefined : (configured ?? (onSmall ? undefined : explore ? capped : parent.variant))
+  const inherited = variant && call ? nearest(variant, call.model) : variant
+  const base = !inherit && !onSmall ? undefined : (configured ?? (onSmall ? undefined : explore ? capped : inherited))
   const pinned = !inherit ? next.variant : undefined
   const chosen = (effort: SubagentEffort | undefined, child: string | undefined): Choice => ({
     model,
@@ -331,7 +341,12 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     const parentModel = top === "default" ? yield* lookup(parent.model) : undefined
     const limit = top === "default" ? level("default", parentModel) : top
     const efforts = (["low", "medium", "high"] as const).filter((item) => info?.variants?.[item])
-    const fits = (effort: SubagentEffort) => RANK[level(effort, info)] <= RANK[limit]
+    // Naming the default is never too much where leaving effort out gives the child as much.
+    const usual = level("default", info)
+    const left = base && (!info || info.variants?.[base]) ? ProviderTransform.level(base) : usual
+    const fits = (effort: SubagentEffort) =>
+      (effort === "default" && left !== undefined && RANK[usual] <= RANK[left]) ||
+      RANK[level(effort, info)] <= RANK[limit]
     const offered = (["default", ...efforts] as SubagentEffort[]).filter(fits)
     const usable = offered.length > 0 ? `Use ${offered.join(", ")}, or leave effort out.` : "Leave effort out."
     if (ask.effort !== "default" && !efforts.includes(ask.effort))
@@ -354,6 +369,7 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     next.name !== "explore" &&
     source !== "learned" &&
     !base &&
+    !(call && variant) &&
     !next.variant &&
     !SessionWorkflow.sets(next.options)
   return chosen(passdown ? "high" : undefined, base)

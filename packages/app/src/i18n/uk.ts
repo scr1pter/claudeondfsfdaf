@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Рекомендовані",
   "command.category.view": "Вигляд",
@@ -296,6 +297,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Сюди можна прикріплювати лише зображення, PDF або текстові файли.",
   "prompt.toast.modelAgentRequired.title": "Виберіть агента та модель",
   "prompt.toast.modelAgentRequired.description": "Виберіть агента та модель перед надсиланням запиту.",
+  "prompt.zdr.waiting":
+    "Ще не надіслано. Vector перевіряє, що дозволяє режим без зберігання даних, і надішле ваше повідомлення, коли це стане відомо. Якщо ви зміните повідомлення раніше, надішліть його знову.",
+  "prompt.zdr.unknown.title": "Ваше повідомлення не надіслано",
+  "prompt.zdr.unknown.description":
+    "Vector не може визначити, чи ввімкнено режим без зберігання даних, тому повідомлення залишається тут. Надішліть його знову, щоб повторити перевірку.",
+  "prompt.zdr.dropped.description":
+    "Vector ще перевіряв його перед надсиланням. Воно залишилося в полі введення, де ви його написали, і його можна надіслати знову.",
   "prompt.toast.worktreeCreateFailed.title": "Не вдалося створити робоче дерево",
   "prompt.toast.sessionCreateFailed.title": "Не вдалося створити сесію",
   "prompt.toast.shellSendFailed.title": "Не вдалося надіслати команду термінала",
@@ -319,6 +327,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector відкрив сторінку входу у вашому браузері. Після підтвердження браузер перейде на сторінку, яка не завантажиться, бо рушій Vector працює на іншому комп'ютері. Скопіюйте повну адресу цієї сторінки з адресного рядка й вставте її сюди.",
   "mcp.signIn.field": "Адреса сторінки, яка не завантажилася",
+  "mcp.signIn.noBrowser":
+    "Vector не вдалося відкрити браузер. Відкрийте це посилання на цьому комп'ютері, щоб увійти: {{url}}",
+  "mcp.signIn.open": "Відкрити сторінку входу",
   "mcp.signIn.openAgain": "Відкрити сторінку входу знову",
   "mcp.signIn.finish": "Завершити вхід",
   "mcp.signIn.problem.invalid": "Це не вебадреса. Вставте повну адресу з адресного рядка браузера.",
@@ -453,10 +464,14 @@ export const dict = {
   "toast.workspace.disabled.description": "Тільки головне робоче дерево відображається на бічній панелі",
 
   "toast.permissions.autoaccept.on.title": "Автоматичне прийняття дозволів",
-  "toast.permissions.autoaccept.on.description":
-    "Запити дозволів схвалюються автоматично. Зміни облікових записів Vector Cloud, чутливі дії в браузері, керування комп’ютером і повторювані виклики інструментів і далі потребують підтвердження.",
+  "toast.permissions.autoaccept.on.description": `Запити дозволів схвалюються автоматично. Зміни облікових записів Vercel і Supabase, чутливі дії в браузері, ${Hands.NAME} і повторювані виклики інструментів і далі потребують підтвердження.`,
   "toast.permissions.autoaccept.off.title": "Автоматичне прийняття дозволів зупинено",
   "toast.permissions.autoaccept.off.description": "Запити дозволів вимагатимуть схвалення",
+  "toast.permissions.mode.failed.title": "Vector не вдалося змінити режим",
+  "toast.permissions.mode.unknown.description":
+    "Vector не вдалося перевірити, чи запитують тут перед змінами й командами. Нічого не надіслано й не змінено. Спробуйте ще раз.",
+  "toast.permissions.mode.refused.description":
+    "Цю розмову переведено в режим Manual в іншому вікні або на іншому комп'ютері. Змініть режим там або почніть нову розмову.",
 
   "toast.model.none.title": "Модель не вибрано",
   "toast.model.none.description": "Підключіть провайдера, щоб підсумувати цю сесію",
@@ -919,7 +934,7 @@ export const dict = {
   "settings.permissions.section.tools": "Інструменти",
   "settings.permissions.toast.updateFailed.title": "Не вдалося оновити дозволи",
   "settings.permissions.page.description":
-    "Правило кожного інструмента для агента {{agent}} у цій теці — з ваших налаштувань і типових значень Vector. Щоб змінити правило, відредагуйте permission у файлі налаштувань.",
+    "Правило кожного інструмента для агента {{agent}} у цій теці — з ваших налаштувань і типових значень Vector. Щоб змінити правило, відредагуйте permission у файлі налаштувань. У режимі Manual Vector також запитує перед кожною зміною і командою, яку не дозволяє ваш власний файл налаштувань.",
   "settings.permissions.approved.title": "Дозволено завжди",
   "settings.permissions.approved.description":
     "Те, на що ви відповіли «Дозволяти завжди» в цій теці. Це лишається дозволеним, доки ви не закриєте Vector. Видаліть пункт, щоб вас знову питали.",
@@ -985,6 +1000,7 @@ export const dict = {
     "Виконати команду оболонки поза пісочницею оболонки. «Дозволяти завжди» дозволяє кожній наступній команді, яку не можна запустити в пісочниці, виконуватися поза нею без запиту",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Відкрити термінал поза пісочницею оболонки. Запитує щоразу",
+  "session.permission.read.link": "{{name}} — це посилання на {{target}}",
   "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не вдалося видалити сесію",

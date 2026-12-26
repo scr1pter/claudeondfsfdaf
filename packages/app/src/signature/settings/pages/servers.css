@@ -1,0 +1,239 @@
+/* Settings › Environment & servers (U40B): sizes are the Settings-More board's. The dialog is portalled, so it has a class. */
+html[data-shell="signature"] [data-vxs-servers] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-servers] > [data-part="toolbar"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-servers] .vxs-servers-search {
+  flex: 1;
+  min-width: 140px;
+  max-width: 320px;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] .vxs-servers-search [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-servers] .vxs-servers-search [data-slot="leading"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-servers] .vxs-servers-search [data-slot="leading"] svg * {
+  stroke-width: 1.75;
+}
+
+html[data-shell="signature"] [data-vxs-servers] > [data-part="toolbar"] > [data-part="space"] {
+  /* As much as the field, whose padding counts on top of its share. */
+  flex: 1 1 18px;
+}
+
+html[data-shell="signature"] [data-vxs-servers] > [data-part="empty"] {
+  margin: 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--vxs-hairline);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"]
+  [data-vxs-servers]
+  [data-vxs-settings="card-row"]
+  > [data-part="text"]
+  > [data-part="title"] {
+  overflow: hidden;
+  font: var(--vxs-type-title);
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="name"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="name"] > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="tag"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="dot"] {
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="dot"][data-state="ready"] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="dot"][data-state="offline"] {
+  border: 1.5px solid var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="dot"][data-state="checking"] {
+  border: 1.5px solid var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="options"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="options"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-servers] [data-part="options"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+}
+
+@layer base {
+  html[data-shell="signature"] [data-vxs-servers] [data-part="options"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+/* Add server and Edit server. */
+html[data-shell="signature"] .vxs-server-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-part="field"] {
+  min-width: 0;
+}
+
+html[data-shell="signature"] .vxs-server-dialog :is(label, [data-part="label"]) {
+  display: block;
+  margin-bottom: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-server-dialog input {
+  display: block;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-server-dialog input[data-mono] {
+  font: 400 12px/18px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] .vxs-server-dialog input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] .vxs-server-dialog input[aria-invalid="true"] {
+  border-color: rgba(238, 131, 136, 0.45);
+}
+
+/* While the server is checked: disabled in all but the focus. */
+html[data-shell="signature"] .vxs-server-dialog :is(input, [data-component="vxs-button"])[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+html[data-shell="signature"] .vxs-server-dialog input:focus:not([aria-invalid="true"]) {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+@layer base {
+  html[data-shell="signature"] .vxs-server-dialog input:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] .vxs-server-dialog :is([data-part="help"], [data-part="hint"], [data-part="moved"]) {
+  margin: 6px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-part="help"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-part="help"]:is([data-state="error"], [data-state="required"]) {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-part="help"] > [data-part="mark"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-state="unreachable"] > [data-part="mark"] {
+  border: 1.25px solid var(--vxs-text-3);
+  background: none;
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-part="hint"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-server-dialog [data-part="pair"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* The board's line over the buttons takes no height of its own. */
+html[data-shell="signature"] .vxs-server-dialog [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}

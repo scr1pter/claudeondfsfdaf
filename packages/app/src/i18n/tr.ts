@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -294,6 +295,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Buraya yalnızca resimler, PDF'ler veya metin dosyaları eklenebilir.",
   "prompt.toast.modelAgentRequired.title": "Bir ajan ve model seçin",
   "prompt.toast.modelAgentRequired.description": "Komut göndermeden önce bir ajan ve model seçin.",
+  "prompt.zdr.waiting":
+    "Henüz gönderilmedi. Vector, sıfır veri saklamanın neye izin verdiğini denetliyor ve öğrendiğinde mesajınızı gönderecek. Mesajı bundan önce değiştirirseniz yeniden gönderin.",
+  "prompt.zdr.unknown.title": "Mesajınız gönderilmedi",
+  "prompt.zdr.unknown.description":
+    "Vector, sıfır veri saklamanın açık olup olmadığını belirleyemiyor, bu yüzden mesajınız burada kalıyor. Yeniden denetlemek için tekrar gönderin.",
+  "prompt.zdr.dropped.description":
+    "Vector mesajı göndermeden önce hâlâ denetliyordu. Yazdığınız mesaj kutusunda duruyor, tekrar gönderebilirsiniz.",
   "prompt.toast.worktreeCreateFailed.title": "Çalışma ağacı oluşturulamadı",
   "prompt.toast.sessionCreateFailed.title": "Oturum oluşturulamadı",
   "prompt.toast.shellSendFailed.title": "Kabuk komutu gönderilemedi",
@@ -316,6 +324,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector oturum açma sayfasını tarayıcınızda açtı. Onayladıktan sonra tarayıcı yüklenmeyen bir sayfaya gider, çünkü Vector'ın motoru başka bir bilgisayarda çalışıyor. Bu sayfanın tam adresini adres çubuğundan kopyalayıp buraya yapıştırın.",
   "mcp.signIn.field": "Yüklenmeyen sayfanın adresi",
+  "mcp.signIn.noBrowser": "Vector bir tarayıcı açamadı. Oturum açmak için bu bağlantıyı bu bilgisayarda açın: {{url}}",
+  "mcp.signIn.open": "Oturum açma sayfasını aç",
   "mcp.signIn.openAgain": "Oturum açma sayfasını yeniden aç",
   "mcp.signIn.finish": "Oturum açmayı bitir",
   "mcp.signIn.problem.invalid": "Bu bir web adresi değil. Tarayıcının adres çubuğundaki tam adresi yapıştırın.",
@@ -436,10 +446,14 @@ export const dict = {
   "toast.workspace.disabled.description": "Kenar çubuğunda yalnızca ana çalışma ağacı gösterilecek",
 
   "toast.permissions.autoaccept.on.title": "Düzenlemeler otomatik kabul ediliyor",
-  "toast.permissions.autoaccept.on.description":
-    "İzin istekleri otomatik olarak onaylanır. Vector Cloud hesap değişiklikleri, hassas tarayıcı işlemleri, bilgisayar kullanımı ve tekrarlanan araç çağrıları yine onay ister.",
+  "toast.permissions.autoaccept.on.description": `İzin istekleri otomatik olarak onaylanır. Vercel ve Supabase hesap değişiklikleri, hassas tarayıcı işlemleri, ${Hands.NAME} ve tekrarlanan araç çağrıları yine onay ister.`,
   "toast.permissions.autoaccept.off.title": "Otomatik kabul durduruldu",
   "toast.permissions.autoaccept.off.description": "Düzenleme ve yazma izinleri onay gerektirecek",
+  "toast.permissions.mode.failed.title": "Vector modu değiştiremedi",
+  "toast.permissions.mode.unknown.description":
+    "Vector, burada düzenleme ve komutlardan önce sorulup sorulmadığını denetleyemedi. Hiçbir şey gönderilmedi veya değiştirilmedi. Yeniden deneyin.",
+  "toast.permissions.mode.refused.description":
+    "Bu sohbet başka bir pencerede veya başka bir bilgisayarda Manual olarak ayarlandı. Modu oradan değiştirin veya yeni bir sohbet başlatın.",
 
   "toast.model.none.title": "Model seçilmedi",
   "toast.model.none.description": "Bu oturumu özetlemek için bir sağlayıcı bağlayın",
@@ -809,7 +823,7 @@ export const dict = {
   "settings.permissions.section.tools": "Araçlar",
   "settings.permissions.toast.updateFailed.title": "İzinler güncellenemedi",
   "settings.permissions.page.description":
-    "Bu klasörde {{agent}} ajanı için her aracın kuralı; ayarlarınızdan ve Vector varsayılanlarından gelir. Bir kuralı değiştirmek için ayar dosyanızdaki permission alanını düzenleyin.",
+    "Bu klasörde {{agent}} ajanı için her aracın kuralı; ayarlarınızdan ve Vector varsayılanlarından gelir. Bir kuralı değiştirmek için ayar dosyanızdaki permission alanını düzenleyin. Manual modunda Vector, kendi ayar dosyanızın izin vermediği her düzenleme ve komuttan önce de sorar.",
   "settings.permissions.approved.title": "Her zaman izinli",
   "settings.permissions.approved.description":
     "Bu klasörde Her zaman izin ver dediğiniz şeyler. Vector'dan çıkana kadar izinli kalır. Yeniden sorulması için birini kaldırın.",
@@ -874,6 +888,7 @@ export const dict = {
     "Kabuk komutunu kabuk korumalı alanının dışında çalıştır. Her zaman izin ver, korumalı alana alınamayan sonraki her komutun sormadan bu alanın dışında çalışmasına izin verir",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Kabuk korumalı alanının dışında bir terminal aç. Her seferinde sorar",
+  "session.permission.read.link": "{{name}}, {{target}} dosyasına giden bir bağlantıdır",
   "session.permission.unsandboxed.command": "Komut",
 
   "session.delete.failed.title": "Oturum silinemedi",

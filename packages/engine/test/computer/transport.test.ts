@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { expect, test } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
@@ -264,7 +265,7 @@ remote.it.effect("the reserved remote backend cannot send a request or a bridge 
       const exit = yield* transport.request(act, { backend: "remote" }).pipe(Effect.exit)
       expect(error(exit)).toMatchObject({
         code: "unavailable",
-        message: "Remote computer use is not available in this build.",
+        message: `${Hands.NAME} is not available on another computer in this build.`,
       })
       expect(remote.calls).toHaveLength(0)
     }),

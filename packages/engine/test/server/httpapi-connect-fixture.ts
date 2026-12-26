@@ -22,6 +22,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { Provider } from "@/provider/provider"
 import { ServerAuth } from "@/server/auth"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionRevert } from "@/session/revert"
 import { SessionRunState } from "@/session/run-state"
@@ -63,6 +64,7 @@ export const graph = AppNodeBuilderV1.build(
     SessionPrompt.node,
     SessionRevert.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     SessionRunState.node,
     Agent.node,
     Permission.node,

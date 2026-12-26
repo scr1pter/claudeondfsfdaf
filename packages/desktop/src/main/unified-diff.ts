@@ -33,10 +33,19 @@ function stableId(value: string) {
 }
 
 function filePathFromBlock(lines: string[]) {
-  const target = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim()
+  const target = lines
+    .find((line) => line.startsWith("+++ "))
+    ?.slice(4)
+    .trim()
   if (target && target !== "/dev/null") return target.replace(/^b\//, "")
+  const renamed = lines.find((line) => line.startsWith("rename to "))
+  if (renamed) return renamed.slice("rename to ".length).replace(/\r$/, "")
 
   const declaration = lines[0] ?? ""
+  // Both halves name the same file, unless it was renamed. Only so can a name with spaces be told apart.
+  const pair = declaration.replace(/^diff --(?:git|vector) /, "")
+  const half = (pair.length - 1) / 2
+  if (pair[half] === " " && pair.slice(2, half) === pair.slice(half + 3)) return pair.slice(2, half)
   const match = declaration.match(/^diff --(?:git|vector) (?:"?a\/)?(.+?)"? (?:"?b\/)?(.+?)"?$/)
   return (match?.[2] ?? match?.[1] ?? "unknown").replace(/^b\//, "")
 }
@@ -92,6 +101,8 @@ export function parseUnifiedDiff(diff: string): UnifiedDiffFile[] {
     const firstHunk = hunkStarts[0] ?? block.length
     const wholeFileOnly = block.some(
       (line) =>
+        // A managed copy has no git to merge a part of a file with.
+        line.startsWith("diff --vector ") ||
         line.startsWith("new file mode ") ||
         line.startsWith("deleted file mode ") ||
         line === "--- /dev/null" ||
@@ -105,8 +116,7 @@ export function parseUnifiedDiff(diff: string): UnifiedDiffFile[] {
       hunks,
       raw: block.join("\n"),
       binary: block.some((line) => line.startsWith("Binary files ") || line === "GIT binary patch"),
-      supportsHunks:
-        !wholeFileOnly && hunkStarts.length > 0 && !invalidHunk && hunks.length === hunkStarts.length,
+      supportsHunks: !wholeFileOnly && hunkStarts.length > 0 && !invalidHunk && hunks.length === hunkStarts.length,
     }
   })
 }
@@ -118,7 +128,8 @@ export function selectUnifiedDiff(diff: string, selection: UnifiedDiffSelection)
 
   for (const file of parseUnifiedDiff(diff)) {
     if (files.has(file.path)) {
-      selected.push(file.raw)
+      // The blank line that ends a binary patch is part of it, and parsing dropped it.
+      selected.push(file.binary ? `${file.raw}\n` : file.raw)
       continue
     }
     const picked = file.hunks.filter((hunk) => hunks.has(hunk.id))

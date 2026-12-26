@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 import {
   composer,
+  engineRequests,
   expect,
   harness,
   lastUserText,
@@ -21,12 +22,20 @@ import { engine, openSessionID, sessionInfo, slash } from "./support"
 
 const header = (page: Page) => page.locator("[data-vector-session-title]").first()
 const timelineHeader = (page: Page) => page.locator("[data-session-title]").first()
-const homeRows = (page: Page) => page.locator('[data-component="home-session-row"]')
+/** Home's recent work, or the sidebar's list, which the new design has beside Home and every other page. */
+const homeRows = (page: Page) =>
+  page.locator(
+    '[data-component="home-session-row"], [data-vxs-sidebar] [data-vxs-key^="ses_"] > [data-component="vxs-tree-row"]',
+  )
 
-async function sessionMenu(page: Page, item: string) {
+async function sessionMenu(page: Page, item: string | RegExp) {
   await timelineHeader(page).getByRole("button", { name: "More options" }).click()
   await page.getByRole("menuitem", { name: item }).click()
 }
+
+/** The question before a session goes: a dialog, or an alertdialog in the new design. */
+const deleteDialog = (page: Page) =>
+  page.getByRole("dialog").or(page.getByRole("alertdialog")).filter({ hasText: "Delete session" })
 
 type Model = { text: (text: string) => Promise<unknown> }
 
@@ -117,42 +126,51 @@ test("Rename from the session menu is stored, survives a reload, and a later tur
 // `[data-vector-shell] [data-session-title] > div > div:first-child`); the session header shows the title as plain text,
 // so a user renames from the More options menu, as above.
 
-// After a Delete the app sometimes asks the engine for the deleted session again (GET /session/<id>,
-// /session/<id>/message?limit=2 and /session/<id>?directory=<home>), and each 404 is logged as a page error. It is a
-// race, seen in one run of three, so no spec can show it every time; it is reported as a bug and allowed here. Cause, as
-// read: the engine's delete first cancels the session, and cancelling an idle session publishes session.status idle and
-// session.idle for it (engine/src/session/run-state.ts settleIdle); when the app has already dropped the session after
-// the DELETE answered (message-timeline.tsx deleteSession), its session.idle handler (context/notification.tsx lookup)
-// finds no cached session and syncs it from the engine.
-test.describe("deleting a session", () => {
-  test.use({ allowedErrors: { "requests for the deleted session (reported as a bug)": /404.*\/session\/ses_\w+/ } })
+// The app asks the engine for nothing about a deleted session afterwards: a 404 would be a page error, which fails this.
+test("Delete from the session menu, once confirmed, removes the session from the engine and Home", async ({
+  page,
+  model,
+}) => {
+  // The session Home still lists once the other is gone.
+  await startSession(page, model, "Sketch the contributor guide")
+  const id = await startSession(page, model, "Draft a release checklist")
+  await sessionMenu(page, /^Delete(\.\.\.|…)$/)
+  const dialog = deleteDialog(page)
+  await expect(dialog).toContainText('Delete session "Draft a release checklist"?')
+  // Cancel keeps it.
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toBeHidden()
+  expect((await engine(`/session/${id}`)).status).toBe(200)
 
-  test("Delete from the session menu, once confirmed, removes the session from the engine and Home", async ({
-    page,
-    model,
-  }) => {
-    const id = await startSession(page, model, "Draft a release checklist")
-    await sessionMenu(page, "Delete...")
-    const dialog = page.getByRole("dialog").filter({ hasText: "Delete session" })
-    await expect(dialog).toContainText('Delete session "Draft a release checklist"?')
-    // Cancel keeps it.
-    await dialog.getByRole("button", { name: "Cancel" }).click()
-    await expect(dialog).toBeHidden()
-    expect((await engine(`/session/${id}`)).status).toBe(200)
+  await sessionMenu(page, /^Delete(\.\.\.|…)$/)
+  await deleteDialog(page).getByRole("button", { name: "Delete session" }).click()
+  await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
+  await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
 
-    await sessionMenu(page, "Delete...")
-    await page
-      .getByRole("dialog")
-      .filter({ hasText: "Delete session" })
-      .getByRole("button", { name: "Delete session" })
-      .click()
-    await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
-    await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
+  await openHome(page)
+  await expect(homeRows(page).filter({ hasText: "Sketch the contributor guide" }).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Draft a release checklist" })).toHaveCount(0)
+})
 
-    await openHome(page)
-    await expect(homeRows(page).first()).toBeVisible()
-    await expect(homeRows(page).filter({ hasText: "Draft a release checklist" })).toHaveCount(0)
-  })
+test("deleting a session whose reply is still coming leaves nothing asking for it", async ({ page, model }) => {
+  await model.queue({ text: "Too late to matter.", hold: 4_000 })
+  await openProject(page)
+  await newSession(page)
+  await sendPrompt(page, "Take your time over this one")
+  const id = await openSessionID(page)
+  const directory = encodeURIComponent((await sessionInfo(id)).directory)
+  const running = async () =>
+    id in (await engine<Record<string, unknown>>(`/session/status?directory=${directory}`)).body
+  await expect.poll(running).toBe(true)
+
+  await sessionMenu(page, /^Delete(\.\.\.|…)$/)
+  await deleteDialog(page).getByRole("button", { name: "Delete session" }).click()
+  await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
+  await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
+
+  // The turn ends after the delete, and the engine says so; the app must not read the session again for it.
+  await expect.poll(running).toBe(false)
+  await expect(homeRows(page).filter({ hasText: "Take your time over this one" })).toHaveCount(0)
 })
 
 test("/new in a session's composer opens a fresh session, and both sessions keep their own turns", async ({
@@ -179,8 +197,10 @@ test("/new in a session's composer opens a fresh session, and both sessions keep
 })
 
 test("an archived session leaves Home's recent work but stays in the engine", async ({ page, model }) => {
+  // The session Home still lists once the other is archived.
+  await startSession(page, model, "Compare the two readmes")
   const id = await startSession(page, model, "Plan the docs cleanup")
-  // The app offers no Archive action (see the next test), so the archive goes through the engine's own route.
+  // Archived from elsewhere, through the engine's own route; the next test archives from the session menu.
   const response = await fetch(`${harness().engine}/session/${id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -190,19 +210,25 @@ test("an archived session leaves Home's recent work but stays in the engine", as
   expect((await sessionInfo(id)).time.archived).toEqual(expect.any(Number))
 
   await openHome(page)
-  await expect(homeRows(page).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Compare the two readmes" }).first()).toBeVisible()
   await expect(homeRows(page).filter({ hasText: "Plan the docs cleanup" })).toHaveCount(0)
 })
 
-test("the session menu offers Archive", async ({ page, model }) => {
-  // bug: the app has no way to archive a session. The session menu in the transcript header offers Share publicly,
-  // Rename and Delete only; the "Archive session" string (command.session.archive in i18n/en.ts) is never registered
-  // as a command, the legacy sidebar's archiveSession (pages/layout.tsx) is passed to SessionItem but never called, and
-  // pages/home-session-archive.ts archiveHomeSession has no caller. Repro: open a session, click More options in its
-  // header: no Archive item, and the command palette has no Archive command either.
-  test.fail(true, "bug: no Archive action anywhere in the app")
-  await startSession(page, model, "List the scripts in package.json")
+test("the session menu offers Archive, which takes the session off Home and keeps it in the engine", async ({
+  page,
+  model,
+}) => {
+  const id = await startSession(page, model, "List the scripts in package.json")
   await timelineHeader(page).getByRole("button", { name: "More options" }).click()
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: /Archive/ })).toBeVisible({ timeout: 5_000 })
+  await page.getByRole("menuitem", { name: /Archive/ }).click()
+
+  // The page leaves it for another session, or a new one when it was the only one.
+  await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
+  expect((await sessionInfo(id)).time.archived).toEqual(expect.any(Number))
+  const requests = engineRequests(page)
+  await openHome(page)
+  await requests.settled()
+  await expect(homeRows(page).filter({ hasText: "List the scripts in package.json" })).toHaveCount(0)
 })

@@ -1,0 +1,522 @@
+/*
+ * Settings > Account (U38B), the Settings-Account board. The page, its sections and their headings are the shared
+ * Settings parts (settings.css); this draws the account's own content.
+ */
+html[data-shell="signature"] [data-vxs-account="page"] :is(h2, h3, p, dl, dd, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] :is(h2, h3) {
+  letter-spacing: normal;
+}
+
+/* Its own block, so the profile's margin adds to the sections' 8 px instead of collapsing into it. */
+html[data-shell="signature"] [data-vxs-account="page"] {
+  display: flow-root;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] > [data-vxs-settings="section"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="head"] > [data-part="actions"] {
+  align-self: flex-start;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="error"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="quiet"] {
+  margin-top: 6px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="dot-sep"] {
+  color: var(--vxs-text-3);
+}
+
+/* Buttons with a glyph sit 6 px from their words on this board. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-component="vxs-button"] {
+  gap: 6px;
+}
+
+/* A button that cannot be pressed keeps its place in quiet words rather than fading. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="plans"] [data-component="vxs-button"]:disabled,
+html[data-shell="signature"]
+  [data-vxs-account="page"]
+  [data-part="confirm"]
+  [data-component="vxs-button"][data-kind="danger"]:disabled {
+  border-color: var(--vxs-hairline);
+  color: var(--vxs-text-disabled);
+  opacity: 1;
+}
+
+/* Profile row. */
+html[data-shell="signature"] [data-vxs-account="page"] > [data-part="profile"] {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  margin-top: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="avatar"] {
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  object-fit: cover;
+  background: var(--vxs-avatar);
+  color: #ffffff;
+  font: 500 16px/20px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="avatar"][data-empty] {
+  border: 1px solid var(--vxs-hairline-strong);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] {
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="line"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] h2 {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 15px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"]
+  [data-vxs-account="page"]
+  [data-part="who"]
+  h2
+  :is([data-part="dot-sep"], [data-part="plan"]) {
+  font-weight: 400;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] h2 [data-part="plan"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="founding"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-accent-40);
+  border-radius: 8px;
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] p {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] p[data-part="pending"] {
+  margin-top: 4px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] p[data-part="error"] {
+  margin-top: 4px;
+  color: var(--vxs-diff-del);
+}
+
+/* Vector Codium. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="soon"] {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid rgba(182, 159, 247, 0.32);
+  border-radius: 10px;
+  background: var(--vxs-accent-soft);
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="codium"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="codium"] > [data-part="text"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] dl > div {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] dt {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] dd {
+  margin-top: 2px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] dl p {
+  margin-top: 4px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="meter"] {
+  display: block;
+  height: 4px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="meter"] > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="meter"][data-tone="low"] > span {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="meter"][data-tone="empty"] > span {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="scheduled"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="scheduled"] p {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="notice"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="mark"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 16px;
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="pay"] {
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="actions"]:has(> [data-component="vxs-button"]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="codium"] > [data-part="actions"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="actions"] [data-component="vxs-button"][data-open] {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="status"][data-kind="error"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="status"] > [data-part="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+/* Monthly plans. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="plans"] {
+  margin-top: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="plans"] h3 {
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="intro"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="closed"] {
+  margin-top: 6px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] :is([data-part="plans"] ul, [data-part="reports"]) {
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="plans"] ul {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="plans"] li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 148px;
+  gap: 12px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-top: 1px solid transparent;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] :is([data-part="plans"], [data-part="reports"]) li + li {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="offer"] {
+  min-width: 0;
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="offer"] [data-part="name"] {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="offer"] [data-part="price"] {
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="detail"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="pick"] {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="current"] {
+  white-space: nowrap;
+  font: var(--vxs-type-line2);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+/* Your reports. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="reports"] li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 56px;
+  gap: 12px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="what"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="what"] > [data-part="title"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="sent"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="state"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  white-space: nowrap;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="state"] svg {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="ring"] {
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border: 1.25px solid var(--vxs-text-3);
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="commit"] {
+  text-align: right;
+  font: var(--vxs-type-mono-chip);
+  color: var(--vxs-text-3);
+}
+
+/* Delete account. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="delete"] {
+  padding-top: 12px;
+}
+
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-component="vxs-button"][data-tone="danger"][data-tone] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"]
+  [data-vxs-account="page"]
+  [data-component="vxs-button"][data-tone="danger"][aria-expanded="true"] {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid rgba(238, 131, 136, 0.3);
+  border-radius: 10px;
+  background: rgba(238, 131, 136, 0.06);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] p[data-part="then"] {
+  margin-top: 8px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] p[data-part="error"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] label {
+  display: block;
+  margin-top: 12px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 360px;
+  height: 28px;
+  margin: 6px 0 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] input:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="confirm"] input:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-account="page"] [data-part="buttons"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}

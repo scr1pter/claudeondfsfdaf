@@ -67,7 +67,7 @@ export function placeLabel(place: Connect.Place) {
 
 export function destinationLabel(destination?: Connect.SendsTo, place?: Connect.Place) {
   if (!destination) return "No destination reported"
-  if (destination === "this-computer") return place === "vector-cloud" ? "This Vector cloud workspace" : "This computer"
+  if (destination === "this-computer") return place === "vector-cloud" ? "This cloud workspace" : "This computer"
   if (destination === "vector-codium") return "Vector Codium"
   if (destination.startsWith("model-server:")) return `Your model server: ${destination.slice(13)}`
   return `Your provider: ${destination.slice(9)}`

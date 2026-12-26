@@ -16,7 +16,7 @@ Existing protected-source, protected-environment and allowlisted unsigned releas
 
 ## Artifacts-only preview
 
-`workflow_dispatch` can select `dry_run: true` only on the same repository's `hands` branch, with explicit `allow_unsigned: true` and the stable channel. It builds and verifies Actions artifacts. It receives no production signing/feed secrets and cannot enter the protected publishing job or mutate tags, channels, update feeds or deployments. The ordinary release tag/version and changelog checks still apply; changed measured helpers require the macOS access re-ask caveat in that release's desktop notes.
+`workflow_dispatch` can select `dry_run: true` only on the same repository's `main` or `redesign` branch, with explicit `allow_unsigned: true` and the stable channel. It builds and verifies Actions artifacts. It receives no production signing/feed secrets and cannot enter the protected publishing job or mutate tags, channels, update feeds or deployments. The ordinary release tag/version and changelog checks still apply; changed measured helpers require the macOS access re-ask caveat in that release's desktop notes.
 
 The source and structural checks do not establish that a preview has packaged successfully. Record the actual run, commit and per-platform outcomes after executing this path. Production signing, notarization, owner OS checks and release approval remain separate evidence.
 

@@ -3,16 +3,16 @@ export * as CloudCli from "./cloud-cli"
 import path from "node:path"
 
 // Vercel and Supabase command-line calls that act on the user's cloud accounts.
-// vector_cloud asks for the same work every time, under a permission that
-// auto-accept, permission rules and earlier approvals never answer
-// (PermissionPolicy). Typed into the shell instead, it would run on the CLI's
-// own login without a prompt, so the shell asks under that same permission.
+// They run on the CLI's own login, so the shell asks for each one every time,
+// under a permission that auto-accept, permission rules and earlier approvals
+// never answer (PermissionPolicy).
 // This is a best-effort reading of the command line: it reads words as the
 // shell does (`ve''rcel`), and sees the CLI behind wrappers, package runners,
 // node running its entry file and `sh -c` strings (`script`), but not behind a
 // project script (`npm run deploy`), a variable (`$CLI --prod`), an alias, a
-// wrapper it does not list or a program that calls the API itself. Only the
-// shell sandbox, which hides the CLI logins, closes those routes.
+// heredoc or an echo piped into a shell, a wrapper it does not list or a
+// program that calls the API itself. Only the shell sandbox, which hides the
+// CLI logins, closes those routes.
 
 export type Permission =
   | "vector_cloud_publish"
@@ -33,7 +33,7 @@ export type Request = {
 export function request(tokens: readonly string[]): Request | undefined {
   return readings(tokens)
     .map(unwrap)
-    .flatMap((invocation) => (invocation && !("script" in invocation) ? [invocation] : []))
+    .flatMap((invocation) => (invocation && "cli" in invocation ? [invocation] : []))
     .map((invocation) => (invocation.cli === "vercel" ? vercel(invocation.args) : supabase(invocation.args)))
     .find((found) => found !== undefined)
 }
@@ -49,25 +49,149 @@ export function script(tokens: readonly string[]): string | undefined {
     .flatMap((invocation) => (invocation && "script" in invocation ? [invocation.script] : []))[0]
 }
 
-// The words as a POSIX shell runs them, with quotes and backslash escapes removed (`ve''rcel`, `v\ercel`,
-// `"supa"base`), and as written apart from enclosing quotes, where a backslash separates Windows folders
-// (`C:\tools\vercel.cmd`).
-function readings(tokens: readonly string[]) {
-  return [tokens.map(word), tokens.map(unquote)]
+/**
+ * The line a command hands to a shell as text, and that shell's name: none where it is the one that runs the command
+ * (`eval`). `input`: a shell that reads its lines from its input. The words are as the program gets them.
+ */
+export function nested(words: readonly string[]) {
+  const [first] = words
+  // A program whose path has a space in it is no line, but `env -S` and the package runners take one so.
+  const quoted = (text: string) => ["env", "npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun"].includes(program(text))
+  if (!first || /\s/.test(first)) return
+  const found = unwrap([/^\$\{?(?:SHELL|BASH)\}?$/.test(first) ? "sh" : first, ...words.slice(1)])
+  if (!found || "cli" in found || (found.quoted && !words.some(quoted))) return
+  return found
 }
 
-type Invocation = { cli: "vercel" | "supabase"; args: string[] } | { script: string }
+/**
+ * The commands that a program which only starts others runs on this machine, each to its end (`sudo timeout 60 git push`
+ * runs `git push`): one, or as many as a find has (`find . -exec grep -q x {} ; -exec rm {} ;`). The package runners
+ * start a package of that name instead. `posix`: a line for bash, which reads `\rm` and `"rm"` as `rm`. Each command is
+ * given as it is written, but for its name.
+ */
+export function started(words: readonly string[], posix = false): readonly (readonly string[])[] {
+  return starts(words, posix).flatMap((command) => {
+    const inner = started(command, posix)
+    return inner.length && !ASKED_TOO.has(program(command[0])) ? inner : [command, ...inner]
+  })
+}
+
+/** A command, and after it each one that it starts: `sudo find x -exec rm {} +`, `find x -exec rm {} +` and `rm {}`. */
+export function chain(words: readonly string[], posix = false): readonly (readonly string[])[] {
+  return [words, ...starts(words, posix).flatMap((command) => chain(command, posix))]
+}
+
+function starts(words: readonly string[], posix: boolean): readonly (readonly string[])[] {
+  const [first, ...rest] = posix ? words.map(word) : words
+  const name = first === undefined ? "" : program(first)
+  const lookup = name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")
+  const wrapper = lookup || PACKAGE_RUNNERS.has(name) ? undefined : WRAPPERS[name]
+  const inner = wrapper ? skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0) : []
+  const commands =
+    name === "find" ? executed(rest, words.slice(1)) : [[inner[0], ...words.slice(words.length - inner.length + 1)]]
+  return commands.filter((command): command is string[] => /^[\w./:@+~][\w./:@+~-]*$/.test(command[0] ?? ""))
+}
+
+// The options with which these change to a folder before they start their command.
+const CHANGES: Record<string, RegExp> = {
+  env: /^(?:--c[a-z]*(?:=|$)|-[0iv]*C)(.*)$/s,
+  sudo: /^(?:--chd[a-z]*(?:=|$)|-[ABbEeHiKklNnPSsVv]*D)(.*)$/s,
+  unshare: /^(?:--wd?(?:=|$)|-[CTUcfimnpru]*w)(.*)$/s,
+  // The folder stands in the option's own word.
+  nsenter: /^(?:--wd(?:ns)?=|-[FZae]*[Ww])(.+)$/s,
+}
+/** The folders that `env -C`, `sudo -D` and `unshare -w` change to before what they start, in order and as they are written. */
+export function moved(words: readonly string[]): readonly string[] {
+  return chain(words, true).flatMap(([first, ...written]) => {
+    const name = program(word(first ?? ""))
+    const option = CHANGES[name]
+    if (!option) return []
+    const rest = written.map(word)
+    const command = rest.length - skipOptions(rest, WRAPPERS[name].values, WRAPPERS[name].line).length
+    return written
+      .slice(0, command)
+      .flatMap((text, index) => {
+        const found = option.exec(text) ?? option.exec(rest[index])
+        return found ? [found[1] || (written[index + 1] ?? "")] : []
+      })
+      .slice(-1)
+  })
+}
+
+/** The words behind the line that a command gives to a shell, as they are written: its `$0`, `$1` and so on. */
+export function given(words: readonly string[]): readonly string[] {
+  if (!words.some((text) => /^-{1,2}\w*c/.test(word(text)))) return []
+  const command = chain(words, true).find(([first]) => SHELLS.has(program(word(first ?? "")))) ?? []
+  const read = command.map(word)
+  const script = nested(read)?.script
+  return script === undefined ? [] : command.slice(read.indexOf(script) + 1)
+}
+
+/** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
+export function filled(words: readonly string[]): readonly string[] {
+  const at = words.findIndex((text) => program(word(text)) === "xargs")
+  if (at === -1) return words
+  const rest = words.slice(at + 1).map(word)
+  const command = words.length - skipOptions(rest, WRAPPERS.xargs.values).length
+  const text = words
+    .slice(at + 1, command)
+    .map(word)
+    .flatMap((option, index) => {
+      const found = /^(?:--r[a-z]*(?:=|$)|-[0oprtx]*([IJi]))(.*)$/s.exec(option)
+      return found ? [found[2] || (/[IJ]/.test(found[1] ?? "") ? rest[index + 1] : "{}")] : []
+    })
+    .at(-1)
+  if (!text || text === "{}") return words
+  return words.map((item, index) => (index < command ? item : item.replaceAll(text, "{}")))
+}
+
+// The commands of `find a -exec b {} ; -exec c {} +`, each up to its end, with all but its name as it is `written`.
+function executed(words: readonly string[], written: readonly string[]) {
+  const commands: string[][] = []
+  words.reduce((open, item, index) => {
+    if (open && [";", "\\;", "';'", '";"', "+"].includes(item)) return false
+    const command = commands.at(-1)
+    if (open && command) command.push(command.length ? written[index] : item)
+    if (open || !FIND_EXEC.has(item)) return open
+    commands.push([])
+    return true
+  }, false)
+  return commands
+}
+
+// The words as a POSIX shell runs them, with quotes and backslash escapes removed (`ve''rcel`, `v\ercel`,
+// `"supa"base`), and as written apart from enclosing quotes, where a backslash separates Windows folders
+// (`C:\tools\vercel.cmd`), without and with the escapes of PowerShell and Command Prompt (`ver`cel`, `ver^cel`).
+function readings(tokens: readonly string[]) {
+  return [tokens.map(word), tokens.map(unquote), tokens.map((token) => unquote(token).replace(/[`^]/g, ""))]
+}
+
+type Invocation =
+  | { cli: "vercel" | "supabase"; args: string[] }
+  | { script?: string; shell?: string; input?: boolean; quoted?: boolean }
 
 // Programs that run the command after them, with their options that take a
-// value, and how many plain arguments come before the command (`timeout 300 vercel`).
-const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
-  env: { values: new Set(["-u", "--unset", "-C", "--chdir"]) },
+// value, how many plain arguments come before the command (`timeout 300 vercel`), and
+// an option that holds the command itself (`env -S'vercel --prod'`).
+const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?: RegExp }> = {
+  env: {
+    values: new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-P"]),
+    line: /^(?:--s[a-z-]*(?:=|$)|-[0iv]*S)(.*)$/s,
+  },
   time: { values: new Set(["-f", "--format", "-o", "--output"]) },
   nohup: { values: new Set() },
   exec: { values: new Set(["-a"]) },
   command: { values: new Set() },
+  builtin: { values: new Set() },
+  noglob: { values: new Set() },
+  nocorrect: { values: new Set() },
   sudo: {
-    values: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "-D", "--chdir"]),
+    values: new Set(
+      (
+        "-u --user -g --group -h --host -p --prompt -C --close-from -D --chdir -R --chroot -T --command-timeout " +
+        "-U --other-user -r --role -t --type"
+      ).split(" "),
+    ),
   },
   doas: { values: new Set(["-u", "-C"]) },
   timeout: { values: new Set(["-s", "--signal", "-k", "--kill-after"]), positional: 1 },
@@ -89,11 +213,9 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
       "-a",
       "--max-args",
       "--max-procs",
-      "--max-lines",
       "--max-chars",
       "--delimiter",
       "--arg-file",
-      "--eof",
       "--process-slot-var",
     ]),
   },
@@ -102,6 +224,28 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
   chronic: { values: new Set() },
   unbuffer: { values: new Set() },
   setsid: { values: new Set() },
+  coproc: { values: new Set() },
+  busybox: { values: new Set() },
+  // `flock deploy.lock vercel --prod`
+  flock: { values: new Set(["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"]), positional: 1 },
+  // `taskset 0x3 vercel --prod`, `chrt -f 10 vercel --prod`. With `-p` they only change a program that runs.
+  taskset: { values: new Set(["-p", "--pid"]), positional: 1 },
+  chrt: {
+    values: new Set(["-p", "--pid", "-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"]),
+    positional: 1,
+  },
+  prlimit: { values: new Set(["-p", "--pid", "-o", "--output"]) },
+  unshare: {
+    values: new Set(
+      (
+        "-S --setuid -G --setgid -R --root -w --wd -l --load-interp --propagation --setgroups --map-user --map-group " +
+        "--map-users --map-groups --monotonic --boottime"
+      ).split(" "),
+    ),
+  },
+  nsenter: { values: new Set(["-t", "--target", "-S", "--setuid", "-G", "--setgid"]) },
+  // Command Prompt's `call vercel --prod`.
+  call: { values: new Set() },
   // Run the command under another architecture, a tracer or a package manager shim:
   // `arch -arm64 vercel`, `strace -f vercel`, `corepack pnpm dlx vercel`.
   arch: { values: new Set(["-e", "-d"]) },
@@ -116,6 +260,8 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number }> = {
   bunx: { values: new Set(["-p", "--package"]) },
   pnpx: { values: new Set(["-p", "--package"]) },
 }
+// What starts these may be held to a rule about them, so they are named beside what they start.
+const ASKED_TOO = new Set(["taskset", "chrt", "prlimit", "unshare", "nsenter"])
 // Package managers that run a project or package binary after a verb, with the
 // options that may come before or after the verb and take a value:
 // `pnpm --filter web exec vercel`, `npm --prefix web exec vercel`.
@@ -134,14 +280,39 @@ const RUNNERS: Record<string, { verbs: Set<string>; values: Set<string> }> = {
   },
 }
 // Node's options that take a value, before the script it runs: `node -r ./hook.js node_modules/vercel/dist/index.js`.
-const NODE_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--conditions", "-C"])
+const PACKAGE_RUNNERS = new Set(["npx", "bunx", "pnpx", "corepack"])
+const NODE_VALUE_FLAGS = new Set([
+  "-r",
+  "--require",
+  "--import",
+  "--loader",
+  "--experimental-loader",
+  "--conditions",
+  "-C",
+])
 // `script -q /dev/null vercel --prod` (BSD) runs the command after its log file; `script -c "..."` (Linux) runs a string.
-const SCRIPT_VALUE_FLAGS = new Set(["-t", "-T", "-F", "-E", "--echo", "-I", "--log-in", "-O", "--log-out", "-B", "--log-io", "-m", "--logging-format"])
+const SCRIPT_VALUE_FLAGS = new Set([
+  "-t",
+  "-T",
+  "-F",
+  "-E",
+  "--echo",
+  "-I",
+  "--log-in",
+  "-O",
+  "--log-out",
+  "-B",
+  "--log-io",
+  "-m",
+  "--logging-format",
+])
 // Shells whose `-c` runs the argument after it as a command line.
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"])
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "fish"])
 const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"])
+const START_VALUE_FLAGS = new Set(["-WorkingDirectory", "-WindowStyle", "-Verb"])
 const WATCH_VALUE_FLAGS = new Set(["-n", "--interval", "-d", "--differences", "-q", "--equexit"])
-const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"])
+/** The options of find that a command to run stands behind. */
+export const FIND_EXEC: ReadonlySet<string> = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 
 function unwrap(tokens: string[]): Invocation | undefined {
   const [first, ...rest] = tokens
@@ -151,20 +322,55 @@ function unwrap(tokens: string[]): Invocation | undefined {
   if (name === "supabase") return { cli: "supabase", args: rest }
   // `eval` and `watch` join their arguments into one command line.
   if (name === "eval") return { script: rest.join(" ") }
-  if (name === "watch") return { script: skipOptions(rest, WATCH_VALUE_FLAGS).join(" ") }
-  if (SHELLS.has(name)) return shell(rest, false)
+  if (name === "iex" || name === "invoke-expression")
+    return { script: skipOptions(rest, new Set()).join(" "), shell: "powershell" }
+  if (name === "trap") {
+    const [text, ...signals] = rest.filter((token) => token !== "--")
+    return signals.length === 0 || !text || /^-/.test(text) ? undefined : { script: text }
+  }
+  if (name === "cmd") {
+    // Git's bash needs `//c`, and the line may follow without a space (`/cdir`).
+    const run = rest.findIndex((token) => /^\/{1,2}(?:\w(?::\w+)?\/)*[ck]/i.test(token))
+    if (run === -1) return
+    const text = [rest[run].replace(/^\/{1,2}(?:\w(?::\w+)?\/)*[ck]/i, ""), ...rest.slice(run + 1)].filter(Boolean)
+    // Alone it is the line itself. Among others one with a space was in quotes.
+    return {
+      script: text.length === 1 ? text[0] : text.map((token) => (/\s/.test(token) ? `"${token}"` : token)).join(" "),
+      shell: "cmd",
+    }
+  }
+  if (name === "powershell" || name === "pwsh") return powershell(rest, name)
+  // `Start-Process -FilePath vercel -ArgumentList '--prod'`, and Command Prompt's `start "" /b vercel --prod`.
+  if (name === "start-process" || name === "saps" || name === "start")
+    return unwrap(
+      skipOptions(
+        rest.filter((token) => token !== "" && !/^\/\w+$/.test(token)),
+        START_VALUE_FLAGS,
+      ),
+    )
+  if (name === "watch") return { script: skipOptions(rest, WATCH_VALUE_FLAGS).join(" "), shell: "sh" }
+  if (SHELLS.has(name)) return shell(rest, name)
   if (name === "find") return find(rest)
   if (name === "node" || name === "nodejs") return node(rest)
   if (name === "script") return scriptCommand(rest)
+  if (name === "su" || name === "runuser") {
+    const run = rest.findIndex((token) => token === "-c" || token === "--command")
+    return run === -1 || rest[run + 1] === undefined ? undefined : { script: rest[run + 1], shell: "sh" }
+  }
   // `command -v vercel` only looks the program up.
   if (name === "command" && (rest[0] === "-v" || rest[0] === "-V")) return
   const wrapper = WRAPPERS[name]
-  if (wrapper) return unwrap(skipOptions(rest, wrapper.values).slice(wrapper.positional ?? 0))
+  if (name === "flock") {
+    // `flock deploy.lock -c 'vercel --prod'`
+    const [, option, text] = skipOptions(rest, wrapper.values)
+    if (text !== undefined && (option === "-c" || option === "--command")) return { script: text, shell: "sh" }
+  }
+  if (wrapper) return unwrap(skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0))
   const runner = RUNNERS[name]
   if (runner) return run(rest, runner)
   // A command line passed as one quoted program, as `env -S`, `npx -c` and
   // `pnpm -c exec` run it.
-  if (/\s/.test(first)) return { script: tokens.join(" ") }
+  if (/\s/.test(first)) return { script: tokens.join(" "), shell: "sh", quoted: true }
 }
 
 function run(tokens: string[], runner: { verbs: Set<string>; values: Set<string> }) {
@@ -187,24 +393,48 @@ function node(tokens: string[]): Invocation | undefined {
 
 function scriptCommand(tokens: string[]): Invocation | undefined {
   const command = tokens.findIndex((token) => token === "-c" || token === "--command")
-  if (command !== -1) return tokens[command + 1] !== undefined ? { script: tokens[command + 1] } : undefined
+  if (command !== -1)
+    return tokens[command + 1] !== undefined ? { script: tokens[command + 1], shell: "sh" } : undefined
   const inline = tokens.find((token) => token.startsWith("--command="))
-  if (inline) return { script: inline.slice("--command=".length) }
+  if (inline) return { script: inline.slice("--command=".length), shell: "sh" }
   return unwrap(skipOptions(tokens, SCRIPT_VALUE_FLAGS).slice(1))
 }
 
 // `bash -lc "vercel --prod"` runs its argument; `bash deploy.sh` runs a file,
 // which is not read here.
-function shell(tokens: string[], command: boolean): Invocation | undefined {
+function shell(tokens: string[], name: string, command = false, input = false): Invocation | undefined {
+  const [first, ...rest] = tokens
+  if (first === undefined) return command ? undefined : { shell: name, input: true }
+  if (first === "--") {
+    if (command) return rest[0] !== undefined ? { script: rest[0], shell: name } : undefined
+    return input || rest[0] === undefined ? { shell: name, input: true } : undefined
+  }
+  const letters = (letter: string) => new RegExp(`^-[A-Za-z]*${letter}[A-Za-z]*$`).test(first)
+  // `-o pipefail`, and a cluster ending in o such as `-euo pipefail`.
+  if (SHELL_VALUE_FLAGS.has(first) || /^[-+][A-Za-z]*[oO]$/.test(first))
+    return shell(rest.slice(1), name, command || letters("c"), input || letters("s"))
+  if (first === "--command") return rest[0] !== undefined ? { script: rest[0], shell: name } : undefined
+  if (first.startsWith("-") || first.startsWith("+"))
+    return shell(rest, name, command || letters("c"), input || letters("s"))
+  if (command) return { script: first, shell: name }
+  return input ? { shell: name, input: true } : undefined
+}
+
+// `powershell -NoProfile -Command "..."`: the rest of the words are the line. An option may be cut short, and a word
+// alone is the line for Windows PowerShell and a file for `pwsh`.
+function powershell(tokens: string[], name: string): Invocation | undefined {
   const [first, ...rest] = tokens
   if (first === undefined) return
-  if (first === "--") return command && rest[0] !== undefined ? { script: rest[0] } : undefined
-  // `-o pipefail`, and a cluster ending in o such as `-euo pipefail`.
-  if (SHELL_VALUE_FLAGS.has(first) || /^[-+][A-Za-z]*[oO]$/.test(first)) return shell(rest.slice(1), command)
-  if (first === "--command") return rest[0] !== undefined ? { script: rest[0] } : undefined
-  if (first.startsWith("-") || first.startsWith("+"))
-    return shell(rest, command || /^-[A-Za-z]*c[A-Za-z]*$/.test(first))
-  return command ? { script: first } : undefined
+  const option = /^(?:--?|\/)(\w+)$/.exec(first)?.[1].toLowerCase()
+  if (!option) return name === "powershell" && first !== "-" ? { script: tokens.join(" "), shell: name } : undefined
+  if ("command".startsWith(option)) return rest[0] === "-" ? undefined : { script: rest.join(" "), shell: name }
+  if (option === "ec" || "encodedcommand".startsWith(option))
+    return rest[0] === undefined
+      ? undefined
+      : { script: Buffer.from(rest[0], "base64").toString("utf16le"), shell: name }
+  if ("file".startsWith(option)) return
+  const switches = ["noexit", "nologo", "noprofile", "noninteractive", "noprofileloadtime", "mta", "sta", "login"]
+  return powershell(switches.some((item) => item.startsWith(option)) ? rest : rest.slice(1), name)
 }
 
 // `find . -exec vercel deploy {} \;` runs the command after -exec for each file.
@@ -217,15 +447,37 @@ function find(tokens: string[]) {
   }, undefined)
 }
 
-function skipOptions(tokens: string[], values: ReadonlySet<string>): string[] {
+// `env NAME=value cmd`
+const NAMED = /^\s*[A-Za-z_][A-Za-z0-9_]*=/
+function skipOptions(tokens: string[], values: ReadonlySet<string>, line?: RegExp): string[] {
   const [first, ...rest] = tokens
   if (first === undefined) return []
-  if (first === "--") return rest
-  // `env NAME=value cmd`
-  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values)
+  if (first === "--") {
+    // Behind it env and sudo still take names.
+    const command = rest.findIndex((item) => !NAMED.test(item))
+    return command === -1 ? [] : rest.slice(command)
+  }
+  // For env a lone `-` is `-i`.
+  if (NAMED.test(first) || (line && first === "-")) return skipOptions(rest, values, line)
   if (!first.startsWith("-") || first === "-") return tokens
-  if (values.has(first)) return skipOptions(rest.slice(1), values)
-  return skipOptions(rest, values)
+  const text = line?.exec(first)?.[1]
+  if (text !== undefined) {
+    const [held, ...after] = text ? [text, ...rest] : rest
+    // Such a text may begin with options and names of env's own.
+    return held === undefined ? [] : [/^\s*-/.test(held) || NAMED.test(held) ? `env ${held}` : held, ...after]
+  }
+  // A long option can be cut short (`timeout --kill 5 60 vercel`).
+  const valued = values.has(first) || (/^--\w/.test(first) && [...values].some((item) => item.startsWith(first)))
+  return skipOptions(valued || bundled(first, values) ? rest.slice(1) : rest, values, line)
+}
+
+// Short options in one word, of which the last takes the next word for its value: `sudo -Hu www-data`, `xargs -0I {}`.
+// Behind the first one that takes a value the rest of the word is that value (`sudo -udeep`).
+function bundled(token: string, values: ReadonlySet<string>) {
+  // `arch -arm64e` is one name.
+  if (!/^-[A-Za-z0-9]{2,}$/.test(token) || token === "-arm64e") return false
+  const at = [...token.slice(1)].findIndex((letter) => values.has(`-${letter}`))
+  return at === token.length - 2
 }
 
 // The program a token names: a path's file name, without a Windows extension,

@@ -1,3 +1,4 @@
+import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Config } from "@/config/config"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -12,7 +13,9 @@ import { Effect } from "effect"
 import { omit } from "remeda"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { ServerAuth } from "@/server/auth"
+import { BrowserSites } from "@/server/browser-sites"
 import { GlobalLifecycle } from "@/server/global-lifecycle"
+import { ZdrState } from "@/zdr/state"
 import { InstanceHttpApi } from "../api"
 import { ConfigLockedError, PromptTrustApproval } from "../groups/config"
 import { markInstanceForDisposal } from "../lifecycle"
@@ -28,18 +31,31 @@ export function configLocked(keys: readonly string[]) {
   })
 }
 
+/**
+ * What an invited guest reads of the owner's config. Vector everywhere's block holds the owner's project folders and
+ * limits, and the zero data retention agreements name their cloud accounts, as every /zdr route, which is the owner's,
+ * would. The sites the owner decided on in Vector's browser stay out too. A guest still learns whether zero data
+ * retention is on, so its app can tell what may leave this conversation.
+ */
+export function guestConfig<T extends ConfigV1.Info>(config: T) {
+  const zdr = ZdrState.current()
+  return {
+    ...BrowserSites.hideFromGuest(omit(config, ["everywhere"])),
+    ...(config.review ? { review: omit(config.review, ["zdrAttested"]) } : {}),
+    zdr: { enabled: zdr.enabled, web: zdr.web },
+  }
+}
+
 export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (handlers) =>
   Effect.gen(function* () {
     const providerSvc = yield* Provider.Service
     const configSvc = yield* Config.Service
 
-    // Every client of the server reads config, including guests invited with
-    // `vector invite`, so stored keys go out as Redaction.MARKER. Config.update
-    // treats a MARKER sent back as "unchanged".
+    // Every client of the server reads config, so stored keys go out as
+    // Redaction.MARKER. Config.update treats a MARKER sent back as "unchanged".
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       const config = { ...Redaction.redactConfig(yield* configSvc.get()), locked: Config.lockedKeys() }
-      // Vector everywhere's block holds the owner's project folders and limits, as on GET /global/config.
-      if (!(yield* RequestOwner.owner)) return omit(config, ["everywhere"])
+      if (!(yield* RequestOwner.owner)) return guestConfig(config)
       return config
     })
 
@@ -52,7 +68,10 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       const locked = Config.lockedIn(ctx.payload, "repository")
       if (locked.length > 0) return yield* configLocked(locked)
       yield* configSvc.update(ctx.payload)
-      yield* markInstanceForDisposal(yield* InstanceState.context)
+      const instance = yield* InstanceState.context
+      // A saved setting reloads the folder; a running dev server stays listed and stoppable.
+      GlobalLifecycle.keepTerminals(instance.directory)
+      yield* markInstanceForDisposal(instance)
       return Redaction.redactConfig(ctx.payload)
     })
 
@@ -65,6 +84,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         ignored: status.ignored,
         settings: status.settings,
         revoked: status.revoked,
+        changed: status.changed,
+        fingerprint: status.fingerprint,
         // The same rules that refuse an approval below: a guest's, and anyone's in a Vector everywhere job's checkout
         // (Config.approve), so they cannot drift apart.
         approvable:
@@ -75,10 +96,13 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     // A folder whose approval was withdrawn, wherever that happened (`vector trust revoke` in a terminal, another
     // Vector), reloads without the settings once no work runs there, as a revoke here reloads it: the status it reports
-    // says it will.
+    // says it will. So does one whose files are the approved ones again, as on another branch: it loads them then.
     const trustStatus = Effect.fn("ConfigHttpApi.trustStatus")(function* () {
       const status = yield* trust()
-      if (status.revoked) yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+      if (status.revoked || (status.trusted && status.ignored)) {
+        yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+        yield* GlobalLifecycle.reloadOutdatedLocations()
+      }
       return status
     })
 
@@ -86,21 +110,21 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
     // says untrusted, for the settings as they are now, which the next approval covers. Changed settings approved before
     // reload as an approval does, and so does every other loaded folder the approval covers.
-    const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
+    const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* (ctx: { query: { fingerprint?: string } }) {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
       const approved = yield* configSvc
-        .approve()
+        .approve(ctx.query.fingerprint)
         .pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
       const status = yield* trust()
       if (!approved) return status
-      const ctx = yield* InstanceState.context
-      yield* markInstanceForDisposal(ctx, { idle: true })
+      const folder = yield* InstanceState.context
+      yield* markInstanceForDisposal(folder, { idle: true })
       // Other folders of the workspace, such as a session in a subfolder of the repository, share the approval but loaded
       // their settings untrusted too. They reload as this one does: each now reports trusted, so no client offers them
       // the approval that would.
       const store = yield* InstanceStore.Service
       yield* Effect.forEach(
-        (yield* store.loaded()).filter((other) => other.directory !== ctx.directory),
+        (yield* store.loaded()).filter((other) => other.directory !== folder.directory),
         (other) =>
           configSvc.trust().pipe(
             Effect.provideService(InstanceRef, other),
@@ -114,9 +138,10 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
+      yield* GlobalLifecycle.reloadOutdatedLocations()
       // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
       // keeps ignoring them until its work ends, which the reply says.
-      if (yield* GlobalLifecycle.working(ctx)) return status
+      if (yield* GlobalLifecycle.working(folder)) return status
       return { ...status, ignored: false }
     })
 
@@ -128,7 +153,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     // Withdraws the approval, with the copies its isolated task checkouts made of it, then reloads every loaded folder
     // that runs settings it loaded trusted and no longer has an approval for, once no work runs there, as an approval
-    // reloads them. Until a folder reloads, the work running in it keeps those settings and its status says revoked.
+    // reloads them, and so does every folder the V2 runner has open. Until a folder reloads, the work running in it keeps
+    // those settings and its status says revoked.
     const revokeTrust = Effect.fn("ConfigHttpApi.revokeTrust")(function* () {
       yield* owner()
       yield* configSvc.revoke()
@@ -147,6 +173,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
+      yield* GlobalLifecycle.reloadOutdatedLocations()
       return status
     })
 
@@ -168,6 +195,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         shown: ctx.payload.files,
       })
       if (result.refused) return yield* new HttpApiError.Conflict({})
+      yield* GlobalLifecycle.reloadOutdatedLocations(true)
       yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return { approved: result.approved.length }
     })

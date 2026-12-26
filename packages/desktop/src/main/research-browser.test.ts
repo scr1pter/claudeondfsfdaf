@@ -20,6 +20,8 @@ import { USER, useResearchNetwork } from "./research-proxy"
 const guard = NetworkGuard.use()
 // Over the 20 MB a page load may receive, sent in chunks with no Content-Length.
 const BIG = 21 * 1024 * 1024
+/** What the endless answer had handed over when its reader went away. */
+const endless = { sent: 0 }
 const web = FakeWeb.start({
   sites: {
     ...FakeWeb.sites(),
@@ -43,7 +45,10 @@ const web = FakeWeb.start({
             pull: (controller) =>
               new Promise<void>((resolve) =>
                 setTimeout(() => {
-                  if (state.open) controller.enqueue(new Uint8Array(1024 * 1024).fill(121))
+                  if (state.open) {
+                    controller.enqueue(new Uint8Array(1024 * 1024).fill(121))
+                    endless.sent += 1024 * 1024
+                  }
                   resolve()
                 }, 10),
               ),
@@ -329,6 +334,7 @@ const electron = {
 mock.module("electron", () => ({ default: electron, ...electron }))
 
 const research = await import("./research-browser")
+const { setLeaving } = await import("./browser-agent")
 
 const ARTICLE = web.url("article", "/")
 // A page on another site, with no robots.txt (so every path is allowed).
@@ -461,6 +467,18 @@ describe("research browsers", () => {
     expect(windows[1]!.destroyed).toBe(true)
   })
 
+  test("asked for while Vector quits, none opens and no window does", async () => {
+    const before = [views.length, windows.length]
+    setLeaving(() => true)
+    const refused = await send({ command: "research.scroll", sessionID: "ses_lead" })
+    setLeaving(() => false)
+    expect(refused).toMatchObject({ ok: false, error: "Vector is quitting." })
+    expect([views.length, windows.length]).toEqual(before)
+    // Its slot and its place in the run are free again.
+    expect((await send({ command: "research.scroll", sessionID: "ses_lead" })).ok).toBe(true)
+    await close("ses_lead")
+  })
+
   test("a run has at most its count of browsers open, and an agent past it waits for one to close", async () => {
     await send({ command: "research.scroll", sessionID: "ses_lead", max: 2 })
     await send({ command: "research.scroll", sessionID: "ses_r1", max: 2 })
@@ -572,7 +590,7 @@ describe("research browsers", () => {
     expect(given[0]).toEqual(["prevented"])
     expect(given[1]![0]).toBe(USER)
     expect(given.slice(2)).toEqual([["prevented"], []])
-    // A client certificate request is answered with none.
+    // A client certificate request is answered with none, said as null: Electron does not take an empty call for one.
     const certificates: unknown[][] = []
     view.webContents.emit(
       "select-client-certificate",
@@ -581,7 +599,7 @@ describe("research browsers", () => {
       [{ subjectName: "user" }],
       (...answer: unknown[]) => certificates.push(answer),
     )
-    expect(certificates).toEqual([["prevented"], []])
+    expect(certificates).toEqual([["prevented"], [null]])
     // The page's scripts are held in the debugger between commands, and file choosers never open.
     const methods = view.webContents.devtools.map(
       (item) =>
@@ -1262,9 +1280,10 @@ describe("research browsers that misbehave", () => {
         )
         .on("error", () => resolve(state.bytes))
     })
-    // Cut soon after the bound: the check runs a few times a second. The proxy counts what it hands the client, chunk
-    // framing included, so the cut can come right after the piece that brought the body itself to 40 MB.
-    expect(received).toBeGreaterThanOrEqual(research.MAX_PAGE_BYTES)
+    // Cut soon after the bound: the check runs a few times a second. The proxy counts what it hands the client, and the
+    // cut drops what is still on its way there, so the site's own count says that 40 MB had been let through.
+    expect(endless.sent).toBeGreaterThanOrEqual(research.MAX_PAGE_BYTES)
+    expect(received).toBeGreaterThan(research.MAX_SUBRESOURCE_BYTES)
     expect(received).toBeLessThan(research.MAX_PAGE_BYTES + 32 * 1024 * 1024)
     expect((await send({ command: "research.scroll", sessionID: "ses_lead" })).refused).toEqual([
       { url: ARTICLE, reason: research.PAGE_CUT },

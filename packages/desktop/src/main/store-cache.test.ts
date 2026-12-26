@@ -45,7 +45,7 @@ function fakeStore(name: string, values = new Map<string, unknown>()) {
   return entry
 }
 
-const { getParallelWorkspace, listParallelWorkspaces, recordParallelWorkspacePreview } = await import(
+const { getParallelWorkspace, listParallelWorkspaces, setParallelWorkspaceRuntimeModel } = await import(
   "./parallel-workspaces"
 )
 const { listSwarmRuns } = await import("./swarm-orchestrator")
@@ -152,16 +152,16 @@ test("a minute of task-route polling reads each store file once", () => {
 })
 
 test("writes are visible to the next read without reading the file again", () => {
-  const entry = open([record("ws-1", userDataPath)])
-  expect(getParallelWorkspace("ws-1")?.previewUrl).toBeUndefined()
-  recordParallelWorkspacePreview("ws-1", "https://preview.example.test")
+  const entry = open([{ ...record("ws-1", userDataPath), runtime: "codex" }])
+  expect(getParallelWorkspace("ws-1")?.runtimeModel).toBeUndefined()
+  setParallelWorkspaceRuntimeModel("ws-1", "gpt-6.1-mini")
   const listed = listParallelWorkspaces()
-  expect(listed[0]).toMatchObject({ id: "ws-1", revision: 4, previewUrl: "https://preview.example.test" })
+  expect(listed[0]).toMatchObject({ id: "ws-1", revision: 4, runtimeModel: "gpt-6.1-mini" })
   expect(entry.reads).toBe(1)
   // What the next process reads back is the same record.
-  expect((entry.values.get("records") as { previewUrl?: string; revision: number }[])[0]).toMatchObject({
+  expect((entry.values.get("records") as { runtimeModel?: string; revision: number }[])[0]).toMatchObject({
     revision: 4,
-    previewUrl: "https://preview.example.test",
+    runtimeModel: "gpt-6.1-mini",
   })
 })
 

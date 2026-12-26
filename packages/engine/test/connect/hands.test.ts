@@ -53,6 +53,7 @@ const fakeAvailability = Layer.succeed(
       }),
     capabilities: () => Effect.die(new Error("connect reads only unavailable()")),
     actions: () => Effect.die(new Error("connect reads only unavailable()")),
+    training: () => Effect.die(new Error("connect reads only unavailable()")),
   }),
 )
 

@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Suggéré",
   "command.category.view": "Affichage",
@@ -272,6 +273,13 @@ export const dict = {
     "Seules les images, les PDF ou les fichiers texte peuvent être joints ici.",
   "prompt.toast.modelAgentRequired.title": "Sélectionnez un agent et un modèle",
   "prompt.toast.modelAgentRequired.description": "Choisissez un agent et un modèle avant d'envoyer un message.",
+  "prompt.zdr.waiting":
+    "Pas encore envoyé. Vector vérifie ce que la rétention zéro des données autorise et enverra votre message dès qu'il le saura. Si vous modifiez le message avant, envoyez-le de nouveau.",
+  "prompt.zdr.unknown.title": "Votre message n'a pas été envoyé",
+  "prompt.zdr.unknown.description":
+    "Vector ne peut pas savoir si la rétention zéro des données est activée : votre message reste donc ici. Envoyez-le de nouveau pour relancer la vérification.",
+  "prompt.zdr.dropped.description":
+    "Vector le vérifiait encore avant l'envoi. Il se trouve toujours dans la zone de message où vous l'avez écrit, vous pouvez donc le renvoyer.",
   "prompt.toast.worktreeCreateFailed.title": "Échec de la création de l'arbre de travail",
   "prompt.toast.sessionCreateFailed.title": "Échec de la création de la session",
   "prompt.toast.shellSendFailed.title": "Échec de l'envoi de la commande shell",
@@ -291,6 +299,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector a ouvert la page de connexion dans votre navigateur. Après votre accord, le navigateur affiche une page qui ne se charge pas, car le moteur de Vector tourne sur un autre ordinateur. Copiez l'adresse complète de cette page depuis la barre d'adresse et collez-la ici.",
   "mcp.signIn.field": "Adresse de la page qui ne s'est pas chargée",
+  "mcp.signIn.noBrowser":
+    "Vector n'a pas pu ouvrir de navigateur. Ouvrez ce lien sur cet ordinateur pour vous connecter : {{url}}",
+  "mcp.signIn.open": "Ouvrir la page de connexion",
   "mcp.signIn.openAgain": "Rouvrir la page de connexion",
   "mcp.signIn.finish": "Terminer la connexion",
   "mcp.signIn.problem.invalid":
@@ -402,10 +413,14 @@ export const dict = {
   "toast.workspace.disabled.title": "Espaces de travail désactivés",
   "toast.workspace.disabled.description": "Seul le worktree principal est affiché dans la barre latérale",
   "toast.permissions.autoaccept.on.title": "Acceptation automatique des permissions",
-  "toast.permissions.autoaccept.on.description":
-    "Les demandes de permission sont approuvées automatiquement. Les modifications de comptes Vector Cloud, les actions sensibles du navigateur, l'utilisation de l'ordinateur et les appels d'outils répétés demandent toujours votre accord.",
+  "toast.permissions.autoaccept.on.description": `Les demandes de permission sont approuvées automatiquement. Les modifications de comptes Vercel et Supabase, les actions sensibles du navigateur, ${Hands.NAME} et les appels d'outils répétés demandent toujours votre accord.`,
   "toast.permissions.autoaccept.off.title": "Acceptation automatique des permissions arrêtée",
   "toast.permissions.autoaccept.off.description": "Les demandes de permission nécessiteront une approbation",
+  "toast.permissions.mode.failed.title": "Vector n'a pas pu changer le mode",
+  "toast.permissions.mode.unknown.description":
+    "Vector n’a pas pu vérifier si une question est posée ici avant les modifications et les commandes. Rien n’a été envoyé ni modifié. Réessayez.",
+  "toast.permissions.mode.refused.description":
+    "Cette conversation a été passée en Manual dans une autre fenêtre ou sur un autre ordinateur. Changez-le là-bas ou commencez une nouvelle conversation.",
   "toast.model.none.title": "Aucun modèle sélectionné",
   "toast.model.none.description": "Connectez un fournisseur pour résumer cette session",
   "toast.file.loadFailed.title": "Échec du chargement du fichier",
@@ -741,7 +756,7 @@ export const dict = {
   "settings.permissions.section.tools": "Outils",
   "settings.permissions.toast.updateFailed.title": "Échec de la mise à jour des permissions",
   "settings.permissions.page.description":
-    "La règle de chaque outil pour l'agent {{agent}} dans ce dossier, d'après vos paramètres et les valeurs par défaut de Vector. Pour changer une règle, modifiez permission dans votre fichier de paramètres.",
+    "La règle de chaque outil pour l'agent {{agent}} dans ce dossier, d'après vos paramètres et les valeurs par défaut de Vector. Pour changer une règle, modifiez permission dans votre fichier de paramètres. En Manual, Vector demande aussi avant chaque modification et chaque commande que votre propre fichier de paramètres n'autorise pas.",
   "settings.permissions.approved.title": "Toujours autorisé",
   "settings.permissions.approved.description":
     "Ce pour quoi vous avez répondu Toujours autoriser dans ce dossier. Cela reste autorisé jusqu'à ce que vous quittiez Vector. Retirez un élément pour que la question soit reposée.",
@@ -806,6 +821,7 @@ export const dict = {
     "Exécuter une commande shell hors du bac à sable du shell. Toujours autoriser laisse chaque commande suivante qui ne peut pas y être placée s'exécuter hors du bac à sable sans demander",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ouvrir un terminal hors du bac à sable du shell. La demande revient à chaque fois",
+  "session.permission.read.link": "{{name}} est un lien vers {{target}}",
   "session.permission.unsandboxed.command": "Commande",
   "session.delete.failed.title": "Échec de la suppression de la session",
   "session.delete.title": "Supprimer la session",

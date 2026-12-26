@@ -33,6 +33,19 @@ describe("parallel agent session scope", () => {
     expect(request.body).not.toHaveProperty("location")
   })
 
+  test("names the folder that was open when it is a folder inside the repository", () => {
+    const request = (openedPath?: string) =>
+      parallelSessionCreateRequest({
+        workspaceId: "workspace-1",
+        workspaceName: "Fix the footer",
+        isolatedPath: "/tmp/workspace-1",
+        sourcePath: "/repo",
+        openedPath,
+      }).body.metadata.vector
+    expect(request("/repo/packages/app")).toMatchObject({ sourcePath: "/repo", openedPath: "/repo/packages/app" })
+    expect(JSON.parse(JSON.stringify(request()))).not.toHaveProperty("openedPath")
+  })
+
   test("uses the real task parent for internally scoped swarm workspaces", () => {
     const request = parallelSessionCreateRequest({
       workspaceId: "worker-1",

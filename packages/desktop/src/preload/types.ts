@@ -1,30 +1,16 @@
 import type { GithubAgentsAPI } from "../../../app/src/features/github-agents/agents-model"
+import type { ImportSigninsAPI } from "../../../app/src/features/browser-agent/import-signins"
 import type { RemoteReviewAsk } from "../../../app/src/context/remote-review-ask"
 import type { VectorAccountPlatform } from "@vectordevai/app/vector-account"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { WslServersPlatform } from "@vectordevai/app/wsl/types"
 import type { UpdaterState } from "@vectordevai/app/updater"
-import type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
-import type {
-  CloudBuildSettings,
-  CloudDatabaseConnection,
-  CloudDeployment,
-  CloudEnvVar,
-  CloudEnvVisibility,
-} from "../main/cloud-console"
-import type {
-  CloudProviderConnection,
-  CloudProviderId,
-  CloudProviderProjectLink,
-  CloudProviderResource,
-} from "../main/cloud-connections"
+import type { CloudProviderId } from "../main/cloud-connections"
 import type { Observed, PageRead } from "../main/browser-page"
 import type { Chip as ResearchBrowserChip } from "../main/research-browser"
-import type { CloudOverview } from "../main/cloud-overview"
 import type { LocalReport, ReportStatuses } from "../main/bug-report"
-import type { SupabaseCommand, SupabaseProgressEvent } from "../main/cloud-supabase"
-import type { VercelCloudApi } from "../main/cloud-vercel-ipc"
 import type { GithubOauthPushInput, GithubPublishInput, GithubPublishResult, GithubStatus } from "../main/github"
 import type {
   GithubAuthStatus,
@@ -130,6 +116,7 @@ export type OpsAPI = {
 }
 
 import type { HostedActionResult, HostedResult } from "../main/hosted-client"
+import type { HostedPaneState, PaneBounds } from "../main/hosted-pane"
 export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 
 /**
@@ -139,8 +126,18 @@ export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 export type HostedAPI = {
   request: (input: unknown) => Promise<HostedResult>
   liveView: (input: { id: string; mode: "view" | "control" }) => Promise<HostedActionResult>
+  /** Closes the run's window if it can type on the computer. Whether one was closed. */
+  endControl: (id: string) => Promise<boolean>
   files: (input: { id: string }) => Promise<HostedActionResult>
   open: (input: { kind: "pull-request" | "recording"; url: string }) => Promise<HostedActionResult>
+  /** The live view over the Cloud computer pane (U49): the app gives a run and a rectangle, and hears its phase. */
+  pane: {
+    open: (input: { id: string; mode: "view" | "control"; bounds: PaneBounds }) => Promise<HostedActionResult>
+    place: (input: { id: string; bounds: PaneBounds; visible: boolean }) => void
+    focus: (id: string) => void
+    close: (id: string) => void
+    onChange: (callback: (state: HostedPaneState) => void) => () => void
+  }
 }
 
 /** Brain Vault on this computer (WP A45): Settings → Memory → Backup. The vault key stays in the main process. */
@@ -160,6 +157,12 @@ export type PhoneAlertsAPI = {
   send: (alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }) => Promise<NotifyResult>
 }
 
+/** Which of Codium's 80% usage alerts this computer has sent, kept once for every window (main/usage-alerts.ts). */
+export type UsageAlertsAPI = {
+  claim: (key: string) => Promise<boolean>
+  release: (key: string) => Promise<void>
+}
+
 export type { AgentTeam, TeamCollaborationGraph, TeamLink, TeamMessage, TeamTopology } from "../main/agent-team-model"
 export type { LocalMemoryState } from "../main/local-memory"
 export type { DesktopLocalStatus } from "../main/local-mode"
@@ -170,24 +173,6 @@ export type {
   PullRequestReviewComment,
   PullRequestSummary,
 } from "../main/github-pr"
-export type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
-export type {
-  CloudBuildSettings,
-  CloudDatabaseConnection,
-  CloudDeployment,
-  CloudDeploymentCheck,
-  CloudEnvVar,
-  CloudEnvVisibility,
-  CloudGitMetadata,
-  CloudRequiredChecks,
-} from "../main/cloud-console"
-export type { VercelCloudApi } from "../main/cloud-vercel-ipc"
-export type {
-  CloudProviderConnection,
-  CloudProviderId,
-  CloudProviderProjectLink,
-  CloudProviderResource,
-} from "../main/cloud-connections"
 export type { GithubOauthPushInput, GithubPublishInput, GithubPublishResult, GithubStatus } from "../main/github"
 export type {
   GithubAuthStatus,
@@ -322,7 +307,8 @@ export type VectorLocalAPI = {
 
 export type LocalMemoryAPI = {
   read: () => Promise<LocalMemoryState>
-  write: (content: string) => Promise<LocalMemoryState>
+  /** `expected` is the text the editor opened; a file that changed since is left alone (`conflict`). */
+  write: (content: string, expected?: string) => Promise<LocalMemoryState>
   clear: () => Promise<LocalMemoryState>
 }
 
@@ -431,6 +417,10 @@ export type FailureMemoryAPI = {
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
+/** What a main window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+/** What a page says about itself: the new design is on, and the person's "Translucent sidebar". */
+export type WindowDesign = { signature: boolean; translucent: boolean }
 export type MicrophonePermissionState = "not-determined" | "granted" | "denied" | "restricted" | "unknown"
 export type FatalRendererError = {
   error: string
@@ -442,16 +432,25 @@ export type FatalRendererError = {
 
 export type BrowserAgentPageEvent = {
   contextId: string
+  /** The tab in front, which this describes. A tab that just opened has no address yet. */
+  tabId?: string
   url: string
   title: string
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page has just crashed: it is blank until it is loaded again. */
+  crashed?: boolean
+  /** The page did not load, and is blank: Chromium's code for why, and the address. */
+  failed?: { code: number; url: string }
+  /** Stopped after the user's own click or address: a download, or the camera, microphone or location. */
+  refused?: "download" | "device"
 }
 
 /**
  * What the agent's browser for one task is doing, sent to every main window whether or not a Preview shows it: its
- * active page, its tab count, whether a command runs, whether a Preview shows it, and `closed` once it is gone.
+ * active page, its tab count, whether a command runs, whether a Preview shows it, `here` when that is this window's, and
+ * `closed` once it is gone.
  */
 export type BrowserAgentActivity = {
   contextId: string
@@ -460,8 +459,20 @@ export type BrowserAgentActivity = {
   tabs: number
   busy: boolean
   shown: boolean
+  here: boolean
   closed: boolean
 }
+
+/** The step Vector is on, drawn over the page. */
+export type BrowserStepPill = {
+  tone: "driving" | "paused" | "waiting"
+  step: string
+  text: string
+  bounds: BrowserAgentBounds
+}
+
+/** What Vector's own browser keeps on this computer: the sites with cookies, and whether sign-ins outlive Vector. */
+export type BrowserSites = { sites: string[]; remember: boolean }
 
 export type BrowserAgentBounds = { x: number; y: number; width: number; height: number }
 
@@ -516,6 +527,10 @@ export type BrowserAutomationRun = {
   page?: PageRead
   /** For observePage: the page's text and its controls, each with a ref handle clickRef takes. */
   observed?: Observed
+  /** inspectDom: how often what was allowed here had been taken back by then, as an import of sign-ins does. */
+  forgotten?: number
+  /** inspectDom: whether the page's site is on this computer, or was opened by the user or with their approval. */
+  approved?: boolean
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -541,10 +556,20 @@ export type BrowserAutomationRun = {
   settled?: { navigated: boolean; idle: boolean; waitedMs: number }
 }
 
-export type BrowserAgentTab = { id: string; url: string; title: string; active: boolean; loading: boolean }
+export type BrowserAgentTab = {
+  id: string
+  url: string
+  title: string
+  active: boolean
+  loading: boolean
+  /** The user keeps this page from Vector (setShared). */
+  private?: boolean
+  /** Who opened the page's site here: the agent only after its asks. Absent once an import took that back. */
+  by?: "agent" | "user"
+}
 
 export type BrowserAgentDialog = {
-  type: "alert" | "confirm" | "prompt" | "beforeunload"
+  type: "alert" | "confirm" | "prompt" | "print" | "beforeunload"
   message: string
   url: string
   at: string
@@ -559,6 +584,36 @@ export type BrowserAgentRequest = {
   error?: string
   at: string
   durationMs?: number
+}
+
+/** One console line for Inspect. `id` stays the same from read to read while the line is kept. */
+export type BrowserAgentConsoleEntry = {
+  id: string
+  /** "debug", "info" (console.log too), "warn" or "error". An uncaught exception is an "error". */
+  level: string
+  message: string
+  /** Where it was logged, as url:line. The line is missing when masking the address took it. */
+  location?: string
+}
+
+/** One finished request for Inspect. `bytes` is the size the server declared, when it declared one. */
+export type BrowserAgentRequestEntry = BrowserAgentRequest & { id: string; bytes?: number }
+
+/**
+ * What Inspect shows of one tab of a task's browser: its console since its last navigation, and its latest requests in
+ * the order they started, earlier pages' included. Secrets of known shapes are masked and long text is cut. `tabId` is
+ * missing when there is no such tab, and both lists are then empty.
+ */
+export type BrowserAgentLogs = {
+  contextId: string
+  tabId?: string
+  url: string
+  /**
+   * How far a device can be zoomed while the page cannot be scaled, such as with developer tools on it: not at all.
+   */
+  zoom?: { least: number; most: number }
+  console: BrowserAgentConsoleEntry[]
+  requests: BrowserAgentRequestEntry[]
 }
 
 export type BrowserAgentInput = {
@@ -595,9 +650,15 @@ export type BrowserAgentInput = {
     | "openTab"
     | "switchTab"
     | "closeTab"
+    | "setShared"
+    | "setHeld"
     | "readLogs"
   url?: string
   allowExternal?: boolean
+  /** The panel opens this address by itself, such as a dev server it found: nothing the user did stands behind it. */
+  auto?: boolean
+  /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
+  focus?: boolean
   selector?: string
   /**
    * A ref_N handle from observePage, for clickRef, typeRef, selectOption and hover, or for inspectDom to name what a
@@ -609,9 +670,17 @@ export type BrowserAgentInput = {
   milliseconds?: number
   deltaY?: number
   bounds?: BrowserAgentBounds
+  /** setBounds: the page is laid out at a device's size and drawn scaled by `zoom`, in corners this round, and in light. */
+  device?: { width: number; height: number; zoom: number; radius: number; light?: boolean }
   visible?: boolean
-  /** A tab handle from listTabs (tab_N), for switchTab and closeTab. */
+  /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
+  /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
+  shared?: boolean
+  /** closeBrowser: the session is gone, and no panel shows its tabs any more, so the user's own close with the agent's. */
+  sessionEnded?: boolean
+  /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
+  held?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */
@@ -620,6 +689,8 @@ export type BrowserAgentInput = {
   button?: "left" | "right"
   /** A driving command runs only while the active tab's page still has this origin: the one the engine checked and asked about. */
   expectOrigin?: string
+  /** Runs only while nothing allowed for the page was taken back since: `forgotten` of the check that was asked about. */
+  expectForgotten?: number
   /** A click runs only while its target still has this name (clickTargetLabel): the one the engine judged. */
   expectLabel?: string
   /** A click runs only while its target still has these names apart (inspectDom's `target.names`, none as []). */
@@ -681,11 +752,27 @@ export type ParallelWorkspaceRecord = {
   id: string
   revision?: number
   name: string
+  /** How the last run ended when it did not finish and left changes, which make the status "needs review". */
+  cutShort?: "failed" | "stopped"
+  /** Its merge was refused, which makes the status "failed" too. The agent's own work is done. */
+  mergeFailure?: "conflict" | "error"
   taskPrompt: string
   runtime: "vector" | ExternalAgent.ChatId
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The main checkout, when sourcePath is a worktree of it: the agent is listed there too. */
+  repositoryPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
+  /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
+  targetBranch?: string
+  /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
+  skipsCommitCheck?: boolean
+  /** A merge left the agent's own folder on the disk. Only Remove deletes it. */
+  folderKept?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -725,7 +812,7 @@ export type ParallelWorkspaceRecord = {
   diff: string
   checkpointPath?: string
   pullRequestUrl?: string
-  /** The latest Vercel preview of this workspace, at its stable branch address when Vercel assigned one. */
+  /** A web preview of this workspace that an earlier version published. */
   previewUrl?: string
   baselineHashes?: Record<string, string>
   contextFiles?: string[]
@@ -743,6 +830,8 @@ export type CreateParallelWorkspaceInput = {
   parentSessionId?: string
   engineParentSessionId?: string
   name?: string
+  /** Without a name, the agent is called after the first words of its task instead of "Agent 2". */
+  nameFromTask?: boolean
   taskPrompt: string
   runtime?: "vector" | ExternalAgent.ChatId
   provider?: string
@@ -929,13 +1018,14 @@ export type ElectronAPI = {
     onChange(callback: () => void): () => void
   }
   phoneAlerts: PhoneAlertsAPI
+  usageAlerts: UsageAlertsAPI
   vault: VaultAPI
   ops: OpsAPI
   hosted: HostedAPI
   askHelpAssistant: (input: {
     messages: { role: "user" | "assistant"; content: string }[]
     context: string
-  }) => Promise<{ reply?: string; error?: string }>
+  }) => Promise<{ reply?: string; error?: string; held?: boolean }>
   agentTeams: AgentTeamsAPI
   convertHeic: (bytes: Uint8Array) => Promise<{ data: Uint8Array; mime: string } | { error: string }>
   runtime: RuntimeAPI
@@ -946,6 +1036,8 @@ export type ElectronAPI = {
   ci: CiAPI
   spendLimits: SpendLimitsAPI
   failureMemory: FailureMemoryAPI
+  /** What this build calls itself: the start screen names its keychain item with it. */
+  appName?: string
   consumeInitialDeepLinks: () => Promise<string[]>
   /** The page handled these deep links, so a relaunch no longer passes the launch's copies on. */
   deepLinksHandled: (urls: string[]) => void
@@ -1002,7 +1094,8 @@ export type ElectronAPI = {
   showWindow: () => Promise<void>
   relaunch: () => void
   getZoomFactor: () => Promise<number>
-  setZoomFactor: (factor: number) => Promise<void>
+  /** `scale`: the zoom is the new design's UI scaling, which a reset and a new window keep. */
+  setZoomFactor: (factor: number, scale?: boolean) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
   getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>
@@ -1012,12 +1105,44 @@ export type ElectronAPI = {
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
   onZoomFactorChanged: (cb: (factor: number) => void) => () => void
   setTitlebar: (theme: TitlebarTheme) => Promise<void>
+  /** The system material behind the sidebar (main/window-material.ts): the page says its design and hears what it got. */
+  windowMaterial: {
+    set: (design: WindowDesign) => Promise<void>
+    onChange: (cb: (material: WindowMaterial) => void) => () => void
+  }
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>
+  /** Reads a tab's console and requests (the active tab's by default). It changes nothing the agent's reports read. */
+  readBrowserAgentLogs: (contextId: string, tabId?: string) => Promise<BrowserAgentLogs>
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** Preview's own tools for the page it shows: picking an element, and the page's errors. */
+  previewInspect: (input: PreviewReport.Input) => Promise<PreviewReport.Result>
+  onPreviewInspect: (cb: (event: PreviewReport.Event) => void) => () => void
+  /** The browser in a window of its own, and the chat card over the page in the full view. */
+  browserWindow: {
+    open: (input: { contextId: string; route: string }) => Promise<void>
+    /** Closes it, which hands its tabs back. */
+    close: (contextId: string) => Promise<void>
+    /** The tasks whose browser is in its own window. */
+    list: () => Promise<string[]>
+    onChange: (cb: (event: { contextId: string; open: boolean }) => void) => () => void
+    /** From a second copy of the app: brings the window with the chat forward, at `href` or at what the chat asks. */
+    showChat: (href?: string) => Promise<void>
+    onShow: (cb: (event: { contextId?: string; href?: string }) => void) => () => void
+    /** Shows the card or moves it; without bounds it goes away. */
+    chatCard: (input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean }) => Promise<void>
+    /** The step over the page; without one it goes away. */
+    stepPill: (pill?: BrowserStepPill) => Promise<void>
+  }
+  browserData: {
+    sites: () => Promise<BrowserSites>
+    /** Clears one listed site, or everything Vector's browser keeps. */
+    clear: (site?: string) => Promise<BrowserSites>
+    remember: (on: boolean) => Promise<BrowserSites>
+  }
   parallelWorkspaces: {
     list: (scope?: { sourcePath?: string; parentSessionId?: string }) => Promise<ParallelWorkspaceRecord[]>
     create: (input: CreateParallelWorkspaceInput) => Promise<ParallelWorkspaceRecord>
@@ -1029,16 +1154,24 @@ export type ElectronAPI = {
     /** The external CLI's model from its next turn; undefined goes back to the CLI's default. */
     setRuntimeModel: (id: string, model?: string) => Promise<ParallelWorkspaceRecord>
     stop: (id: string) => Promise<ParallelWorkspaceRecord>
-    merge: (id: string, force?: boolean, commit?: { message: string }) => Promise<ParallelWorkspaceRecord>
+    /** `expected` is what was on screen: the desktop refuses when the work or the checked out branch is another now. */
+    merge: (
+      id: string,
+      force?: boolean,
+      commit?: { message: string },
+      expected?: { diff?: string; branch?: string },
+    ) => Promise<ParallelWorkspaceRecord>
     mainDiff: (sourcePath: string) => Promise<string>
-    pullRequest: (id: string) => Promise<ParallelWorkspaceRecord>
+    pullRequest: (id: string, expected?: { diff?: string; branch?: string }) => Promise<ParallelWorkspaceRecord>
     mergeSelection: (
       id: string,
       selection: ParallelWorkspaceMergeSelection,
       force?: boolean,
+      expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     discard: (id: string) => Promise<ParallelWorkspaceRecord>
-    remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
+    /** `shown`: the question about files that would go, as it was on screen at this press. */
+    remove: (id: string, shown?: { question: string }) => Promise<ParallelWorkspaceRecord[]>
   }
   agentTasks: {
     list: (input: {
@@ -1078,8 +1211,14 @@ export type ElectronAPI = {
     create: (input: CreateSwarmRunInput) => Promise<SwarmRunRecord>
     resume: (id: string) => Promise<SwarmRunRecord>
     stop: (id: string) => Promise<SwarmRunRecord>
-    merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
-    mergeSelection: (id: string, selection: ParallelWorkspaceMergeSelection, force?: boolean) => Promise<SwarmRunRecord>
+    /** `expected.branch` is the branch that was on screen: with it, the first press goes there, and only there. */
+    merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
+    mergeSelection: (
+      id: string,
+      selection: ParallelWorkspaceMergeSelection,
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => Promise<SwarmRunRecord>
     discard: (id: string) => Promise<SwarmRunRecord>
   }
   backgroundTasks: {
@@ -1087,66 +1226,11 @@ export type ElectronAPI = {
     cancel: (id: string) => Promise<BackgroundTaskRecord>
     clearCompleted: (scope?: { projectPath?: string; taskId?: string }) => Promise<BackgroundTaskRecord[]>
   }
-  publish: {
-    targets: () => Promise<PublishTarget[]>
-    run: (input: PublishProjectInput) => Promise<PublishResult>
-    subscribe: (cb: (event: PublishProgressEvent) => void) => () => void
-  }
+  /** The Vercel and Supabase accounts an earlier version connected: to see, and to disconnect. */
   cloud: {
-    /** The live summary for the session's Cloud card; `directory` may be an agent workspace. */
-    overview: (directory: string) => Promise<CloudOverview>
-    /** Fires whenever cloud state changes; returns the unsubscribe. */
-    onChange: (cb: () => void) => () => void
     connections: {
-      list: () => Promise<CloudProviderConnection[]>
-      connect: (provider: CloudProviderId) => Promise<CloudProviderConnection>
-      /** Ends a browser sign-in `connect` is waiting on; `connect` then rejects. */
-      cancel: (provider: CloudProviderId) => Promise<void>
-      connectWithToken: (provider: CloudProviderId, token: string) => Promise<CloudProviderConnection>
-      disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; detail: string }>
-    }
-    providers: {
-      resources: (provider: CloudProviderId) => Promise<CloudProviderResource[]>
-      links: (projectPath: string, taskId?: string) => Promise<CloudProviderProjectLink[]>
-    }
-    vercel: VercelCloudApi
-    deployments: {
-      list: (projectPath: string, taskId?: string) => Promise<CloudDeployment[]>
-      remove: (projectPath: string, taskId: string | undefined, id: string) => Promise<CloudDeployment[]>
-      check: (projectPath: string, taskId: string | undefined, id: string) => Promise<CloudDeployment>
-      checkAll: (projectPath: string, taskId?: string) => Promise<CloudDeployment[]>
-      rerunChecks: (projectPath: string, taskId: string | undefined, id: string) => Promise<CloudDeployment>
-    }
-    env: {
-      list: (projectPath: string, taskId?: string) => Promise<CloudEnvVar[]>
-      set: (
-        projectPath: string,
-        taskId: string | undefined,
-        key: string,
-        value: string,
-        visibility?: CloudEnvVisibility,
-      ) => Promise<CloudEnvVar[]>
-      remove: (projectPath: string, taskId: string | undefined, key: string) => Promise<CloudEnvVar[]>
-      apply: (projectPath: string, taskId?: string) => Promise<{ written: string; gitignoreUpdated: boolean }>
-    }
-    database: {
-      get: (projectPath: string, taskId?: string) => Promise<CloudDatabaseConnection>
-    }
-    supabase: {
-      run: (
-        command: SupabaseCommand,
-        input: Record<string, unknown>,
-      ) => Promise<{ ok: boolean; error?: string; needsSetup?: boolean; nextStep?: string } & Record<string, unknown>>
-      subscribe: (cb: (event: SupabaseProgressEvent) => void) => () => void
-    }
-    build: {
-      get: (projectPath: string, taskId?: string) => Promise<CloudBuildSettings | null>
-      detect: (projectPath: string, taskId?: string) => Promise<CloudBuildSettings>
-      set: (
-        projectPath: string,
-        taskId: string | undefined,
-        input: Omit<CloudBuildSettings, "source" | "updatedAt">,
-      ) => Promise<CloudBuildSettings>
+      saved: () => Promise<{ provider: CloudProviderId; account?: string }[]>
+      disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; missing?: boolean }>
     }
   }
   github: {
@@ -1209,4 +1293,15 @@ export type ElectronAPI = {
   }
   exportDebugLogs: () => Promise<string>
   recordFatalRendererError: (error: FatalRendererError) => Promise<void>
+  /** Sign-ins from Chrome for Vector's own browser, on a Mac. */
+  importSignins: ImportSigninsAPI
+  /**
+   * A PNG data URL of an HTML page drawn out of sight, with no network. `assets` are the files it names, by the path
+   * they have from the page's own folder (no `..`). `{ ok: false }` when it cannot be drawn, without saying why.
+   */
+  captureArtifact: (input: {
+    html: string
+    width: number
+    assets: Record<string, { mime: string; base64: string }>
+  }) => Promise<{ ok: true; png: string; height: number } | { ok: false }>
 }

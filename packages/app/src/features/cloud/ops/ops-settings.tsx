@@ -1,22 +1,16 @@
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
-import { createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
+import { createSignal, For, Show, type JSX } from "solid-js"
 import { usePlatform } from "@/context/platform"
+import { oneClick } from "@/utils/one-press"
 import { Page } from "@/components/settings-v2/parts/page"
-import { onCodiumChange } from "@/vector-account"
-import { PHONE_ORIGIN, phonePath } from "@/phone/config"
 import { BeforeAfter } from "./before-after"
 import {
   ago,
+  approveTarget,
   canFix,
   cardState,
   checksLine,
-  decodeCardAnswer,
-  decodeCards,
-  decodeDomains,
-  decodeIncidents,
-  decodeMonitors,
-  decodeReleases,
   domainStatusLine,
   healthLines,
   imagePairs,
@@ -25,19 +19,30 @@ import {
   intervalLine,
   manualReason,
   monitorStatusLine,
-  opsErrorText,
-  opsParts,
-  opsSections,
   PART_LINES,
   releaseLine,
   rollbackLabel,
   SNOOZE_HOURS,
+  undoTarget,
   verdictLine,
-  type OpsCard,
   type OpsIncident,
   type OpsPerk,
 } from "./ops-model"
 import type { OpsMergeRequest, OpsRequest } from "./ops-requests"
+import {
+  opsFailure,
+  PHONE_ALERTS_URL,
+  useCard,
+  useCards,
+  useChecks,
+  useIncidents,
+  useOps,
+  useReleases,
+  type OpsAct,
+  type OpsCall,
+  type OpsMerge,
+  type OpsSection,
+} from "./use-ops"
 import "./ops.css"
 
 // Settings → Production (WP A50): the desktop's production-check screens. Incidents with snooze, "Fix it" and Undo;
@@ -46,73 +51,15 @@ import "./ops.css"
 // decides each action from the plan (S1). Undo and Approve open the pull request in GitHub or merge it here with the
 // person's own GitHub sign-in: Vector's server never merges (S9). Each part shows only when listed (H1).
 
-type Section = "incidents" | "releases" | "cards" | "checks"
-const LABELS: Record<Section, string> = {
+const LABELS: Record<OpsSection, string> = {
   incidents: "Incidents",
   releases: "Releases",
   cards: "Ship Desk",
   checks: "Domains and URLs",
 }
-const PHONE_ALERTS_URL = `${PHONE_ORIGIN}${phonePath("notifications")}`
-
-type Answer =
-  | { ok: true; body: Record<string, unknown> }
-  | { ok: false; status?: number; code?: string; message: string }
-
 export function SettingsProduction() {
   const platform = usePlatform()
-  const [plan, { refetch: refetchPlan }] = createResource(
-    () => Boolean(platform.vectorAccount?.codium),
-    () => platform.vectorAccount?.codium?.().catch(() => undefined),
-  )
-  onCleanup(onCodiumChange(() => void refetchPlan()))
-  const parts = createMemo<OpsPerk[]>(() => opsParts(plan.latest))
-  const shown = createMemo(() => opsSections(parts()))
-  const sections = () =>
-    (["incidents", "releases", "cards", "checks"] as const).filter((section) =>
-      section === "checks" ? shown().domains || shown().monitors : shown()[section],
-    )
-  const [section, setSection] = createSignal<Section>()
-  const current = () => section() ?? sections()[0]
-  const [problem, setProblem] = createSignal<string>()
-  const [notice, setNotice] = createSignal<string>()
-  const [busy, setBusy] = createSignal(false)
-
-  const call = async (request: OpsRequest): Promise<Record<string, unknown>> => {
-    const ops = platform.ops
-    if (!ops) throw { message: "Production checks open in the Vector desktop app." }
-    const answer: Answer = await ops.request(request).catch(() => ({ ok: false as const, message: "" }))
-    if (!answer.ok) throw answer
-    return answer.body
-  }
-  const act = async (request: OpsRequest, message: string, after: () => unknown) => {
-    if (busy()) return
-    setBusy(true)
-    setProblem(undefined)
-    setNotice(undefined)
-    try {
-      await call(request)
-      setNotice(message)
-      after()
-    } catch (cause) {
-      setProblem(opsErrorText(cause as { status?: number; code?: string; message?: string }))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const merge = async (target: OpsMergeRequest, after: () => unknown) => {
-    const ops = platform.ops
-    if (!ops || busy()) return
-    setBusy(true)
-    setProblem(undefined)
-    setNotice(undefined)
-    const answer = await ops.merge(target).catch(() => ({ ok: false as const, message: "GitHub did not merge it." }))
-    setBusy(false)
-    if (answer.ok) {
-      setNotice(answer.message)
-      after()
-    } else setProblem(answer.message)
-  }
+  const ops = useOps()
 
   return (
     <div class="settings-v2-content-root">
@@ -123,13 +70,13 @@ export function SettingsProduction() {
       >
         <div class="settings-ops" data-component="settings-production">
           <Show
-            when={platform.ops}
+            when={ops.available()}
             fallback={<p class="settings-ops-muted">Production checks open in the Vector desktop app.</p>}
           >
             <ul class="settings-ops-parts">
-              <For each={parts()}>{(part) => <li>{PART_LINES[part]}</li>}</For>
+              <For each={ops.parts()}>{(part) => <li>{PART_LINES[part]}</li>}</For>
             </ul>
-            <Show when={plan.latest?.listed?.includes("alerts")}>
+            <Show when={ops.alerts()}>
               <div class="settings-ops-note" role="note">
                 <span>On Call and Ship Desk alert your phone. Turn alerts on in the phone app.</span>
                 <ButtonV2 variant="outline" onClick={() => platform.openLink(PHONE_ALERTS_URL)}>
@@ -137,20 +84,16 @@ export function SettingsProduction() {
                 </ButtonV2>
               </div>
             </Show>
-            <Show when={sections().length > 1}>
+            <Show when={ops.sections().length > 1}>
               <div class="settings-ops-tabs" role="tablist" aria-label="Production">
-                <For each={sections()}>
+                <For each={ops.sections()}>
                   {(item) => (
                     <button
                       type="button"
                       role="tab"
                       class="settings-ops-tab"
-                      aria-selected={current() === item}
-                      onClick={() => {
-                        setSection(item)
-                        setProblem(undefined)
-                        setNotice(undefined)
-                      }}
+                      aria-selected={ops.current() === item}
+                      onClick={() => ops.pick(item)}
                     >
                       {LABELS[item]}
                     </button>
@@ -158,31 +101,31 @@ export function SettingsProduction() {
                 </For>
               </div>
             </Show>
-            <Show when={problem()}>
+            <Show when={ops.problem()}>
               {(message) => (
                 <p role="alert" class="settings-ops-error">
                   {message()}
                 </p>
               )}
             </Show>
-            <Show when={notice()}>
+            <Show when={ops.notice()}>
               {(message) => (
                 <p role="status" class="settings-ops-muted">
                   {message()}
                 </p>
               )}
             </Show>
-            <Show when={current() === "incidents"}>
-              <Incidents call={call} act={act} merge={merge} busy={busy()} parts={parts()} />
+            <Show when={ops.current() === "incidents"}>
+              <Incidents call={ops.call} act={ops.act} merge={ops.merge} busy={ops.busy()} parts={ops.parts()} />
             </Show>
-            <Show when={current() === "releases"}>
-              <Releases call={call} />
+            <Show when={ops.current() === "releases"}>
+              <Releases call={ops.call} />
             </Show>
-            <Show when={current() === "cards"}>
-              <Cards call={call} merge={merge} busy={busy()} />
+            <Show when={ops.current() === "cards"}>
+              <Cards call={ops.call} merge={ops.merge} busy={ops.busy()} />
             </Show>
-            <Show when={current() === "checks"}>
-              <Checks call={call} act={act} busy={busy()} showMonitors={shown().monitors} />
+            <Show when={ops.current() === "checks"}>
+              <Checks call={ops.call} act={ops.act} busy={ops.busy()} showMonitors={ops.shown().monitors} />
             </Show>
           </Show>
         </div>
@@ -191,15 +134,9 @@ export function SettingsProduction() {
   )
 }
 
-type Call = (request: OpsRequest) => Promise<Record<string, unknown>>
-type Act = (request: OpsRequest, message: string, after: () => unknown) => Promise<void>
-type Merge = (target: OpsMergeRequest, after: () => unknown) => Promise<void>
-
-const failure = (error: unknown) => opsErrorText(error as { status?: number; code?: string; message?: string })
-
 function Loading(props: { when: unknown; error: unknown; label: string; children: JSX.Element }) {
   return (
-    <Show when={!props.error} fallback={<p class="settings-ops-error">{failure(props.error)}</p>}>
+    <Show when={!props.error} fallback={<p class="settings-ops-error">{opsFailure(props.error)}</p>}>
       <Show when={props.when} fallback={<p class="settings-ops-muted">Loading {props.label}…</p>}>
         {props.children}
       </Show>
@@ -208,7 +145,7 @@ function Loading(props: { when: unknown; error: unknown; label: string; children
 }
 
 /** A merge with the person's own GitHub sign-in, asked twice so it never happens on one stray click. */
-function MergeButton(props: { label: string; busy: boolean; onMerge: () => void }) {
+export function MergeButton(props: { label: string; busy: boolean; onMerge: () => void }) {
   const [sure, setSure] = createSignal(false)
   return (
     <Show
@@ -222,10 +159,10 @@ function MergeButton(props: { label: string; busy: boolean; onMerge: () => void 
       <ButtonV2
         variant="contrast"
         disabled={props.busy}
-        onClick={() => {
+        onClick={oneClick(() => {
           setSure(false)
           props.onMerge()
-        }}
+        })}
       >
         Merge with my GitHub sign-in
       </ButtonV2>
@@ -236,12 +173,8 @@ function MergeButton(props: { label: string; busy: boolean; onMerge: () => void 
   )
 }
 
-function Incidents(props: { call: Call; act: Act; merge: Merge; busy: boolean; parts: OpsPerk[] }) {
-  const [incidents, { refetch }] = createResource(async () => decodeIncidents(await props.call({ kind: "incidents" })))
-  const sorted = () =>
-    [...(incidents.latest ?? [])].sort((left, right) =>
-      left.state === right.state ? right.openedAt - left.openedAt : left.state === "open" ? -1 : 1,
-    )
+function Incidents(props: { call: OpsCall; act: OpsAct; merge: OpsMerge; busy: boolean; parts: OpsPerk[] }) {
+  const { incidents, sorted, refetch } = useIncidents(props.call)
   return (
     <div class="settings-ops-section">
       <Loading when={incidents.latest} error={incidents.error} label="incidents">
@@ -334,19 +267,8 @@ function IncidentCard(props: {
               <ButtonV2 variant="outline" onClick={() => platform.openLink(undo().url)}>
                 Open revert pull request #{undo().number}
               </ButtonV2>
-              <Show when={release()?.repository && props.incident.state === "open"}>
-                <MergeButton
-                  label="Undo here"
-                  busy={props.busy}
-                  onMerge={() =>
-                    props.merge({
-                      repository: release()!.repository!,
-                      number: undo().number,
-                      // At the commit Vector opened: GitHub refuses the merge if someone pushed to the branch since.
-                      ...(undo().headSha ? { headSha: undo().headSha } : {}),
-                    })
-                  }
-                />
+              <Show when={undoTarget(props.incident)}>
+                {(target) => <MergeButton label="Undo here" busy={props.busy} onMerge={() => props.merge(target())} />}
               </Show>
             </>
           )}
@@ -433,8 +355,8 @@ function IncidentCard(props: {
   )
 }
 
-function Releases(props: { call: Call }) {
-  const [releases] = createResource(async () => decodeReleases(await props.call({ kind: "releases" })))
+function Releases(props: { call: OpsCall }) {
+  const [releases] = useReleases(props.call)
   return (
     <div class="settings-ops-section">
       <Loading when={releases.latest} error={releases.error} label="releases">
@@ -457,8 +379,8 @@ function Releases(props: { call: Call }) {
   )
 }
 
-function Cards(props: { call: Call; merge: Merge; busy: boolean }) {
-  const [cards, { refetch }] = createResource(async () => decodeCards(await props.call({ kind: "cards" })))
+function Cards(props: { call: OpsCall; merge: OpsMerge; busy: boolean }) {
+  const [cards, { refetch }] = useCards(props.call)
   const [open, setOpen] = createSignal<string>()
   return (
     <div class="settings-ops-section">
@@ -504,12 +426,14 @@ function Cards(props: { call: Call; merge: Merge; busy: boolean }) {
                 id={id()}
                 busy={props.busy}
                 onBack={() => setOpen(undefined)}
-                merge={(target) =>
+                merge={(target) => {
+                  const merged = id()
                   void props.merge(target, () => {
-                    setOpen(undefined)
+                    // The answer can come after another card was opened, which stays.
+                    if (open() === merged) setOpen(undefined)
                     void refetch()
                   })
-                }
+                }}
               />
             )}
           </Show>
@@ -520,25 +444,14 @@ function Cards(props: { call: Call; merge: Merge; busy: boolean }) {
 }
 
 function CardView(props: {
-  call: Call
+  call: OpsCall
   id: string
   busy: boolean
   onBack: () => void
   merge: (target: OpsMergeRequest) => void
 }) {
   const platform = usePlatform()
-  const [card] = createResource(async () => decodeCardAnswer(await props.call({ kind: "card", id: props.id })))
-  const [shots] = createResource(card, async (current: OpsCard | undefined) => {
-    const ops = platform.ops
-    if (!current || !ops) return new Map<number, string>()
-    const entries = await Promise.all(
-      current.images.map(async (image) => {
-        const answer = await ops.image({ card: current.id, n: image.n }).catch(() => undefined)
-        return [image.n, answer?.ok ? answer.src : undefined] as const
-      }),
-    )
-    return new Map(entries.filter((entry): entry is readonly [number, string] => entry[1] !== undefined))
-  })
+  const { card, shots } = useCard(props.call, () => props.id)
   return (
     <div class="settings-ops-detail">
       <ButtonV2 variant="outline" onClick={props.onBack}>
@@ -596,18 +509,10 @@ function CardView(props: {
                     </ButtonV2>
                   )}
                 </Show>
-                <Show when={current().state === "open" && !current().draft}>
-                  <MergeButton
-                    label="Approve and merge"
-                    busy={props.busy}
-                    onMerge={() =>
-                      props.merge({
-                        repository: current().approve.repository,
-                        number: current().approve.number,
-                        headSha: current().approve.headSha,
-                      })
-                    }
-                  />
+                <Show when={approveTarget(current())}>
+                  {(target) => (
+                    <MergeButton label="Approve and merge" busy={props.busy} onMerge={() => props.merge(target())} />
+                  )}
                 </Show>
               </div>
               <p class="settings-ops-muted">
@@ -621,20 +526,10 @@ function CardView(props: {
   )
 }
 
-function Checks(props: { call: Call; act: Act; busy: boolean; showMonitors: boolean }) {
-  const [domains, { refetch: refetchDomains }] = createResource(async () =>
-    decodeDomains(await props.call({ kind: "domains" })),
-  )
-  const [monitors, { refetch: refetchMonitors }] = createResource(
-    () => props.showMonitors,
-    async () => decodeMonitors(await props.call({ kind: "monitors" })),
-  )
+function Checks(props: { call: OpsCall; act: OpsAct; busy: boolean; showMonitors: boolean }) {
+  const { domains, monitors, refresh } = useChecks(props.call, () => props.showMonitors)
   const [domain, setDomain] = createSignal("")
   const [url, setUrl] = createSignal("")
-  const refresh = () => {
-    void refetchDomains()
-    if (props.showMonitors) void refetchMonitors()
-  }
   return (
     <div class="settings-ops-section">
       <h3 class="settings-ops-heading">Domains</h3>

@@ -8,6 +8,7 @@ beforeEach(() => {
   document.head.innerHTML = ""
   document.documentElement.removeAttribute("data-theme")
   document.documentElement.removeAttribute("data-color-scheme")
+  document.documentElement.removeAttribute("data-shell")
   localStorage.clear()
   Object.defineProperty(window, "matchMedia", {
     value: () => ({ matches: false }) as MediaQueryList,
@@ -148,3 +149,18 @@ describe("theme preload", () => {
     })
   })
 }
+
+describe("signature flag preload", () => {
+  test("sets data-shell from the Signature mirror, and leaves it off otherwise", () => {
+    run()
+    expect(document.documentElement.dataset.shell).toBeUndefined()
+
+    localStorage.setItem("vector.signature.v1", "0")
+    run()
+    expect(document.documentElement.dataset.shell).toBeUndefined()
+
+    localStorage.setItem("vector.signature.v1", "1")
+    run()
+    expect(document.documentElement.dataset.shell).toBe("signature")
+  })
+})

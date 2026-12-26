@@ -1,14 +1,39 @@
 import type { Event as SchemaEvent } from "@vectordevai/schema/event"
 import type { ServerEvent } from "@vectordevai/schema/server-event"
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
+import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
+import { useSettings } from "@/context/settings"
+import { useSignature } from "@/signature/flag"
+import { uuid } from "@/utils/uuid"
 
 type Presence = SchemaEvent.Data<typeof ServerEvent.ClientJoined>
 type Notice = { username: string; kind: "joined" | "left" }
 
 const NOTICE_MS = 4000
 const RECONNECT_MS = 1000
+/** The user name everyone gets who has not chosen one: it names nobody. */
+const NO_NAME = "vector"
+const PROFILE_KEY = "vector.presence.profile:"
+
+/**
+ * A random mark that all windows of this app profile send with their subscription, so the server does not announce one
+ * person's windows to each other. The server keeps it to itself, and each server gets another one, so none of them can
+ * use it elsewhere. Undefined without storage: then a window counts alone.
+ */
+function profile(server: string) {
+  const key = PROFILE_KEY + server
+  try {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, uuid())
+    // Read back, as another window may have written its own meanwhile.
+    return localStorage.getItem(key) ?? undefined
+  } catch {
+    return undefined
+  }
+}
 
 function isPresence(value: unknown): value is Presence {
   if (!value || typeof value !== "object") return false
@@ -27,6 +52,12 @@ function isPresence(value: unknown): value is Presence {
  */
 export function PresenceBanner() {
   const sdk = useSDK()
+  const language = useLanguage()
+  const signature = useSignature()
+  const settings = useSettings()
+  const serverSDK = useServerSDK()
+  // Not known before the settings are read. A subscription without the mark would announce this window as somebody.
+  const marked = createMemo(() => (settings.ready() ? settings.shell.signature() : undefined))
   const [peers, setPeers] = createStore<Record<string, Presence>>({})
   const [notice, setNotice] = createSignal<Notice>()
 
@@ -34,12 +65,18 @@ export function PresenceBanner() {
   const names = createMemo(() =>
     Object.values(peers)
       .map((peer) => peer.username)
+      .filter((name) => !signature() || name !== NO_NAME)
       .sort()
       .join(", "),
   )
 
+  const others = () => language.t(`vxs.header.presence.${count() === 1 ? "one" : "many"}`, { count: count() })
+
   createEffect(() => {
     const dir = sdk()
+    const on = marked()
+    if (on === undefined) return
+    const server = untrack(() => ServerConnection.key(serverSDK().server))
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
@@ -78,8 +115,11 @@ export function PresenceBanner() {
     const run = async () => {
       while (!stopped) {
         try {
+          // Read at each connection: two windows that started together agree from the next one on.
+          const mark = on ? profile(server) : undefined
           const events = await dir.client.event.subscribe(undefined, {
             signal: abort.signal,
+            ...(mark ? { headers: { "x-vector-profile": mark } } : {}),
             onSseError: () => {},
           })
           for await (const event of events.stream) {
@@ -113,7 +153,11 @@ export function PresenceBanner() {
             aria-live="polite"
           >
             <span class="size-1.5 shrink-0 rounded-full bg-current opacity-70" aria-hidden="true" />
-            {current().username} {current().kind}
+            <Show when={signature()} fallback={`${current().username} ${current().kind}`}>
+              {current().username === NO_NAME
+                ? language.t(`vxs.header.presence.${current().kind}`)
+                : language.t(`vxs.header.presence.${current().kind}Name`, { name: current().username })}
+            </Show>
           </span>
         )}
       </Show>
@@ -121,10 +165,16 @@ export function PresenceBanner() {
         <span
           class="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-weak-base bg-surface-panel px-2 text-12-regular text-text-weak"
           title={names()}
-          aria-label={`You and ${count()} ${count() === 1 ? "teammate" : "teammates"}: ${names()}`}
+          aria-label={
+            signature()
+              ? [others(), names()].filter(Boolean).join(": ")
+              : `You and ${count()} ${count() === 1 ? "other" : "others"}: ${names()}`
+          }
         >
           <span class="size-1.5 shrink-0 rounded-full bg-current opacity-70" aria-hidden="true" />
-          You + {count()} {count() === 1 ? "teammate" : "teammates"}
+          <Show when={signature()} fallback={`You + ${count()} ${count() === 1 ? "other" : "others"}`}>
+            {others()}
+          </Show>
         </span>
       </Show>
     </div>

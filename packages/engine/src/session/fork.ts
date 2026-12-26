@@ -47,7 +47,13 @@ export type Prefix = {
 }
 
 /** A prefix as kept: the instance directory and Vector Local state it was sent under, and when. */
-export type Remembered = Prefix & { readonly directory: string; readonly egress: boolean; readonly at: number }
+export type Remembered = Prefix & {
+  readonly directory: string
+  readonly egress: boolean
+  /** Whether the request counted what it carried for the network log (Egress.recording). */
+  readonly logged: boolean
+  readonly at: number
+}
 
 export type InheritInput = {
   readonly session: { readonly id: SessionID; readonly parentID?: SessionID }
@@ -97,6 +103,8 @@ export interface Interface {
   readonly hold: (messageID: MessageID, child: SessionID) => Effect.Effect<boolean>
   readonly release: (child: SessionID) => Effect.Effect<void>
   readonly prefix: (messageID: MessageID) => Effect.Effect<Remembered | undefined>
+  /** The model refused this session's signed thoughts, so what it inherits, if it is a fork, goes without them. */
+  readonly refused: (sessionID: SessionID) => Effect.Effect<void>
   /** The history a fork inherits, or undefined for a session that is not a fork or that has compacted since. */
   readonly inherited: (i: InheritInput) => Effect.Effect<Inherited | undefined>
   /** The request shape every prompt into a fork keeps: its first own message's, else its launching step's. */
@@ -120,6 +128,8 @@ type State = {
   readonly holds: Map<SessionID, Hold>
   /** Inherited histories, computed once per point so every sibling and every step sends the same bytes. */
   readonly windows: Map<MessageID, SessionV1.WithParts[]>
+  /** The sessions whose model refused signed thoughts. */
+  readonly bare: Set<SessionID>
 }
 type Step = { readonly done: Deferred.Deferred<Outcome>; outcome?: Outcome }
 
@@ -185,7 +195,7 @@ const layer = Layer.effect(
     }
 
     const state = yield* InstanceState.make<State>(() =>
-      Effect.succeed({ entries: new Map(), latest: new Map(), holds: new Map(), windows: new Map() }),
+      Effect.succeed({ entries: new Map(), latest: new Map(), holds: new Map(), windows: new Map(), bare: new Set() }),
     )
 
     const current = Effect.fnUntraced(function* () {
@@ -201,6 +211,7 @@ const layer = Layer.effect(
         ...prefix,
         directory: yield* InstanceState.directory,
         egress: Egress.policy().enabled,
+        logged: Egress.recording(),
         at: yield* Clock.currentTimeMillis,
       })
       st.latest.set(prefix.sessionID, prefix.messageID)
@@ -262,6 +273,10 @@ const layer = Layer.effect(
       return (yield* current()).entries.get(messageID)
     })
 
+    const refused: Interface["refused"] = Effect.fn("SessionFork.refused")(function* (sessionID) {
+      ;(yield* current()).bare.add(sessionID)
+    })
+
     const inherited: Interface["inherited"] = Effect.fn("SessionFork.inherited")(function* (i) {
       const fork = i.record.fork
       if (!fork?.from || i.session.parentID === undefined || i.session.parentID !== i.record.parentSessionID)
@@ -295,12 +310,22 @@ const layer = Layer.effect(
         entry.personal === i.personal &&
         entry.audience === i.audience &&
         entry.egress === Egress.policy().enabled &&
+        entry.logged === Egress.recording() &&
         sameDirectory(entry.directory, yield* InstanceState.directory) &&
         !i.guest
       // A fresh copy every call: reminders are pushed into the messages a step sends, never into the kept history.
       // Hands frames belong to the attended model, including copies in native/provider result envelopes, never a fork.
+      // Without the parent's prefix, or without the computer tool in it, the fork has instructions and tools of its own.
+      // A model that binds a thought to those would refuse the parent's at every step, and they are stored there. So
+      // would any other model that has refused them once.
+      const unsigned =
+        st.bare.has(i.session.id) ||
+        (ProviderTransform.bindsThoughts({ api: { id: i.model.modelID } }) &&
+          !(warm && !Object.hasOwn(entry.request.tools, "computer")))
       return {
-        messages: ComputerScreenshots.stripHistory(structuredClone(window)),
+        messages: ComputerScreenshots.stripHistory(structuredClone(window)).map((message) =>
+          unsigned ? { ...message, parts: message.parts.map(MessageV2.unsigned) } : message,
+        ),
         ...(warm ? { prefix: { ...entry, request: inheritedRequest(entry.request) } } : {}),
       }
     })
@@ -338,7 +363,7 @@ const layer = Layer.effect(
       }
     })
 
-    return Service.of({ remember, stepFinished, ready, hold, release, prefix, inherited, userFields })
+    return Service.of({ remember, stepFinished, ready, hold, release, prefix, refused, inherited, userFields })
   }),
 )
 

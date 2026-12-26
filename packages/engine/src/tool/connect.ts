@@ -370,7 +370,7 @@ export const ConnectTool = Tool.define(
           if (!flags.experimentalConnect) return refused(params.action, "not-allowed", "Connected tools off", OFF)
           if (ctx.agent !== "build") return refused(params.action, "not-allowed", "Not allowed", NOT_BUILD)
           // Not offered while zero data retention keeps the web off; a step that began before it was set hands nothing off.
-          if (ZdrState.webOff()) throw new Error(ZdrState.WEB_OFF)
+          if (ZdrState.webOff(ctx.sessionID)) throw new Error(ZdrState.WEB_OFF)
           const session = yield* sessions.get(ctx.sessionID).pipe(Effect.orElseSucceed(() => undefined))
           // A subagent or one of Vector's hidden helpers never hands work off (no chains, I9).
           if (!session || ctx.parentID !== undefined || session.parentID !== undefined || session.internal)

@@ -1,11 +1,13 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createResource, createSignal, type Accessor } from "solid-js"
 import type { AssistantMessage, MemoryEntry } from "@vectordevai/sdk/v2/client"
 import { ReplyFooter } from "@vectordevai/session-ui/message-part"
 import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { ERASE_SESSION, UNDONE, entryText } from "@/components/settings-v2/memory-model"
+import { ERASE_SESSION, SKILL_UNDONE, UNDONE, entryText } from "@/components/settings-v2/memory-model"
+import { useSignature } from "@/signature/flag"
+import { held } from "@/utils/resource"
 import { SKILL_ID, chipLabel, learnedFrom, watchLearned } from "./learned"
 import "./learned-chip.css"
 
@@ -14,8 +16,8 @@ export function registerLearnedChip() {
   ReplyFooter.register(LearnedChip)
 }
 
-type Action = "undo" | "approve" | "reject"
-type Done = "undone" | "approved" | "rejected" | `failed-${Action}`
+export type LearnedAction = "undo" | "approve" | "reject"
+type Done = "undone" | "approved" | "rejected" | `failed-${LearnedAction}`
 
 /**
  * "Learned 2 things" under a reply: what Vector's learner kept from the request's typed words, or from what the user
@@ -25,23 +27,114 @@ type Done = "undone" | "approved" | "rejected" | `failed-${Action}`
  * nothing.
  */
 function LearnedChip(props: { message: AssistantMessage }) {
+  const signature = useSignature()
+  // The new design draws its own under the reply (signature/screens/brain/in-session.tsx).
+  return (
+    <Show when={!signature()}>
+      <Chip message={props.message} />
+    </Show>
+  )
+}
+
+function Chip(props: { message: AssistantMessage }) {
+  const learned = createLearned(() => props.message)
+  const [open, setOpen] = createSignal(false)
+
+  return (
+    <Show when={learned.items().length > 0 || learned.notice()}>
+      <div data-component="learned-chip" data-open={open() ? "" : undefined}>
+        <Show when={learned.items().length > 0}>
+          <div data-slot="learned-chip-row">
+            <button
+              type="button"
+              data-slot="learned-chip-trigger"
+              aria-expanded={open()}
+              title={learned.label()}
+              onClick={() => setOpen((value) => !value)}
+            >
+              <Icon name="brain" size="small" />
+              <span data-slot="learned-chip-label">{learned.label()}</span>
+            </button>
+            <Show when={!open() && learned.items().length === 1 ? learned.items()[0] : undefined}>
+              {(entry) => <Actions entry={entry()} done={learned.done()[entry().id]} act={learned.act} />}
+            </Show>
+          </div>
+        </Show>
+        <Show when={open()}>
+          <ul data-slot="learned-chip-items">
+            <For each={learned.items()}>
+              {(entry) => (
+                <li data-slot="learned-chip-item">
+                  <p data-slot="learned-chip-text">
+                    {entry.skill ? `${entry.skill.name}: ${entry.skill.description}` : entryText(entry)}
+                  </p>
+                  <p data-slot="learned-chip-meta">
+                    {entry.skill
+                      ? "A skill drafted from how this run turned a failing check green"
+                      : learned.typed().has(entry.id)
+                        ? "From what you typed"
+                        : "From what you ticked on the plan card"}
+                    {entry.scope === "personal" ? " · every repository" : " · this repository"}
+                  </p>
+                  <Actions entry={entry} done={learned.done()[entry.id]} act={learned.act} />
+                </li>
+              )}
+            </For>
+          </ul>
+          <div data-slot="learned-chip-erase">
+            <Show
+              when={learned.erasing()}
+              fallback={
+                <ButtonV2 size="small" variant="ghost" onClick={() => learned.setErasing("confirm")}>
+                  {ERASE_SESSION.action}
+                </ButtonV2>
+              }
+            >
+              <p data-slot="learned-chip-meta">{ERASE_SESSION.confirm}</p>
+              <ButtonV2
+                size="small"
+                variant="danger"
+                disabled={learned.erasing() === "busy"}
+                onClick={() => void learned.erase()}
+              >
+                Erase
+              </ButtonV2>
+              <ButtonV2 size="small" variant="ghost" onClick={() => learned.setErasing(undefined)}>
+                Cancel
+              </ButtonV2>
+            </Show>
+          </div>
+        </Show>
+        <Show when={learned.notice()}>
+          <p data-slot="learned-chip-notice" role="status">
+            {learned.notice()}
+          </p>
+        </Show>
+      </div>
+    </Show>
+  )
+}
+
+/** What the chip under a reply draws, in either shell: the entries learned from its request, and what can be done to them. */
+export function createLearned(message: Accessor<AssistantMessage>) {
   const sdk = useSDK()
   const sync = useSync()
   createEffect(() => watchLearned(sdk().event))
-  const [open, setOpen] = createSignal(false)
   const [version, setVersion] = createSignal(0)
   const [done, setDone] = createSignal<Record<string, Done>>({})
   const [erasing, setErasing] = createSignal<"confirm" | "busy">()
   const [notice, setNotice] = createSignal("")
+  const [failed, setFailed] = createSignal(false)
 
   // A request's learning is filed under the request; a plan card's under the reply that showed it, one of the turn's.
   const replies = createMemo(() =>
-    (sync().data.message?.[props.message.sessionID] ?? []).flatMap((message) =>
-      message.role === "assistant" && message.parentID === props.message.parentID ? [message.id] : [],
+    (sync().data.message?.[message().sessionID] ?? []).flatMap((item) =>
+      item.role === "assistant" && item.parentID === message().parentID ? [item.id] : [],
     ),
   )
-  const ids = createMemo(() => learnedFrom(props.message.sessionID, [props.message.parentID, ...replies()]))
-  const typed = createMemo(() => new Set(learnedFrom(props.message.sessionID, [props.message.parentID])))
+  // New with every message, so the entries are read again: one may have been answered, erased or missed since.
+  const ids = createMemo(() => learnedFrom(message().sessionID, [message().parentID, ...replies()]))
+  const typed = createMemo(() => new Set(learnedFrom(message().sessionID, [message().parentID])))
 
   const [entries] = createResource(
     () => (ids().length > 0 ? { ids: ids(), version: version(), client: sdk().client } : false),
@@ -56,10 +149,7 @@ function LearnedChip(props: { message: AssistantMessage }) {
         }),
       ).then((found) => found.filter((entry): entry is MemoryEntry => entry !== undefined)),
   )
-  // Read only once resolved: reading a resource still loading for the first time suspends the whole timeline.
-  const items = createMemo(() =>
-    entries.state === "ready" || entries.state === "refreshing" ? (entries.latest ?? []) : [],
-  )
+  const items = createMemo(() => held(entries) ?? [])
   const label = createMemo(() =>
     chipLabel(
       items().map((entry) => ({
@@ -71,7 +161,11 @@ function LearnedChip(props: { message: AssistantMessage }) {
     ),
   )
 
-  const act = async (entry: MemoryEntry, action: Action) => {
+  // One answer at a time for each entry: a second Reject would be refused, the entry being gone, and read as a failure.
+  const busy = new Set<string>()
+  const act = async (entry: MemoryEntry, action: LearnedAction) => {
+    if (busy.has(entry.id)) return
+    busy.add(entry.id)
     const client = sdk().client
     // A learned skill changes only through its own routes.
     const change: Promise<unknown> = entry.skill
@@ -81,16 +175,18 @@ function LearnedChip(props: { message: AssistantMessage }) {
       (): Done => (action === "undo" ? "undone" : action === "approve" ? "approved" : "rejected"),
       (): Done => `failed-${action}`,
     )
+    busy.delete(entry.id)
     setDone((current) => ({ ...current, [entry.id]: result }))
   }
 
   const erase = async () => {
     setErasing("busy")
     const count = await sdk()
-      .client.memory.eraseSession({ sessionID: props.message.sessionID })
+      .client.memory.eraseSession({ sessionID: message().sessionID })
       .then((result) => result.data ?? 0)
       .catch(() => undefined)
     setErasing(undefined)
+    setFailed(count === undefined)
     setNotice(
       count === undefined
         ? "Vector could not erase what it learned. Try again in a moment."
@@ -99,92 +195,16 @@ function LearnedChip(props: { message: AssistantMessage }) {
     if (count !== undefined) setVersion((value) => value + 1)
   }
 
-  return (
-    <Show when={items().length > 0 || notice()}>
-      <div data-component="learned-chip" data-open={open() ? "" : undefined}>
-        <Show when={items().length > 0}>
-          <div data-slot="learned-chip-row">
-            <button
-              type="button"
-              data-slot="learned-chip-trigger"
-              aria-expanded={open()}
-              title={label()}
-              onClick={() => setOpen((value) => !value)}
-            >
-              <Icon name="brain" size="small" />
-              <span data-slot="learned-chip-label">{label()}</span>
-            </button>
-            <Show when={!open() && items().length === 1 ? items()[0] : undefined}>
-              {(entry) => <Actions entry={entry()} done={done()[entry().id]} act={act} />}
-            </Show>
-          </div>
-        </Show>
-        <Show when={open()}>
-          <ul data-slot="learned-chip-items">
-            <For each={items()}>
-              {(entry) => (
-                <li data-slot="learned-chip-item">
-                  <p data-slot="learned-chip-text">
-                    {entry.skill ? `${entry.skill.name}: ${entry.skill.description}` : entryText(entry)}
-                  </p>
-                  <p data-slot="learned-chip-meta">
-                    {entry.skill
-                      ? "A skill drafted from how this run turned a failing check green"
-                      : typed().has(entry.id)
-                        ? "From what you typed"
-                        : "From what you ticked on the plan card"}
-                    {entry.scope === "personal" ? " · every repository" : " · this repository"}
-                  </p>
-                  <Actions entry={entry} done={done()[entry.id]} act={act} />
-                </li>
-              )}
-            </For>
-          </ul>
-          <div data-slot="learned-chip-erase">
-            <Show
-              when={erasing()}
-              fallback={
-                <ButtonV2 size="small" variant="ghost" onClick={() => setErasing("confirm")}>
-                  {ERASE_SESSION.action}
-                </ButtonV2>
-              }
-            >
-              <p data-slot="learned-chip-meta">{ERASE_SESSION.confirm}</p>
-              <ButtonV2 size="small" variant="danger" disabled={erasing() === "busy"} onClick={() => void erase()}>
-                Erase
-              </ButtonV2>
-              <ButtonV2 size="small" variant="ghost" onClick={() => setErasing(undefined)}>
-                Cancel
-              </ButtonV2>
-            </Show>
-          </div>
-        </Show>
-        <Show when={notice()}>
-          <p data-slot="learned-chip-notice" role="status">
-            {notice()}
-          </p>
-        </Show>
-      </div>
-    </Show>
-  )
+  return { items, typed, label, done, act, erase, erasing, setErasing, notice, failed }
 }
 
 function Actions(props: {
   entry: MemoryEntry
   done?: Done
-  act: (entry: MemoryEntry, action: Action) => Promise<void>
+  act: (entry: MemoryEntry, action: LearnedAction) => Promise<void>
 }) {
-  const waiting = () => props.entry.status === "proposed" || props.entry.status === "quarantined"
-  const said = () =>
-    props.done === "undone"
-      ? UNDONE
-      : props.done === "approved"
-        ? "Approved. Vector will use it."
-        : props.done === "rejected"
-          ? "Rejected and forgotten."
-          : props.entry.status === "archived"
-            ? "Undone."
-            : undefined
+  const waiting = () => awaits(props.entry)
+  const said = () => outcome(props.entry, props.done)
   return (
     <span data-slot="learned-chip-actions">
       <Show
@@ -219,4 +239,17 @@ function Actions(props: {
       </Show>
     </span>
   )
+}
+
+/** Waiting for the user's review. */
+export function awaits(entry: MemoryEntry) {
+  return entry.status === "proposed" || entry.status === "quarantined"
+}
+
+/** What became of an entry, or nothing while it can still be acted on. */
+export function outcome(entry: MemoryEntry, done: Done | undefined) {
+  if (done === "undone") return entry.skill ? SKILL_UNDONE : UNDONE
+  if (done === "approved") return "Approved. Vector will use it."
+  if (done === "rejected") return "Rejected and forgotten."
+  return entry.status === "archived" ? "Undone." : undefined
 }

@@ -38,6 +38,9 @@ import { AuthTest } from "../fake/auth"
 import { NpmTest } from "../fake/npm"
 import { disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { Location } from "@vectordevai/core/location"
+import { Pty } from "@vectordevai/core/pty"
+import { AbsolutePath } from "@vectordevai/core/schema"
 
 // VS-12a (SF-07). Real Git, real fix placements in the test data folder, no model and no package installation. The
 // layer is isolation.test.ts's plus ReviewFix.
@@ -1039,7 +1042,14 @@ describe.skipIf(!linux)("review fix executor (VS-12a)", () => {
         expect((yield* worktrees.list()).map((item) => item.directory)).toContain(
           yield* Effect.promise(() => fs.realpath(worktree)),
         )
+        // A program left running in the checkout is stopped with it: nothing could list or stop it afterwards.
+        const map = yield* LocationServiceMap.Service
+        const left = yield* Effect.gen(function* () {
+          const pty = yield* Pty.Service
+          return yield* pty.create({ command: "/bin/sh", args: ["-c", "sleep 30"] })
+        }).pipe(Effect.provide(map.get(Location.Ref.make({ directory: AbsolutePath.make(worktree) }))))
         expect(yield* f.fix.cancel(fix.fixID)).toMatchObject({ removed: true })
+        expect(() => process.kill(left.pid, 0)).toThrow()
       }),
     { git: true },
     60_000,
@@ -1412,6 +1422,21 @@ describe.skipIf(!linux)("review fix checks, commit and push (VS-12b)", () => {
         // for this one call, which the steps before the dependencies need.
         const only = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-fix-path-")))
         yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(only, { recursive: true, force: true })))
+        // Vector takes no program from the temporary folder, which every command may write, so that is another one than
+        // these stand-ins for installed programs lie in.
+        yield* Effect.promise(() => fs.mkdir(path.join(only, "tmp")))
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = process.env.TMPDIR
+            process.env.TMPDIR = path.join(only, "tmp")
+            return before
+          }),
+          (before) =>
+            Effect.sync(() => {
+              if (before === undefined) delete process.env.TMPDIR
+              else process.env.TMPDIR = before
+            }),
+        )
         yield* Effect.promise(() => fs.symlink(Bun.which("git") ?? "/usr/bin/git", path.join(only, "git")))
         const saved = process.env.PATH
         yield* Effect.sync(() => {
@@ -1426,8 +1451,8 @@ describe.skipIf(!linux)("review fix checks, commit and push (VS-12b)", () => {
         )
         // Cargo and Go: what they build from must be in the checkout, since a check sees no package cache, module cache
         // or network. Programs that only fail stand for the toolchains, beside Git (the steps before need it); none runs.
-        const tools = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-fix-tools-")))
-        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(tools, { recursive: true, force: true })))
+        const tools = path.join(only, "tools")
+        yield* Effect.promise(() => fs.mkdir(tools))
         const plain = path.join(tools, "plain")
         const proxied = path.join(tools, "proxied")
         for (const folder of [plain, proxied]) {

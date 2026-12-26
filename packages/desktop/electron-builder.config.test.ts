@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test"
 import type { Configuration } from "electron-builder"
+import { mkdtemp, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import path from "node:path"
+import { generateIdentitySources } from "./scripts/computer-helper-identity"
 
 const vectorDesktopEntry = "resources/linux/vector-desktop.desktop"
 
@@ -63,9 +66,118 @@ for (const channel of channels) {
       enableEmbeddedAsarIntegrityValidation: true,
       onlyLoadAppFromAsar: true,
       grantFileProtocolExtraPrivileges: false,
+      enableCookieEncryption: true,
     })
   })
 }
+
+test("installs every channel in a folder of its own, and the published app where it already is", async () => {
+  const require = createRequire(import.meta.url)
+  const builderRequire = createRequire(require.resolve("electron-builder/package.json"))
+  const { AppInfo } = await import(builderRequire.resolve("app-builder-lib/out/appInfo.js"))
+  const { getWindowsInstallationDirName } = await import(
+    builderRequire.resolve("app-builder-lib/out/targets/targetUtil.js")
+  )
+  const metadata = await Bun.file(path.join(import.meta.dirname, "package.json")).json()
+  const previous = process.env.VECTOR_CHANNEL
+
+  const names: Record<string, Record<string, string>> = {}
+  for (const item of channels) {
+    process.env.VECTOR_CHANNEL = item.channel
+    const config = (await import(`./electron-builder.config.ts?install=${item.channel}`)).default as Configuration
+    const info = new AppInfo({ metadata: { ...metadata, ...config.extraMetadata }, config }, "1.0.0")
+    names[item.channel] = {
+      // What NsisTarget.js gives a one-click installer for one person: %LOCALAPPDATA%\Programs\<folder>.
+      folder: getWindowsInstallationDirName(info, !config.nsis?.oneClick || config.nsis.perMachine),
+      updater: info.updaterCacheDirName,
+      deb: config.deb?.packageName ?? info.linuxPackageName,
+      rpm: config.rpm?.packageName ?? info.linuxPackageName,
+    }
+  }
+  if (previous === undefined) delete process.env.VECTOR_CHANNEL
+  else process.env.VECTOR_CHANNEL = previous
+
+  expect(names.prod).toEqual({
+    folder: "vector-desktop",
+    updater: "vector-desktop-updater",
+    deb: "vector-desktop",
+    rpm: "vector",
+  })
+  for (const kind of ["folder", "updater", "deb", "rpm"])
+    expect(new Set(channels.map((item) => names[item.channel]![kind]))).toHaveProperty("size", channels.length)
+})
+
+test("the Windows installer looks for a running Vector inside its own folder alone", async () => {
+  const builderRequire = createRequire(createRequire(import.meta.url).resolve("electron-builder/package.json"))
+  const config = (await import("./electron-builder.config.ts?installer")).default as Configuration
+  expect(config.nsis?.include).toBe("installer.nsh")
+  const read = async (file: string) => (await Bun.file(file).text()).replaceAll("\r\n", "\n")
+  const script = await read(path.join(import.meta.dirname, config.directories!.buildResources!, "installer.nsh"))
+
+  // Both the question and the closing go by the start of a program's path.
+  const starts = [...script.matchAll(/\.StartsWith\('(.*?)', 'CurrentCultureIgnoreCase'\)/g)].map((match) => match[1]!)
+  expect(starts).toHaveLength(2)
+  const programs = "C:\\Users\\you\\AppData\\Local\\Programs\\"
+  for (const own of channels)
+    for (const other of channels) {
+      const running = `${programs}${other.executableName}\\resources\\computer\\vector-computer.exe`
+      for (const start of starts)
+        expect(running.startsWith(start.replace("$INSTDIR", programs + own.executableName))).toBe(own === other)
+    }
+
+  // The rest is electron-builder's own check. A new version of it that differs has to be copied again.
+  const theirs = await read(
+    builderRequire
+      .resolve("app-builder-lib/package.json")
+      .replace("package.json", "templates/nsis/include/allowOnlyOneInstallerInstance.nsh"),
+  )
+  const macro = (text: string, name: string) =>
+    text.match(new RegExp(`^!macro ${name}\\b.*\\n([^]*?)^!macroend`, "m"))![1]!
+  const same = (text: string) =>
+    text
+      .replaceAll("'$INSTDIR\\'", "'$INSTDIR'")
+      .replaceAll("vectorFindProcess", "FIND_PROCESS")
+      .replaceAll("vectorKillProcess", "KILL_PROCESS")
+      .replace("  !insertmacro IS_POWERSHELL_AVAILABLE\n", "")
+  expect(same(macro(script, "vectorFindProcess"))).toBe(macro(theirs, "FIND_PROCESS"))
+  expect(same(macro(script, "vectorKillProcess"))).toBe(macro(theirs, "KILL_PROCESS"))
+  expect(same(macro(script, "customCheckAppRunning"))).toBe(macro(theirs, "_CHECK_APP_RUNNING"))
+  // What it leaves to the file it hooks into when that check is its own.
+  expect(theirs).toContain('!ifmacrondef customCheckAppRunning\n  !include "getProcessInfo.nsh"\n  Var pid\n!endif')
+  expect(script).toContain('!include "getProcessInfo.nsh"\nVar pid\n')
+  expect(theirs).toContain("    !insertmacro IS_POWERSHELL_AVAILABLE\n    !insertmacro _CHECK_APP_RUNNING\n")
+})
+
+test("packs every channel under the names its Vector Hands helper is built to serve, and no other", async () => {
+  const require = createRequire(import.meta.url)
+  const builderRequire = createRequire(require.resolve("electron-builder/package.json"))
+  const { AppInfo } = await import(builderRequire.resolve("app-builder-lib/out/appInfo.js"))
+  const metadata = await Bun.file(path.join(import.meta.dirname, "package.json")).json()
+  const previous = process.env.VECTOR_CHANNEL
+  const packed: string[][] = []
+  for (const { channel } of channels) {
+    process.env.VECTOR_CHANNEL = channel
+    const config = (await import(`./electron-builder.config.ts?hands=${channel}`)).default as Configuration
+    // WinPackager.js and NsisTarget.js name the program after productFilename; macPackager.js writes the bundle id.
+    const info = (options: Configuration["win"] | Configuration["mac"]) =>
+      new AppInfo({ metadata: { ...metadata, ...config.extraMetadata }, config }, "1.0.0", options)
+    packed.push([channel, info(config.mac).macBundleIdentifier, `${info(config.win).productFilename}.exe`])
+  }
+  if (previous === undefined) delete process.env.VECTOR_CHANNEL
+  else process.env.VECTOR_CHANNEL = previous
+
+  // The tables compiled into the helpers. Each refuses a parent they do not name (same_install_parent in
+  // windows/src/parent_identity.cpp, matchesContainingApplication in macos/Sources/Lifecycle.swift).
+  const directory = await mkdtemp(path.join(tmpdir(), "vector-hands-names-"))
+  const [swift, header] = await Promise.all(
+    generateIdentitySources(directory).map((file) => Bun.file(file).text()),
+  ).finally(() => rm(directory, { recursive: true }))
+  const mac = [...swift!.matchAll(/Channel\(name: "(.*?)", appId: "(.*?)",.*windowsExecutable: "(.*?)"\)/g)]
+  const windows = [...header!.matchAll(/^ {4}\{"(.*?)", "(.*?)", ".*", "(.*?)"\},$/gm)]
+  for (const table of [mac, windows]) expect(table.map((row) => row.slice(1)).toSorted()).toEqual(packed.toSorted())
+  // The published program keeps its name: updates and pinned shortcuts go by it.
+  expect(packed).toContainEqual(["prod", "ai.vector.app", "Vector.exe"])
+})
 
 test("ships the branded Vector Linux launcher", async () => {
   const previous = process.env.VECTOR_CHANNEL
@@ -119,6 +231,7 @@ test("allows only an explicit unsigned production package to skip platform verif
   expect(config.electronFuses?.resetAdHocDarwinSignature).toBe(true)
   expect(config.electronFuses?.onlyLoadAppFromAsar).toBe(true)
   expect(config.electronFuses?.enableEmbeddedAsarIntegrityValidation).toBe(true)
+  expect(config.electronFuses?.enableCookieEncryption).toBe(true)
   expect(config.win?.signExecutable).toBe(false)
   expect(config.win?.verifyUpdateCodeSignature).toBe(false)
   expect(config.win?.signtoolOptions).toBeUndefined()

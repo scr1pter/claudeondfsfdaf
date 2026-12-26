@@ -38,7 +38,8 @@ function alertsOffered(platform: Platform, now: number) {
  */
 export function sendPhoneAlert(platform: Platform, choices: Choices, alert: PhoneAlert, date = new Date()) {
   const send = platform.phoneAlerts?.send
-  if (!send || !phoneAlertAllowed(choices, alert.event, date)) return Promise.resolve(false)
+  // A second copy of the app hears the same events; the main window says it once.
+  if (platform.surface || !send || !phoneAlertAllowed(choices, alert.event, date)) return Promise.resolve(false)
   return alertsOffered(platform, date.getTime())
     .then((ok) => (ok ? send(alert).then((result) => result.sent === true) : false))
     .catch(() => false)

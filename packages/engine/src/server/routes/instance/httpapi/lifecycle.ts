@@ -44,7 +44,10 @@ export const markInstanceForReload = (ctx: InstanceContext, next: InstanceStore.
   Effect.gen(function* () {
     const marked = yield* mark(ctx)
     return yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-      Effect.as(Effect.uninterruptible(marked.bridge.run(marked.store.reload(next))), response),
+      Effect.suspend(() => {
+        GlobalLifecycle.keepTerminals(ctx.directory)
+        return Effect.as(Effect.uninterruptible(marked.bridge.run(marked.store.reload(next))), response)
+      }),
     )
   })
 
@@ -60,7 +63,12 @@ export const disposeMiddleware: HttpMiddleware.HttpMiddleware = (effect) =>
       (item) =>
         Effect.uninterruptible(
           item.bridge.run(
-            item.idle ? GlobalLifecycle.disposeWhenIdle(item.store, item.ctx) : item.store.dispose(item.ctx),
+            item.idle
+              ? GlobalLifecycle.disposeWhenIdle(item.store, item.ctx)
+              : Effect.suspend(() => {
+                  GlobalLifecycle.keepTerminals(item.ctx.directory)
+                  return item.store.dispose(item.ctx)
+                }),
           ),
         ).pipe(Effect.catchCause((cause) => Effect.logWarning("instance disposal failed", { cause }))),
       { discard: true },

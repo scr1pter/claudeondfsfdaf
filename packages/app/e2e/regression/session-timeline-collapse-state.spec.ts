@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectAppVisible, expectSessionTitle } from "../utils/waits"
 
@@ -66,6 +66,7 @@ const editPart = {
         deletions: 1,
         before: "export const value = 'before'\n",
         after: "export const value = 'after'\n",
+        patch: "@@ -1 +1 @@\n-export const value = 'before'\n+export const value = 'after'\n",
       },
       diff: "diff --git a/src/regression.ts b/src/regression.ts\n-export const value = 'before'\n+export const value = 'after'\n",
     },
@@ -101,6 +102,8 @@ const assistantMessage = {
 }
 
 test.describe("regression: session timeline local row state", () => {
+  test.use({ design: "old" })
+
   test("keeps a manually collapsed tool collapsed when later assistant content streams", async ({ page }) => {
     const events: EventPayload[] = []
     await mockServer(page, events)
@@ -252,6 +255,103 @@ test.describe("regression: session timeline local row state", () => {
   })
 })
 
+// The same three in the new design, where a run of edits is one card with a row for each file.
+test.describe("regression: the edited-files card's own state", () => {
+  test.use({ design: "new" })
+
+  const card = (page: Page) => page.getByRole("region", { name: "Edited 1 file", exact: true })
+  const file = (page: Page) => card(page).getByRole("button", { name: "src/regression.ts", exact: true })
+  const say = (events: EventPayload[], part: unknown) =>
+    void events.push({ directory, payload: { type: "message.part.updated", properties: { part } } })
+
+  async function open(page: Page, messages?: Parameters<typeof mockServer>[2]) {
+    const events: EventPayload[] = []
+    await mockServer(page, events, messages)
+    await configurePage(page)
+    await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+    await expectSessionTitle(page, title)
+    await expectAppVisible(card(page))
+    await expect(file(page)).toHaveAttribute("aria-expanded", "true")
+    return events
+  }
+
+  test("keeps a file closed by hand closed when later assistant content streams", async ({ page }) => {
+    const events = await open(page)
+    await file(page).click()
+    await expect(file(page)).toHaveAttribute("aria-expanded", "false")
+    say(events, streamedTextPart)
+    await expect(page.locator(`[data-timeline-part-id="${textPartID}"]`).first()).toBeVisible()
+    await expect(file(page)).toHaveAttribute("aria-expanded", "false")
+    await expect(card(page).locator('[data-component="file"]')).toHaveCount(0)
+  })
+
+  test("does not draw a diff anew when sibling parts or diff counts update", async ({ page }) => {
+    await installDiffProbe(page)
+    const events = await open(page)
+    const diff = card(page).locator('[data-component="file"][data-mode="diff"]')
+    await expect(diff).toContainText("export const value = 'after'")
+    const mark = () =>
+      card(page).evaluate((element) => {
+        const parts = [
+          element,
+          element.querySelector('[data-component="file"]'),
+          element.closest("[data-timeline-key]"),
+        ]
+        parts.forEach((part) => part?.setAttribute("data-timeline-probe", "before"))
+        window.__timelineDiffProbe.reset()
+        return parts.every(Boolean)
+      })
+    const kept = () =>
+      card(page).evaluate((element) => ({
+        marks: [element, element.querySelector('[data-component="file"]'), element.closest("[data-timeline-key]")].map(
+          (part) => part?.getAttribute("data-timeline-probe"),
+        ),
+        shadowRoots: window.__timelineDiffProbe.shadowRoots(),
+      }))
+    const same = { marks: ["before", "before", "before"], shadowRoots: 0 }
+    expect(await mark()).toBe(true)
+    say(events, streamedTextPart)
+    await expect(page.locator(`[data-timeline-part-id="${textPartID}"]`).first()).toBeVisible()
+    expect(await kept()).toEqual(same)
+    say(events, editPartWithAdditions(2))
+    await expect(card(page)).toContainText("+2−1")
+    expect(await kept()).toEqual(same)
+  })
+
+  test("a long diff scrolls inside the card, so its file's name stays above it", async ({ page }) => {
+    const hunks = [100, 300, 500, 700, 900].map((at) => [
+      `@@ -${at},40 +${at},40 @@\n`,
+      ...Array.from({ length: 39 }, (_, index) => ` export const value${at + index} = ${at + index}\n`),
+      `-export const last${at} = 1\n+export const last${at} = 2\n`,
+    ])
+    const part = {
+      ...editPart,
+      state: {
+        ...editPart.state,
+        metadata: {
+          ...editPart.state.metadata,
+          filediff: { file: "src/regression.ts", additions: 5, deletions: 5, patch: hunks.flat().join("") },
+        },
+      },
+    }
+    await open(page, [userMessage, { ...assistantMessage, parts: [part] }])
+    const body = card(page).locator('[data-slot="vxs-edited-body"]')
+    await expect
+      .poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight))
+      .toBeGreaterThan(500)
+    const at = async () => {
+      const [name, diff] = [await file(page).boundingBox(), await body.boundingBox()]
+      return { name: name!.y, diff: diff!.y, height: diff!.height }
+    }
+    const before = await at()
+    expect(before.name).toBeLessThan(before.diff)
+    await body.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+    await expect(body.getByText("last900 = 2")).toBeInViewport()
+    expect(await at()).toEqual(before)
+    await expect(file(page)).toBeInViewport()
+  })
+})
+
 async function configurePage(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem(
@@ -385,7 +485,7 @@ function readExpanded(element: Element) {
   return !!content && content.getBoundingClientRect().height > 0
 }
 
-async function mockServer(page: Page, events: EventPayload[], messages = [userMessage, assistantMessage]) {
+async function mockServer(page: Page, events: EventPayload[], messages: unknown[] = [userMessage, assistantMessage]) {
   await mockVectorServer(page, {
     directory,
     project: project(),

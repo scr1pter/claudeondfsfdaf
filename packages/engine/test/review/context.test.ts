@@ -75,6 +75,27 @@ describe("ReviewContext.relatedCode", () => {
     }),
   )
 
+  it.live("leaves out the lines of files the reviewer may not read", () =>
+    Effect.gen(function* () {
+      const dir = (yield* scopedTmpdir({ git: true })).path
+      const line = "API_TOKEN=guarded\n"
+      const base = yield* commit(dir, "base", {
+        ".env": line,
+        "certs/server.pem": line,
+        ".env.example": "API_TOKEN=\n",
+        "src/config.ts": "export {}\n",
+      })
+      const head = yield* commit(dir, "declare", {
+        "src/config.ts": "export const API_TOKEN = process.env.API_TOKEN\n",
+      })
+      const files = yield* ReviewSource.prDiff({ directory: dir, mergeBase: base, head })
+
+      const related = yield* ReviewContext.relatedCode({ directory: dir, head, files })
+
+      expect(related.flatMap((entry) => entry.hits.map((hit) => hit.path))).toEqual([".env.example"])
+    }),
+  )
+
   it.live("caps symbols at 10 and hits at 15", () =>
     Effect.gen(function* () {
       const dir = (yield* scopedTmpdir({ git: true })).path

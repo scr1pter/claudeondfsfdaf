@@ -8,6 +8,7 @@ import {
   newSession,
   openProject,
   openSettings,
+  pickOption,
   restartEngine,
   sendPrompt,
   test,
@@ -15,21 +16,13 @@ import {
   waitForIdle,
   waitForReply,
 } from "../helpers"
-import {
-  busySessions,
-  chooseSetting,
-  engine,
-  messageText,
-  modelState,
-  openSessionID,
-  sessionMessages,
-  submitButton,
-} from "./support"
+import { busySessions, engine, messageText, modelState, openSessionID, sessionMessages, submitButton } from "./support"
 
 // Feature 3: Stop a turn, with the Stop button or Esc, and "Stop including helpers" for the background subagents the
 // conversation started (the Stop menu, the toast after a main-only Stop, and the Settings choice for Stop).
 
-const interrupted = (page: Page) => transcript(page).locator('[data-slot="session-turn-compaction"]', { hasText: "Interrupted" })
+const interrupted = (page: Page) =>
+  transcript(page).locator('[data-slot="session-turn-compaction"]', { hasText: /Interrupted|This turn was stopped/ })
 
 async function expectStopped(page: Page, id: string) {
   await waitForIdle(page)
@@ -116,7 +109,10 @@ async function startHelper(page: Page, model: ModelServer) {
   await expect(transcript(page).getByText("Main turn waits for the helper.")).toBeVisible().catch(explain)
   await expect.poll(async () => helperSession(id), { message: "the helper's session" }).not.toBeUndefined()
   const helper = (await helperSession(id))!
-  await expect.poll(async () => (await modelState()).open).toBe(2).catch(explain)
+  await expect
+    .poll(async () => (await modelState()).open)
+    .toBe(2)
+    .catch(explain)
   return { id, helper }
 }
 
@@ -175,7 +171,7 @@ test.describe("helpers", () => {
     const run = await startHelper(page, model)
     await expect(page.locator('[data-action="prompt-stop-menu"]')).toBeVisible()
     await page.locator('[data-action="prompt-stop-menu"]').click()
-    await page.getByRole("menuitem", { name: "Stop including helpers (1)" }).click()
+    await page.getByRole("menuitem", { name: /^Stop including helpers \(?1\)?$/ }).click()
 
     await expectAllStopped(page, [run.id, run.helper])
     const helper = (await tasks(run.id)).find((task) => task.sessionID === run.helper)
@@ -209,17 +205,9 @@ test.describe("helpers", () => {
     page,
     model,
   }) => {
-    // bug: a select row in the Settings dialog cannot be changed. Clicking the row's list button opens the list and
-    // closes it at once (the dialog's focus trap pulls focus back to the tab button); from the keyboard (focus, Enter)
-    // the list opens but its options sit under the dialog, aria-hidden, and a click on one lands on the row behind it.
-    // Repro: Settings > General > Follow-up behavior (or Stop button), click the list: no option can be picked.
-    // Suspect: SelectRow in app/src/components/settings-v2/parts/page.tsx renders SelectV2 without a mount inside the
-    // dialog or an overlay z-index (SelectV2 portals to body by default); computer.tsx passes
-    // mount=closest('[data-slot="dialog-content"]') and vectorscope.tsx passes portalMount and overlayZIndex.
-    test.fail(true, "bug: Settings select lists close at once or open under the Settings dialog")
     await openProject(page)
     const settings = await openSettings(page, "General")
-    await chooseSetting(settings, "Stop button", "Stop the main turn and its helpers")
+    await pickOption(settings, "Stop button", "Stop the main turn and its helpers")
     await page.keyboard.press("Escape")
     await expect(settings).toBeHidden()
 

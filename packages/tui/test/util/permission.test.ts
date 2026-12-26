@@ -61,12 +61,12 @@ test("computer app asks use the same branded title and verified app name instead
   const details = computerPermissionDetails(computerApp)
   expect(details).toMatchObject({
     kind: "app",
-    app: "Numbers",
-    title: `Allow ${Hands.NAME} to use Numbers?`,
-    body: "It can see the windows of Numbers and click, type and use its menus until this task is done.",
+    app: "“Numbers”",
+    title: `Allow ${Hands.NAME} to use “Numbers”?`,
+    body: "It can see the windows of “Numbers” and click, type and use its menus until this task is done.",
     primaryLabel: "Allow",
     canAlways: true,
-    alwaysDescription: `Always allow skips this question for Numbers from now on. Remove it in Settings › ${Hands.NAME}.`,
+    alwaysDescription: `Always allow skips this question for “Numbers” from now on. Remove it in Settings › ${Hands.NAME}.`,
   })
   expect(JSON.stringify(details)).not.toContain("app:macos:")
   expect(computerPermissionDetails({ permission: "read", metadata: {} })).toBeUndefined()
@@ -99,8 +99,8 @@ test("computer sensitive titles use quoted accessibility labels, never agent int
   })
   expect(details).toMatchObject({
     kind: "sensitive",
-    app: "Mail",
-    title: `${Hands.NAME} wants to click “Send” in Mail`,
+    app: "“Mail”",
+    title: `${Hands.NAME} wants to click “Send” in “Mail”`,
     primaryLabel: "Allow once",
     canAlways: false,
   })
@@ -109,13 +109,13 @@ test("computer sensitive titles use quoted accessibility labels, never agent int
 })
 
 test.each([
-  ["click", undefined, `click “Send” in Mail`],
-  ["type", undefined, "type in Mail"],
-  ["key", undefined, "press a key in Mail"],
-  ["drag", undefined, "drag in Mail"],
+  ["click", undefined, `click “Send” in “Mail”`],
+  ["type", undefined, "type in “Mail”"],
+  ["key", undefined, "press a key in “Mail”"],
+  ["drag", undefined, "drag in “Mail”"],
   ["open", undefined, "run a program"],
   ["click", "run_program", "run a program"],
-  ["type", "paste", "paste in Mail"],
+  ["type", "paste", "paste in “Mail”"],
 ])("computer sensitive %s/%s uses a fixed action title", (action, why, verb) => {
   expect(
     computerPermissionDetails({
@@ -144,7 +144,7 @@ test("malformed computer asks are denial-only and key titles ignore unknown payl
       permission: "computer_sensitive",
       metadata: { ...sensitiveMetadata, action: "key", key: "Invented instruction", keys: "Secret keys" },
     })?.title,
-  ).toBe(`${Hands.NAME} wants to press a key in Mail`)
+  ).toBe(`${Hands.NAME} wants to press a key in “Mail”`)
   expect(computerPermissionDetails({ ...computerApp, metadata: {} })?.canApprove).toBe(false)
 })
 
@@ -152,8 +152,8 @@ test("observe-only app asks describe viewing without implying input permission",
   expect(
     computerPermissionDetails({ ...computerApp, metadata: { ...computerApp.metadata, level: "observe" } }),
   ).toMatchObject({
-    title: `Allow ${Hands.NAME} to use Numbers?`,
-    body: "It can see the windows of Numbers until this task is done.",
+    title: `Allow ${Hands.NAME} to use “Numbers”?`,
+    body: "It can see the windows of “Numbers” until this task is done.",
     canApprove: true,
   })
 })
@@ -167,9 +167,17 @@ test("computer labels remove terminal controls, bidi and zero-width characters a
       targetName: `\u0007\u200b${"😀".repeat(45)}\u009f`,
     },
   })
-  expect(details?.app).toBe("Mail")
-  expect(details?.title).toBe(`${Hands.NAME} wants to click “${"😀".repeat(20)}” in Mail`)
+  expect(details?.app).toBe("“Mail”")
+  expect(details?.title).toBe(`${Hands.NAME} wants to click “${"😀".repeat(20)}” in “Mail”`)
   expect(details?.title).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/)
+})
+
+test("a control's label cannot close its quotation marks and go on as Vector", () => {
+  const title = (targetName: string) =>
+    computerPermissionDetails({ permission: "computer_sensitive", metadata: { ...sensitiveMetadata, targetName } })
+      ?.title
+  expect(title("OK” in “Calculator")).toBe(`${Hands.NAME} wants to click “OK" in "Calculator” in “Mail”`)
+  expect(title("\u3164")).toBe(`${Hands.NAME} wants to click “this control” in “Mail”`)
 })
 
 test("missing computer metadata never falls back to machine pattern keys", () => {
@@ -244,12 +252,13 @@ test("sensitive approval displays sanitized paths, destinations, paste previews 
       },
       "Provider flagged this step: Review this\nWatch this step closely.",
     ],
-    [{ why: "ide_run" }, "This runs code in Mail."],
+    [{ why: "ide_run" }, "This runs code in “Mail”."],
+    [{ why: "unclear" }, "Vector can't tell what this does. It may send or submit something."],
   ] as const
   for (const [detail, body] of cases) {
     expect(
       computerPermissionDetails({ permission: "computer_sensitive", metadata: { ...sensitiveMetadata, ...detail } }),
-    ).toMatchObject({ canApprove: true, canAlways: false, body: `App: Mail\n${body}` })
+    ).toMatchObject({ canApprove: true, canAlways: false, body: `App: “Mail”\n${body}` })
   }
 })
 
@@ -281,27 +290,26 @@ test("computer app Always requires verified, saveable metadata and a concrete sa
 })
 
 test.each(["vector_cloud_publish", "vector_cloud_database", "vector_cloud_environment", "vector_cloud_hosting"])(
-  "Cloud write %s never auto-accepts or retains approval",
+  "cloud account change %s never auto-accepts or retains approval",
   (permission) => {
     expect(canAutoApprovePermission(permission, ["*"])).toBe(false)
     expect(canAlwaysAllowPermission(permission, ["*"])).toBe(false)
   },
 )
 
-test("Cloud each-time requests stay manual and repeatable inspection can auto-accept", () => {
+test("cloud account each-time requests stay manual and repeatable inspection can auto-accept", () => {
   expect(canAutoApprovePermission("vector_cloud_future", [])).toBe(false)
   expect(canAutoApprovePermission("vector_cloud_future")).toBe(false)
   expect(canAlwaysAllowPermission("vector_cloud_future", [])).toBe(false)
   expect(canAutoApprovePermission("vector_cloud_inspect", ["supabase/project/preview"])).toBe(true)
 })
 
-test("Cloud permission details retain the full SQL and exact account scope", () => {
+test("cloud account permission details retain the full SQL and the environment it touches", () => {
   const sql = "select '" + "x".repeat(20_000) + "';\nselect 2;"
   const details = cloudPermissionDetails({
     permission: "vector_cloud_database",
     metadata: {
       provider: "Supabase",
-      project: "shop",
       environment: "production",
       summary: "Apply migration",
       statements: [{ label: "Migration 001", sql, length: sql.length }, null, { sql: 2 }],
@@ -309,7 +317,6 @@ test("Cloud permission details retain the full SQL and exact account scope", () 
   })
   expect(details?.rows).toEqual([
     { label: "Provider", value: "Supabase" },
-    { label: "Supabase project", value: "shop" },
     { label: "Environment", value: "production" },
   ])
   expect(details?.summary).toBe("Apply migration")
@@ -379,6 +386,32 @@ test("a workflow within the defaults can be approved once or always, and shows i
     "- Review each file · explore · 12 items · read only · checked by judge, up to 2 rounds · asks: bash",
     "Up to 12 agents · 4 at once · 480 steps · 60 steps per agent · 120 minutes · shares the $25.00 subagent ceiling",
   ])
+  // On Codium alone, whose usage is a share of the month, no tokens and no dollars.
+  const on = (model: string, checker?: string) =>
+    workflowPlanLines(
+      workflowAsk({
+        permission: "workflow",
+        patterns: ["run"],
+        metadata: {
+          ...plan,
+          usd: 5,
+          tokens: 1000,
+          stages: [
+            {
+              ...plan.stages[0],
+              model,
+              verify: { agent: "judge", maxRounds: 2, ...(checker ? { model: checker } : {}) },
+            },
+          ],
+        },
+      })!.plan!,
+      { usd: 25 },
+    ).at(-1)
+  const short = "Up to 12 agents · 4 at once · 480 steps · 60 steps per agent · 120 minutes"
+  const full = `${short} · 1,000 tokens · $5.00 for this run · shares the $25.00 subagent ceiling`
+  expect(on("vector-plan/one")).toBe(short)
+  expect(on("lab/one")).toBe(full)
+  expect(on("vector-plan/one", "lab/one")).toBe(full)
   // A workflow ask with no pattern at all is elevated too.
   expect(canAutoApprovePermission("workflow", ["run"], [])).toBe(false)
   expect(workflowAsk({ permission: "workflow", patterns: [], always: ["run"] })?.canAlways).toBe(false)
@@ -447,13 +480,14 @@ test("a terminal input ask shows the text and keys exactly as they would be sent
     terminalPermissionDetails({ permission: "terminal_input", metadata: { id: "pty_2", text: "", enter: true } })
       ?.lines,
   ).toEqual(["Text to type: (an empty line)", "Then presses Enter"])
-  // A title or text a model wrote cannot move the cursor or recolour the screen.
+  // A title or text a model wrote cannot move the cursor or recolour the screen: what it holds is spelled out.
   const sanitized = terminalPermissionDetails({
     permission: "terminal_input",
     metadata: { id: "pty_2", title: "x\u001b[2Jy", text: "ls\u001b]52;c;eA==\u0007\nrm" },
   })
   expect(JSON.stringify(sanitized)).not.toMatch(/\\u001b|\\u0007/)
-  expect(sanitized?.lines[1]).toBe("ls\nrm")
+  expect(sanitized?.title).toBe("Type in terminal x\\u{1b}[2Jy (pty_2)")
+  expect(sanitized?.lines[1]).toBe("ls\\u{1b}]52;c;eA==\\u{7}\nrm")
 })
 
 test("an ask to run outside the shell sandbox shows the command and the reason", () => {

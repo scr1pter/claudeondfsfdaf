@@ -5,6 +5,7 @@ import { createVectorClient } from "@vectordevai/sdk/v2"
 import { WorkflowSpec } from "@vectordevai/core/orchestration/spec"
 import { WorkflowPlan } from "@vectordevai/core/orchestration/plan"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { Billing } from "@vectordevai/schema/billing"
 import type { Workflow } from "@vectordevai/schema/workflow"
 import { sanitizeTerminalText } from "@vectordevai/tui/util/presentation"
 import { errorMessage } from "@vectordevai/tui/util/error"
@@ -256,9 +257,11 @@ export function validateWorkflowOffline(
 }
 
 export function formatWorkflowPlan(plan: Workflow.Plan) {
+  // Codium's usage is a share of the month: a plan that runs on it alone names no tokens or dollars.
+  const codium = Billing.onlyCodium(plan.stages)
   return [
     sanitizeTerminalText(plan.title),
-    `Limits: ${plan.maxAgents} agents · ${plan.concurrency} concurrent · ${plan.steps} steps · ${plan.perAgentSteps} steps/agent · ${plan.minutes} minutes${plan.usd === undefined ? "" : ` · $${plan.usd}`}${plan.tokens === undefined ? "" : ` · ${plan.tokens} tokens`}`,
+    `Limits: ${plan.maxAgents} agents · ${plan.concurrency} concurrent · ${plan.steps} steps · ${plan.perAgentSteps} steps/agent · ${plan.minutes} minutes${codium || plan.usd === undefined ? "" : ` · $${plan.usd}`}${codium || plan.tokens === undefined ? "" : ` · ${plan.tokens} tokens`}`,
     ...plan.stages.map((stage) =>
       stage.kind === "connect"
         ? `  ${sanitizeTerminalText(stage.id)}: ${sanitizeTerminalText(stage.title)} · ${sanitizeTerminalText(stage.connect.to)}.${sanitizeTerminalText(stage.connect.action)} · ${stage.items} items · read only; execution unavailable${stage.asks.length ? ` · asks: ${stage.asks.map(sanitizeTerminalText).join(", ")}` : ""}`

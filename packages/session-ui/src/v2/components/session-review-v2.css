@@ -2,9 +2,9 @@
    one file. Tokens live on the root so they also inherit into pierre's shadow DOM. */
 
 [data-component="session-review-v2"] {
-  --vcx-panel: #17151c;
-  --vcx-diff: #121117;
-  --vcx-raised: #1b1922;
+  --vcx-panel: var(--vxs-main, #18141e);
+  --vcx-diff: #120f18;
+  --vcx-raised: #1d1926;
   --vcx-text: #ebe7ee;
   --vcx-text-1: #e8e8ea;
   --vcx-text-2: #a8a6ad;
@@ -374,6 +374,7 @@
   bottom: 0;
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-top: auto;
@@ -385,7 +386,8 @@
 }
 
 [data-slot="session-review-v2-list"] [data-slot="session-review-v2-footer"] > :first-child {
-  flex: 1;
+  /* Narrower than this its words would run under the button: the button takes a line of its own instead. */
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -393,6 +395,7 @@
   [data-slot="session-review-v2-footer"]
   [data-component="button"].session-review-commit-main:not(:disabled) {
   flex: none;
+  margin-left: auto;
   height: 28px;
   padding: 0 10px;
   border: 1px solid rgba(182, 159, 247, 0.28);
@@ -691,7 +694,7 @@
   --diffs-header-font-family: var(--vcx-font) !important;
   --diffs-min-number-column-width: 3ch !important;
   /* The Vector theme's background and foreground. */
-  --color-background-stronger: #121117;
+  --color-background-stronger: #120f18;
   --text-base: var(--vcx-code);
   --syntax-keyword: #b69ff7;
   --syntax-type: #a9b7f2;
@@ -783,7 +786,7 @@
   [data-slot="line-comment-v2-textarea"] {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
-  background: #141218;
+  background: #15111b;
   color: var(--vcx-text);
   font: 13px/19px var(--vcx-font);
   caret-color: var(--vcx-violet);
@@ -890,6 +893,8 @@
 [data-slot="session-review-v2-empty-changes-description"] {
   flex: none;
   max-width: 282px;
+  overflow-wrap: anywhere;
+  user-select: text;
   font-size: 13px;
   font-weight: 440;
   line-height: 20px;

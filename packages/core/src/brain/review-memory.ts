@@ -105,7 +105,10 @@ export interface Interface {
   readonly context: (
     place: Place,
     input: { source: Source; files: readonly string[] },
-  ) => Effect.Effect<Result<State & { entries: Pick<Entry, "id" | "kind" | "text" | "reason" | "citations">[] }>>
+    // `screened` counts the approved entries for these files that the outward screen kept back.
+  ) => Effect.Effect<
+    Result<State & { entries: Pick<Entry, "id" | "kind" | "text" | "reason" | "citations">[]; screened: number }>
+  >
   readonly current: (place: Place, input: { source: Source; generation: number }) => Effect.Effect<Result<boolean>>
 }
 export class Service extends Context.Service<Service, Interface>()("@vector/ReviewMemory") {}
@@ -171,6 +174,8 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
         }),
       )
       .pipe(Effect.orDie)
+  // What the owner forgets or erases leaves the write-ahead log too; a refused call changed nothing.
+  const scrub = (result: Result<State>) => (result.ok ? BrainDatabase.scrub(db) : Effect.void)
   const resultState = (tx: ReviewStore.Handle, place: Place) =>
     ReviewStore.state(tx, place.repository, place.scope).pipe(
       Effect.map((state) => (state ? success(state) : fail("stale"))),
@@ -514,7 +519,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
           yield* ReviewStore.revoke(tx, place.repository)
           return yield* resultState(tx, place)
         }),
-      ),
+      ).pipe(Effect.tap(scrub)),
     )
   }
   const erase: Interface["erase"] = (place, input) => {
@@ -527,7 +532,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
           yield* ReviewStore.eraseNamespace(tx, place.repository, place.scope)
           return yield* resultState(tx, place)
         }),
-      ),
+      ).pipe(Effect.tap(scrub)),
     )
   }
   const eraseReview: Interface["eraseReview"] = (place, input) => {
@@ -543,7 +548,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
             yield* ReviewStore.eraseSession(tx, place.repository, provenance.reviewID, place.scope)
             return yield* resultState(tx, place)
           }),
-        ),
+        ).pipe(Effect.tap(scrub)),
       ),
     )
   }
@@ -562,7 +567,8 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
       within(place, (tx, state) =>
         Effect.gen(function* () {
           const entries: Pick<Entry, "id" | "kind" | "text" | "reason" | "citations">[] = []
-          if (!state.enabled || place.held || !files.length) return success({ ...state, entries })
+          if (!state.enabled || place.held || !files.length) return success({ ...state, entries, screened: 0 })
+          let screened = 0
           const rows = yield* tx
             .select()
             .from(BrainReviewMemoryTable)
@@ -589,7 +595,10 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
             )
               continue
             const shown = [entry.text, entry.reason, ...entry.citations.map((cite) => cite.quote)].join("\n")
-            if (!BrainPrivate.screened({ kind: "decision", text: shown })) continue
+            if (!BrainPrivate.screened({ kind: "decision", text: shown })) {
+              screened++
+              continue
+            }
             const item = {
               id: entry.id,
               kind: entry.kind,
@@ -600,7 +609,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
             if (Token.estimate(JSON.stringify([...entries, item])) > LIMIT.tokens) continue
             entries.push(item)
           }
-          return success({ ...state, entries })
+          return success({ ...state, entries, screened })
         }),
       ),
     )

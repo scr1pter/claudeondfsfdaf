@@ -1,0 +1,498 @@
+/*
+ * The Models board's other surfaces (U24B): Manage models and the training question, two dialogs, and what a session
+ * sent on Vector Local, a popover. Panel, header, footer, buttons and switch are the ui recipes (data-vxs="dialog",
+ * data-vxs="popover"); this file lays out what is in them.
+ */
+
+/* The old component sheets set geometricPrecision on every element, which draws 13 px text a pixel higher than the
+   board does (see chips.css). */
+html[data-shell="signature"] [data-vxs-models],
+html[data-shell="signature"] [data-vxs-models] * {
+  text-rendering: auto;
+}
+
+/* The board dims the window behind a dialog; the old sheet blurs it too. */
+html[data-shell="signature"] [data-component="dialog-overlay"]:has(+ [data-dialog-layer] > [data-vxs-models]) {
+  backdrop-filter: none;
+}
+html[data-shell="signature"] [data-vxs="dialog"][data-vxs-models] {
+  overflow: hidden;
+}
+
+/* The scrolled list and the popover's text keep their ring inside, so an edge does not cut it off. The old sheet rings
+   every field and button with !important (index.css, `@layer components`), and only an !important in an earlier layer
+   beats that. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-models] [data-slot="search"] input:focus-visible {
+    outline: none !important;
+  }
+  html[data-shell="signature"] [data-vxs-models]:focus-visible {
+    outline: none !important;
+  }
+  html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: -2px !important;
+  }
+  html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="links"] button:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+html[data-shell="signature"]
+  [data-vxs-models]
+  :where([data-slot="toggle"], [data-slot="clear"], [data-slot="links"] button) {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+/* Words shared by the rows. */
+html[data-shell="signature"] [data-vxs-models] [data-slot="space"] {
+  flex: 1;
+}
+html[data-shell="signature"] [data-vxs-models] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  color: var(--vxs-icon);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-models="training"] [data-slot="glyph"],
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"] [data-slot="glyph"] {
+  opacity: 0.7;
+}
+html[data-shell="signature"]
+  [data-vxs-models]:is([data-vxs-models="manage"], [data-vxs-models="training"])
+  [data-slot="name"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Manage models ---- */
+
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] {
+  position: relative;
+  flex: none;
+  padding: 0 16px 12px;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] [data-slot="glyph"] {
+  position: absolute;
+  top: 7px;
+  left: 26px;
+  color: var(--vxs-text-3);
+  pointer-events: none;
+}
+
+/* Larger click targets: in the middle of a 42 px field. */
+html[data-shell="signature"][data-vector-larger-targets="true"]
+  [data-vxs-models="manage"]
+  [data-slot="search"]
+  [data-slot="glyph"] {
+  top: 14px;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 32px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  box-shadow: none;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] input:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="clear"] {
+  position: absolute;
+  top: 2px;
+  right: 18px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--vxs-icon);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="clear"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-models="manage"] [data-vxs="dialog-body"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="group"] {
+  flex: none;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"] {
+  position: relative;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"] {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  text-align: left;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"]:hover [data-slot="toggle"] {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"][aria-expanded="true"] {
+  border-radius: 9px 9px 0 0;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"] [data-slot="toggle"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"] [data-slot="name"] {
+  font-weight: 500;
+}
+/* What stands in the head never runs under the section's switch. */
+html[data-shell="signature"]
+  [data-vxs-models="manage"]
+  [data-slot="head"]:has(> [data-slot="switch"])
+  [data-slot="space"] {
+  min-width: 32px;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="count"], [data-slot="off"]) {
+  flex: none; /* a long name gives way instead */
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="off"] {
+  font-variant-numeric: normal; /* tabular figures widen the spaces too */
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="chevron"] {
+  display: grid;
+  flex: none;
+  color: var(--vxs-text-3);
+  place-items: center;
+  transform: rotate(-90deg);
+  transition: transform 140ms var(--vxs-ease);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="chevron"][data-open] {
+  transform: none;
+}
+
+/* A switch: 32 x 18 drawn, 24 px to press. It holds its own input, so that one scrolls into view with its row when the
+   keyboard gets to it. */
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="switch"] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+}
+/* The section's own switch is not on the board: it waits for the pointer or the keyboard, beside the chevron. */
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"] > [data-slot="switch"] {
+  position: absolute;
+  top: 6px;
+  right: 36px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"]
+  [data-vxs-models="manage"]
+  [data-slot="head"]:is(:hover, :has(:focus-visible))
+  > [data-slot="switch"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"] > [data-slot="switch"] {
+    opacity: 1;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="row"], [data-slot="provider"]) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0 14px 0 40px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="provider"] [data-slot="name"] {
+  color: var(--vxs-text-2);
+  font: 500 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="tag"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="tag"][data-tone="needs"] {
+  border-color: rgba(226, 171, 87, 0.4);
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="context"], [data-slot="note"]) {
+  flex: none;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="context"] {
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="more"] {
+  padding: 4px 8px 6px 32px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="more"], [data-slot="connect"]) button {
+  display: inline-flex;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="empty"] {
+  padding: 8px 2px;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
+  overflow-wrap: anywhere;
+}
+/* Also not on the board: after the last section. */
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="connect"] {
+  flex: none;
+}
+
+/* ---- The training question ---- */
+
+html[data-shell="signature"] [data-vxs-models="training"] [data-slot="question"] p {
+  margin: 0;
+  color: var(--vxs-text-2);
+  font: 400 13px/20px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-models="training"] [data-slot="question"] p + p {
+  margin-top: 8px;
+  font: 400 12px/18px var(--vxs-font-ui);
+}
+/* A title of one line sets the header's height, not the close button beside it, and the footer's line is drawn inside
+   its padding. */
+html[data-shell="signature"] [data-vxs-models="training"] [data-vxs="dialog-close"] {
+  margin-bottom: -2px;
+}
+html[data-shell="signature"] [data-vxs-models="training"] [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-models="training"] code {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #d6d3db;
+  font: 400 11.5px/18px var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-vxs-models="training"] [data-slot="model"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 36px;
+  margin-top: 14px;
+  padding: 0 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+html[data-shell="signature"] [data-vxs-models="training"] [data-slot="source"] {
+  flex: none;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+
+/* ---- What a session sent ---- */
+
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-models="sent"] {
+  display: block;
+  width: 320px;
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
+  max-height: var(--kb-popper-content-available-height, calc(calc(100vh / var(--vxs-zoom, 1)) - 16px));
+  padding: 4px;
+  overflow-y: auto;
+  color: var(--vxs-text-row);
+  font: 400 12px/16px var(--vxs-font-ui);
+  white-space: normal;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="head"] {
+  padding: 8px 10px 6px;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="title"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] strong {
+  color: var(--vxs-text);
+  font: 600 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="about"] {
+  margin-top: 2px;
+  padding-left: 22px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="lines"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 10px 4px 32px;
+  list-style: disc;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] li {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="none"] {
+  margin: 0;
+  padding: 2px 10px 4px 32px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="held"] {
+  display: flex;
+  gap: 8px;
+  margin: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="mark"] {
+  display: grid;
+  flex: none;
+  height: 16px;
+  color: var(--vxs-needs);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="links"] {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  padding: 0 10px 2px 32px;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="links"] button {
+  height: 28px;
+  border-radius: 4px;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="links"] button:hover {
+  color: var(--vxs-text);
+}
+
+/* What the place button's own menu offers, while there is a choice. */
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] [data-slot="caption"] {
+  padding: 4px 10px;
+  color: var(--vxs-text-3);
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] [data-slot="about"] {
+  margin: 0;
+  padding: 2px 10px 6px;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--vxs-text-row);
+  font: var(--vxs-type-menu);
+  text-align: left;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] button:disabled {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+}
+
+/* The place button that opens it: the lock lies over the icon's lower right corner, a change that waits over the upper. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-action="prompt-local-pill"] {
+  position: relative;
+}
+/* Open, the icon keeps its colour. */
+html[data-shell="signature"]
+  [data-component="vxs-chip"][data-chip="host"][data-action="prompt-local-pill"][aria-expanded="true"] {
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-action="prompt-local-pill"] [data-slot="lock"] {
+  position: absolute;
+  right: 1px;
+  bottom: 2px;
+  display: grid;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  place-items: center;
+}
+html[data-shell="signature"] [data-chip="host"] [data-slot="local-pill-dot"] {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
+/* The pill in the message box that opens it: a chip like those under the box. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-action="prompt-local-pill"]:not([data-chip]) {
+  max-width: 200px;
+}
+html[data-shell="signature"] [data-action="prompt-local-pill"] [data-slot="local-pill-dot"] {
+  background: var(--vxs-needs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-models] * {
+    transition: none !important;
+  }
+}

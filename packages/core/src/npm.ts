@@ -303,9 +303,12 @@ const layer = Layer.effect(
     })
 
     // Decides installing `pkg` as `source` under Vector Local, and logs it: the grant to install within, or why not.
-    // One install is one download, so one Allow once answers both the registry and a git or tarball host.
+    // One install is one download, so one Allow once answers both the registry and a git or tarball host. While only zero
+    // data retention is on, it is logged and runs.
     const decide = Effect.fnUntraced(function* (source: string, pkg: string) {
       const urls = yield* reaches(pkg)
+      // Zero data retention alone refuses no install: one Vector cannot place is logged as it connects.
+      if (!urls && !Egress.policy().enabled) return {}
       if (!urls) return { reason: "Vector cannot tell where this package comes from." }
       const decided = yield* Effect.promise(() =>
         Egress.downloading(source, async () => urls.map((url) => Egress.decide({ source, url: url.href }))),
@@ -318,13 +321,13 @@ const layer = Layer.effect(
     })
 
     const addAs: Interface["addAs"] = Effect.fn("Npm.addAs")(function* (source, pkg, options) {
-      if (!Egress.policy().enabled) return yield* add(pkg, options)
+      if (!Egress.recording()) return yield* add(pkg, options)
       if (!options?.force) {
         const cached = yield* add(pkg, { cached: true }).pipe(Effect.option)
         if (Option.isSome(cached)) return cached.value
       }
       const decided = yield* decide(source, pkg)
-      if (!decided.grant)
+      if (decided.reason !== undefined)
         return yield* new InstallFailedError({
           add: [pkg],
           dir: directory(pkg),
@@ -390,11 +393,11 @@ const layer = Layer.effect(
     })
 
     const whichAs: Interface["whichAs"] = Effect.fn("Npm.whichAs")(function* (source, pkg, bin) {
-      if (!Egress.policy().enabled) return yield* which(pkg, bin)
+      if (!Egress.recording()) return yield* which(pkg, bin)
       const cached = yield* which(pkg, bin, { cached: true })
       if (cached) return cached
       const decided = yield* decide(source, pkg)
-      if (!decided.grant) return undefined
+      if (decided.reason !== undefined) return undefined
       return yield* which(pkg, bin, { grant: decided.grant })
     })
 

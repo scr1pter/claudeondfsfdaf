@@ -1,4 +1,4 @@
-import type { Computer } from "@vectordevai/schema/computer"
+import { Computer } from "@vectordevai/schema/computer"
 import type { Message, Part, ToolPart } from "@vectordevai/sdk/v2"
 import { computerShot } from "@vectordevai/session-ui/computer-labels"
 import { groupParts, isComputerTool, runOpen } from "@vectordevai/session-ui/message-part-group"
@@ -55,6 +55,8 @@ export type HolderCard = {
   stop: boolean
   takeOver: boolean
   resume: boolean
+  /** Windows: the mouse and keyboard check comes before Resume, and takes its place until it has passed. */
+  checkInput: boolean
 }
 
 export type QueuedCard = {
@@ -98,7 +100,8 @@ export function cardModel(state: State | undefined, rootID: string | undefined):
       takeOver: state.phase === "working" && state.mode === "foreground",
       // A pointer wait is answered only by the banner's request-bound Hand over or Not now (E6b step 5, INV-C6); the
       // desktop's `resume` carries no request ID, so the card never offers it there.
-      resume: state.phase === "paused" && state.pause !== "pointer",
+      resume: state.phase === "paused" && state.pause !== "pointer" && state.problem !== "input_check",
+      checkInput: state.phase === "paused" && state.pause !== "pointer" && state.problem === "input_check",
     }
   }
   if (!state.queue.some((item) => item.sessionID === rootID)) return
@@ -113,7 +116,8 @@ export function cardModel(state: State | undefined, rootID: string | undefined):
 }
 
 function pause(reason: Computer.PauseReason, app: string | undefined): HolderCard["pause"] {
-  if (reason === "secure_input") return { key: PAUSE[reason], app, detail: "computer.pause.secureTyping.description" }
+  if (reason === "secure_input")
+    return { key: PAUSE[reason], app: Computer.quoted(app), detail: "computer.pause.secureTyping.description" }
   return { key: PAUSE[reason] }
 }
 

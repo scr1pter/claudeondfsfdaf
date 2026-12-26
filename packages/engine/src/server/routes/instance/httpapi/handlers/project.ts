@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { ProjectNotFoundError } from "../errors"
+import { ApiProjectGitInitError } from "../groups/project"
 import { markInstanceForReload } from "../lifecycle"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 
@@ -25,7 +26,13 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
 
     const initGit = Effect.fn("ProjectHttpApi.initGit")(function* () {
       const ctx = yield* InstanceState.context
-      const next = yield* svc.initGit({ directory: ctx.directory, project: ctx.project })
+      const next = yield* svc
+        .initGit({ directory: ctx.directory, project: ctx.project })
+        .pipe(
+          Effect.mapError(
+            (error) => new ApiProjectGitInitError({ name: "ProjectGitInitError", data: { message: error.message } }),
+          ),
+        )
       if (next.id === ctx.project.id && next.vcs === ctx.project.vcs && next.worktree === ctx.project.worktree)
         return next
       yield* markInstanceForReload(ctx, {

@@ -1,0 +1,27 @@
+// Settings › Roadmap vote (U41), in the board's words. The ballot line and refusals come from today's roadmap-model.
+export const settingsRoadmap = {
+  "vxs.settings.roadmap.eyebrow": "Vector Codium",
+  "vxs.settings.roadmap.title": "Roadmap vote",
+  "vxs.settings.roadmap.subtitle":
+    "Max and Ultra choose what Vector builds next. You get one ballot a quarter and can change it until the vote closes.",
+  "vxs.settings.roadmap.loading": "Loading the roadmap vote…",
+  "vxs.settings.roadmap.ballot": "This quarter’s ballot",
+  "vxs.settings.roadmap.ballot.none": "No ballot is open right now.",
+  "vxs.settings.roadmap.ballot.label": "Features on this ballot",
+  "vxs.settings.roadmap.yours": "Your vote",
+  "vxs.settings.roadmap.vote": "Vote",
+  "vxs.settings.roadmap.change": "Change vote",
+  "vxs.settings.roadmap.voteIn": "Your vote is in.",
+  "vxs.settings.roadmap.results": "Latest results",
+  "vxs.settings.roadmap.closed": "The vote closed {{date}}.",
+  "vxs.settings.roadmap.share": "{{title}}: {{percent}}% of ballots",
+  "vxs.settings.roadmap.voted": "You voted for {{title}}.",
+  "vxs.settings.roadmap.free": "If the winning feature adds to the free workspace, that part ships free for everyone.",
+  "vxs.settings.roadmap.tied": "The top features tied. Vector will say which goes first.",
+  "vxs.settings.roadmap.nominate": "Nominate a feature",
+  "vxs.settings.roadmap.nominate.text": "Ultra can nominate one feature a quarter for the next ballot.",
+  "vxs.settings.roadmap.feature": "Feature",
+  "vxs.settings.roadmap.detail": "What it would do (optional)",
+  "vxs.settings.roadmap.send": "Nominate",
+  "vxs.settings.roadmap.sent": "You nominated “{{title}}” this quarter. It goes on the list for the next ballot.",
+}

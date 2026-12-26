@@ -6,7 +6,10 @@
 //   but the engine needs Google's speech backend and always fails with "network",
 //   so it must never be used there.
 // - Web: the browser's SpeechRecognition engine, which also streams interim text.
+//   Chromium's hands the audio to its maker's servers, so zero data retention
+//   keeps it off (`hold`); the desktop's never leaves the computer.
 
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { getSpeechRecognitionCtor } from "@/utils/runtime-adapters"
 
 export type DictationState = "listening" | "transcribing" | "idle"
@@ -20,6 +23,8 @@ export type DictationEndpointing = {
 }
 
 export type DictationHandlers = {
+  /** Asks the engine whether zero data retention keeps speech here, before a browser listens. */
+  hold: () => Promise<ZdrCopy.Hold | undefined>
   onInterim?: (text: string) => void
   onFinal: (text: string) => void
   onError: (message: string) => void
@@ -85,6 +90,12 @@ export function createVoiceTurnDetector(options: DictationEndpointing = {}) {
 
 export function dictationAvailable(): boolean {
   return Boolean(globalThis.window?.api || getSpeechRecognitionCtor(globalThis))
+}
+
+// Why the microphone is off here, or undefined when it may listen.
+export function dictationOff(hold: ZdrCopy.Hold | undefined) {
+  if (!hold || globalThis.window?.api) return undefined
+  return ZdrCopy.outside("dictation", hold)
 }
 
 // Starts one dictation. Resolves once the microphone is live (or undefined after
@@ -307,6 +318,13 @@ async function startBrowserDictation(handlers: DictationHandlers): Promise<Dicta
         ? "No microphone found. Connect a microphone and try again."
         : "Microphone permission denied. Allow microphone access for Vector in your browser settings, then try again.",
     )
+    return undefined
+  }
+
+  // Asked once the permission prompt is answered, however long that took: from here on the browser listens.
+  const off = dictationOff(await handlers.hold())
+  if (off) {
+    handlers.onError(off)
     return undefined
   }
 

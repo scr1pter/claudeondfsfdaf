@@ -8,6 +8,7 @@ export * as ComputerMainCopy from "./main-copy"
 export const labels = {
   takeOver: "Take over",
   resume: "Resume",
+  checkInput: "Check mouse and keyboard",
   stop: "Stop",
   allow: "Allow",
   allowOnce: "Allow once",
@@ -29,12 +30,15 @@ export function banner() {
   return Hands.BANNER
 }
 
-export function bannerEnd(input: { reason: "done" | "stopped" }) {
+export function bannerEnd(input: { reason: "done" | "stopped"; problem?: Computer.ComputerState["problem"] }) {
+  if (input.problem === "stop_shortcut") return "Stopped — another app may be using the Stop shortcut"
+  if (input.problem === "turn_running") return "Stopped — the conversation may still be running"
   return `${input.reason === "done" ? "Done" : "Stopped"} — your computer is yours again`
 }
 
-export function trayTooltip() {
-  return `Vector — ${Hands.BANNER}`
+/** `name` is what this build calls itself: Vector Beta stands beside the published app. */
+export function trayTooltip(name = "Vector") {
+  return `${name} — ${Hands.BANNER}`
 }
 
 export function trayStop() {
@@ -49,20 +53,27 @@ export function workingBehind(input: { app: string }) {
   return `Working in ${input.app} behind your windows`
 }
 
+/** Beside "Paused — you have control", only while the banner offers Resume. */
+export function resumeWhenDone() {
+  return "Resume when you’re done"
+}
+
+/** The Signature banner draws a wait as a question, whole, so the app's name is quoted as in one. */
 export function waitingForTyping(input: { app: string }) {
-  return `Waiting while you type in ${input.app}`
+  return `Waiting while you type in ${Computer.quoted(input.app) ?? "the app"}`
 }
 
 export function foregroundFallback(input: { app: string }) {
-  return `${input.app} needs the screen; ${Hands.NAME} will ask before using your mouse.`
+  return `${Computer.quoted(input.app) ?? "The app"} needs the screen; ${Hands.NAME} will ask before using your mouse.`
 }
 
 export function queued(input: { count: number }) {
   return `+${input.count} waiting`
 }
 
-export function notificationStart() {
-  return `${Hands.BANNER}. Press Esc or Stop to stop it.`
+/** key is what stops it now, as the platform writes it: Esc in the foreground, otherwise the Stop shortcut. */
+export function notificationStart(input: { key: string }) {
+  return `${Hands.BANNER}. Press ${input.key} or Stop to stop it.`
 }
 
 export function notificationNeedsYou() {
@@ -76,6 +87,14 @@ export function notificationFinished(input: { count: number; app?: string }) {
 
 export function notificationStopped() {
   return `${Hands.NAME} stopped.`
+}
+
+export function notificationShortcut() {
+  return `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`
+}
+
+export function notificationTurnRunning() {
+  return `${Hands.NAME} stopped, but the conversation may still be running. Click to open it and press Stop there.`
 }
 
 /** reason must be a short, fixed Vector-built failure description, never the model's explanation. */
@@ -134,7 +153,7 @@ export function pause(input: { reason: Computer.PauseReason; app?: string }) {
     away: `Still there? ${Hands.NAME} paused so your computer can lock.`,
     helper: `Paused — ${Hands.NAME}' helper stopped`,
     detection: "Paused — Vector can't tell whether you're using the mouse and keyboard",
-    secure_input: `Paused — secure typing is on in ${input.app || "another app"}`,
+    secure_input: `Paused — secure typing is on in ${Computer.quoted(input.app) ?? "another app"}`,
     secure_desktop: "Paused — Windows is showing a security screen",
     overlay: "Paused — the screen indicator is unavailable",
     pointer: `${Hands.NAME} needs the mouse for a moment`,
@@ -143,7 +162,7 @@ export function pause(input: { reason: Computer.PauseReason; app?: string }) {
 }
 
 export function secureTypingDetail(input: { app: string }) {
-  return `${input.app} turned on secure keyboard entry, so Vector can't hear Esc. Finish typing your password or turn it off, then press Resume.`
+  return `${Computer.quoted(input.app) ?? "Another app"} turned on secure keyboard entry, so Vector can't hear Esc. Finish typing your password or turn it off, then press Resume.`
 }
 
 export function checkIn(input: { reason: "actions" | "minutes"; count: number }) {
@@ -170,31 +189,17 @@ const handoffReasons = {
 } satisfies Record<Computer.HandoffReason, string>
 
 export function handoff(input: { reason: Computer.HandoffReason; app?: string }) {
-  return `Your turn${input.app ? ` in ${input.app}` : ""}: ${handoffReasons[input.reason]}. Press Continue when you're done.`
+  const app = Computer.quoted(input.app)
+  return `Your turn${app ? ` in ${app}` : ""}: ${handoffReasons[input.reason]}. Press Continue when you're done.`
 }
 
-// Controls and line or paragraph separators become spaces; bidi, zero-width and invisible formatting characters are
-// dropped, as the run card's labels do. Together they cover every character `Computer.ComputerState.step` (Safe)
-// refuses, so the step line is valid state whatever the screen's label holds.
-const BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g
-
-// Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
-function quoted(label: string | undefined) {
-  return label
-    ?.replace(BREAKS, " ")
-    .replace(INVISIBLE, "")
-    .replace(/[“”]/g, '"')
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, Computer.LIMITS.labelChars)
-    .replace(/[\ud800-\udbff]$/, "")
-    .trimEnd()
-}
-
-/** The banner's mirror of an app ask. app is the verified display name; the banner never offers Always allow. */
+/**
+ * The banner's mirror of an app ask. app is the verified display name; without one that can be seen there is no
+ * question. The banner never offers Always allow.
+ */
 export function askApp(input: { app: string }) {
-  return `Allow ${Hands.NAME} to use ${input.app}?`
+  const app = Computer.quoted(input.app)
+  return app && `Allow ${Hands.NAME} to use ${app}?`
 }
 
 /**
@@ -208,13 +213,14 @@ export function askSensitive(input: {
   label?: string
 }) {
   if (input.why === "run_program") return `${Hands.NAME} wants to run a program`
-  if (input.why === "paste") return `${Hands.NAME} wants to paste in ${input.app}`
-  const label = quoted(input.label)
-  if (input.action === "click" && label) return `${Hands.NAME} wants to click “${label}” in ${input.app}`
-  if (input.action === "type") return `${Hands.NAME} wants to type in ${input.app}`
-  if (input.action === "key") return `${Hands.NAME} wants to press a key in ${input.app}`
-  if (input.action === "drag") return `${Hands.NAME} wants to drag in ${input.app}`
-  return `${Hands.NAME} wants to use ${input.app}`
+  const app = Computer.quoted(input.app) ?? "the app"
+  if (input.why === "paste") return `${Hands.NAME} wants to paste in ${app}`
+  const label = Computer.quoted(input.label)
+  if (input.action === "click" && label) return `${Hands.NAME} wants to click ${label} in ${app}`
+  if (input.action === "type") return `${Hands.NAME} wants to type in ${app}`
+  if (input.action === "key") return `${Hands.NAME} wants to press a key in ${app}`
+  if (input.action === "drag") return `${Hands.NAME} wants to drag in ${app}`
+  return `${Hands.NAME} wants to use ${app}`
 }
 
 /** Fixed, Vector-built reasons for notificationFailed. Never an engine message or the model's explanation. */
@@ -224,8 +230,8 @@ export function failure(input: { reason: "engine" | "error" }) {
 
 /** label is a verified accessibility label. Typed text, key payloads and model intent never enter the banner. */
 export function step(input: { action: Computer.ToolAction; app?: string; label?: string }) {
-  const label = quoted(input.label)
-  const target = label ? ` “${label}”` : ""
+  const label = Computer.quoted(input.label)
+  const target = label ? ` ${label}` : ""
   const app = input.app ? ` in ${input.app}` : ""
   const copy = {
     screenshot: input.app ? `Looking at ${input.app}` : "Looking at the approved apps",

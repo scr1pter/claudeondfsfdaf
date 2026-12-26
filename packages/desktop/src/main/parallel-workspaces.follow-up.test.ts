@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
@@ -70,6 +70,7 @@ const dependencies = {
 
 const {
   createParallelWorkspace,
+  discardParallelWorkspace,
   engineZeroDataRetention,
   followUpParallelWorkspace,
   getParallelWorkspace,
@@ -84,6 +85,7 @@ const {
 } = await import("./parallel-workspaces")
 const { externalAgentOffInZdr } = await import("./external-agents")
 const { setDesktopWorkBlocker } = await import("./keep-awake")
+const { runsInProgress } = await import("./background-mode")
 const { addTeamMember, createAgentTeam, pendingTeamMessages, postTeamMessage } = await import("./agent-teams")
 const { readFailureMemory } = await import("./failure-memory")
 
@@ -251,7 +253,45 @@ describe("sending a follow-up to an external workspace", () => {
     expect(read).toEqual([false, true, "unread"])
     // An answer that says nothing about it is no answer.
     await expect(engineZeroDataRetention(live)).rejects.toThrow("did not report")
-    expect(asked).toEqual(answers.map(() => `GET /zdr Basic ${Buffer.from("vector:secret").toString("base64")}`))
+    expect(asked).toEqual(answers.map(() => `GET /global/zdr Basic ${Buffer.from("vector:secret").toString("base64")}`))
+  })
+
+  test("an agent started from a conversation asks its engine too whether that one began under zero data retention", async () => {
+    const chats: Record<string, () => Response> = {
+      ses_began: () => Response.json({ id: "ses_began", metadata: { "vector.zdr": { since: 1 } } }),
+      ses_plain: () => Response.json({ id: "ses_plain" }),
+      // Of another server, whose settings only the app can read.
+      ses_elsewhere: () => Response.json({ name: "NotFoundError" }, { status: 404 }),
+      ses_broken: () => Response.json({ name: "UnknownError" }, { status: 500 }),
+    }
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const { pathname } = new URL(request.url)
+        if (pathname === "/global/zdr") return Response.json({ enabled: false })
+        return chats[pathname.replace("/session/", "")]!()
+      },
+    })
+    const live = { url: server.url.href, username: "vector", password: "secret" }
+    const read = async (chat: Record<string, unknown>) => {
+      const answers: unknown[] = []
+      runHandler = async (input) => {
+        answers.push(await input.zeroDataRetention().catch(() => "unread"))
+        return { exitCode: 0, summary: "stubbed", output: [] }
+      }
+      const seeded = await seed(chat)
+      started.push(seeded.id)
+      await runParallelWorkspace(seeded.id, live, undefined, dependencies)
+      await settle(seeded.id)
+      return answers
+    }
+    expect(await read({ parentSessionId: "ses_began" })).toEqual(["started"])
+    // A coordinated run's agent names the run, and the conversation the run was started from.
+    expect(await read({ parentSessionId: "swarm:1", engineParentSessionId: "ses_began" })).toEqual(["started"])
+    expect(await read({ parentSessionId: "ses_plain" })).toEqual([false])
+    expect(await read({ parentSessionId: "ses_elsewhere" })).toEqual([false])
+    expect(await read({ parentSessionId: "ses_broken" })).toEqual(["unread"])
   })
 
   test("a refused start leaves the workspace failed with the reason, and the agent is not started again", async () => {
@@ -671,9 +711,12 @@ describe("sending a follow-up to an external workspace", () => {
     await runParallelWorkspace(created.id, engine, undefined, dependencies)
     await running.promise
     expect(held.size).toBe(1)
+    // Background mode counts it too, so closing the last window does not end it.
+    expect(runsInProgress()).toBe(true)
     cli.resolve()
     await settle(created.id)
     expect(held.size).toBe(0)
+    while (runsInProgress()) await Bun.sleep(5)
     setDesktopWorkBlocker(undefined)
   })
 
@@ -962,6 +1005,40 @@ describe("sending a follow-up to an external workspace", () => {
     await followUpParallelWorkspace(seeded.id, engine, "first", dependencies)
     await expect(followUpParallelWorkspace(seeded.id, engine, "second")).rejects.toThrow("still working")
   })
+
+  // Windows has no named pipes in its file system to hold the question open with.
+  test.skipIf(process.platform === "win32")(
+    "a message to an agent discarded while the desktop still counts the running agents is refused, and nothing is queued",
+    async () => {
+      // A member of a group leaves its folder behind, so the missing folder cannot be what refuses the message.
+      const isolatedPath = join(userDataPath, "parallel-workspace-runs", "group", "workspace")
+      await mkdir(isolatedPath, { recursive: true })
+      const group = { teamId: "team-1", isolatedPath }
+      const mate = await seed(group)
+      const seeded = await seed(group)
+      store.set("parallel-workspaces-state", new Map([["records", [mate, seeded]]]))
+      started.push(seeded.id)
+      // The desktop reads this mark of an agent in a terminal, and a pipe answers only once it is closed.
+      const mark = join(userDataPath, "external-agent-runs", "held", "terminal-agent.pid")
+      await mkdir(join(userDataPath, "external-agent-runs", "held"), { recursive: true })
+      expect(Bun.spawnSync(["mkfifo", mark]).exitCode).toBe(0)
+
+      const sent = followUpParallelWorkspace(seeded.id, engine, "one more thing", dependencies).then(
+        () => "accepted",
+        (error: Error) => error.message,
+      )
+      // Opens once the desktop is reading.
+      const held = await open(mark, "w")
+      const discarded = await discardParallelWorkspace(seeded.id).finally(() => held.close())
+      expect(discarded.mergeState).toBe("discarded")
+      expect((await stat(seeded.isolatedPath)).isDirectory()).toBe(true)
+
+      expect(await sent).toBe("Merged or discarded workspaces cannot be continued.")
+      expect(getParallelWorkspace(seeded.id)).toEqual(discarded)
+      expect(runningChatAgents()).toBe(0)
+      expect(runCalls).toEqual([])
+    },
+  )
 })
 
 // The rules the legal review of running people's own coding agents asks for: the user's own words go to the agent,

@@ -12,9 +12,9 @@ import { same } from "@/utils/same"
 import { createOutcomes } from "@/features/economics/economics-repository"
 import { lastAssistantModel, sessionReading, spendKind } from "@/features/economics/format-spend"
 import { categorizeTask } from "@/features/economics/task-categorizer"
-import { getSessionContext } from "./session-context-metrics"
 import { rankModelsForCategory } from "./session-model-economics"
 import { createSessionContextFormatter } from "./session-context-format"
+import { useSessionContext } from "./use-session-context"
 import { formatSessionCost, legacyCodium, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { createDelegatedSpend } from "@/components/session-delegated-spend"
 
@@ -54,14 +54,20 @@ export function SessionContextTab() {
       minimumFractionDigits: value > 0 && value < 0.01 ? 4 : 2,
       maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2,
     }).format(value)
-  const ctx = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  // The ring reads the same one, so the two agree.
+  const ctx = useSessionContext().reading
   const delegated = createDelegatedSpend(info, undefined, messages)
   const children = () => [
     ...delegated().sessions,
     ...sync().data.session.filter((child) => child.parentID !== undefined && child.parentID === info()?.id),
   ]
   const legacy = createMemo(() => legacyCodium(info(), messages(), children()))
-  const tokens = createMemo(() => (info()?.tokensOwnOnly === true ? info()?.tokens : undefined))
+  // What this chat recorded itself. A chat on Codium alone recorded none: every total leaves Codium's tokens out.
+  const tokens = createMemo(() => {
+    const own = info()?.tokensOwnOnly === true ? info()?.tokens : undefined
+    if (!own) return undefined
+    return own.input + own.output + own.reasoning + own.cache.read + own.cache.write > 0 ? own : undefined
+  })
   const spend = createMemo(() => sessionSpend(info(), messages(), children()))
   const codium = () => spend().codiumSteps
   const lastModel = createMemo(() => lastAssistantModel(messages()))
@@ -119,7 +125,7 @@ export function SessionContextTab() {
       ),
     },
     { label: language.t("context.scope.latestTurnContext"), value: formatter().percent(ctx()?.usage) },
-    ...(!tokens() || (codium() && !totalTokens())
+    ...(!tokens()
       ? []
       : [
           {
@@ -188,7 +194,7 @@ export function SessionContextTab() {
 
   const breakdown = createMemo(() => {
     // Raw Codium context stays local to percentage calculation; its token quantities never enter titles.
-    const contextTokens = tokens() ?? ctx()?.message.tokens
+    const contextTokens = tokens() ?? ctx()?.message?.tokens
     const values = [
       { label: "Input", value: contextTokens?.input ?? 0, color: "#72e2a5" },
       { label: "Output", value: contextTokens?.output ?? 0, color: "#ffb49d" },
@@ -294,40 +300,42 @@ export function SessionContextTab() {
             </For>
           </div>
 
-          <div class="px-5 py-4">
-            <div class="text-xs text-white/35">{language.t("context.scope.breakdownTitle")}</div>
-            {/* Without trusted own-only totals the bar falls back to the latest measured turn's mix, so say that. */}
-            <p class="mt-1.5 text-xs leading-5 text-white/35">
-              {tokens()
-                ? language.t("context.scope.breakdownNote")
-                : "Mix of the latest measured turn. This chat's own cumulative usage was not recorded separately."}
-            </p>
-            <div class="mt-3 flex h-2 overflow-hidden rounded-full bg-white/[0.06]">
-              <For each={breakdown()}>
-                {(segment) => (
-                  <span
-                    class="h-full transition-[width] duration-200"
-                    style={{ width: `${segment.percentage}%`, "background-color": segment.color }}
-                    title={
-                      ctx()?.codium || info()?.tokensOwnOnly !== true
-                        ? `${segment.label}: ${segment.percentage.toFixed(1)}%`
-                        : `${segment.label}: ${formatter().number(segment.value)} tokens`
-                    }
-                  />
-                )}
-              </For>
+          <Show when={tokens() || ctx()?.message}>
+            <div class="px-5 py-4">
+              <div class="text-xs text-white/35">{language.t("context.scope.breakdownTitle")}</div>
+              {/* Without trusted own-only totals the bar falls back to the latest measured turn's mix, so say that. */}
+              <p class="mt-1.5 text-xs leading-5 text-white/35">
+                {tokens()
+                  ? language.t("context.scope.breakdownNote")
+                  : "Mix of the latest measured turn. This chat's own cumulative usage was not recorded separately."}
+              </p>
+              <div class="mt-3 flex h-2 overflow-hidden rounded-full bg-white/[0.06]">
+                <For each={breakdown()}>
+                  {(segment) => (
+                    <span
+                      class="h-full transition-[width] duration-200"
+                      style={{ width: `${segment.percentage}%`, "background-color": segment.color }}
+                      title={
+                        ctx()?.codium || !tokens()
+                          ? `${segment.label}: ${segment.percentage.toFixed(1)}%`
+                          : `${segment.label}: ${formatter().number(segment.value)} tokens`
+                      }
+                    />
+                  )}
+                </For>
+              </div>
+              <div class="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+                <For each={breakdown()}>
+                  {(segment) => (
+                    <span class="flex items-center gap-1.5 text-xs text-white/38">
+                      <i class="size-2 rounded-full" style={{ "background-color": segment.color }} />
+                      {segment.label} {segment.percentage.toFixed(1)}%
+                    </span>
+                  )}
+                </For>
+              </div>
             </div>
-            <div class="mt-3 flex flex-wrap gap-x-4 gap-y-2">
-              <For each={breakdown()}>
-                {(segment) => (
-                  <span class="flex items-center gap-1.5 text-xs text-white/38">
-                    <i class="size-2 rounded-full" style={{ "background-color": segment.color }} />
-                    {segment.label} {segment.percentage.toFixed(1)}%
-                  </span>
-                )}
-              </For>
-            </div>
-          </div>
+          </Show>
         </section>
 
         <section class="rounded-lg border border-[color:var(--vx-line)] bg-white/[0.025] p-5">

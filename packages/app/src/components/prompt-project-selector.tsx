@@ -43,6 +43,8 @@ function actionKey(server?: string) {
 export function createPromptProjectController(input: {
   controls: Accessor<PromptProjectControls>
   onDone: () => void
+  /** The picker moves the focus into its search field when it opens. A second time would undo an early arrow key. */
+  focusesItself?: Accessor<boolean>
 }) {
   const language = useLanguage()
   const [store, setStore] = createStore({ open: false, search: "", active: "" })
@@ -135,6 +137,7 @@ export function createPromptProjectController(input: {
     setOpen(open: boolean) {
       if (open) {
         setStore({ open: true, active: initialActive() })
+        if (input.focusesItself?.()) return
         setTimeout(() => requestAnimationFrame(() => searchRef?.focus()))
         return
       }

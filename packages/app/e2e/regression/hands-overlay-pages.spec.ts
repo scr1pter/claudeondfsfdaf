@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerOverlayPage } from "../../src/features/computer/overlay-page"
@@ -194,6 +194,28 @@ test("reduced motion stops the glow, and dim holds 38% either way", async ({ pag
   await expect.poll(settled).toEqual({ running: 0, glow: "0.38", breathe: "1" })
   await push(page, ComputerOverlayPage.glowView(state({ mode: "background" })))
   await expect.poll(settled).toEqual({ running: 0, glow: "0.6", breathe: "0.9" })
+})
+
+test("a Windows contrast theme hides neither the glow nor the banner's dot and buttons", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" })
+  for (const skin of ["classic", "signature"] as const) {
+    await open(page, ComputerOverlayPage.glowStripPage("top", skin), { width: 800, height: 24 })
+    await push(page, ComputerOverlayPage.glowView(state()))
+    const shadow = await page.evaluate(() => getComputedStyle(document.querySelector(".layer")!).boxShadow)
+    expect(shadow, skin).not.toBe("none")
+  }
+  await open(page, ComputerOverlayPage.bannerPage("signature"))
+  await push(page, ComputerOverlayPage.bannerView(state({ phase: "asking", ask: ask("app", "per_1") }), "signature"))
+  const drawn = await page.evaluate(() => ({
+    dot: getComputedStyle(document.querySelector(".dot")!).backgroundColor,
+    buttons: [...document.querySelectorAll<HTMLElement>("button")]
+      .filter((button) => button.offsetWidth > 0)
+      .map((button) => {
+        const style = getComputedStyle(button)
+        return style.borderStyle !== "none" || style.outlineStyle !== "none"
+      }),
+  }))
+  expect(drawn).toEqual({ dot: "rgb(184, 146, 255)", buttons: [true, true, true] })
 })
 
 test("a glow strip never takes the pointer", async ({ page }) => {

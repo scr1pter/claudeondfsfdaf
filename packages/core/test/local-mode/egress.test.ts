@@ -51,6 +51,8 @@ const on = (local: Parameters<typeof LocalPolicy.resolve>[0]["global"] = {}) =>
 const viaWeb = { proxy: web.origin }
 
 const state: { handle?: EgressGuard.Handle } = {}
+// Other test files share this process and its log, so it starts empty here.
+beforeAll(() => Egress.erase())
 beforeAll(() => {
   state.handle = Egress.backstop()
   // The backstop reads this machine's own config and company policy; these tests start from Vector Local off.
@@ -241,6 +243,8 @@ describe("Egress.decide", () => {
       carried,
       blocked: { "model-catalog": 1 },
     })
+    // The subagent's own chat counts what it sent, as its list does.
+    expect(Egress.summary("ses_review")).toMatchObject({ requests: 3, pages: 1, blocked: { "model-catalog": 1 } })
     expect(Egress.summary("ses_other").requests).toBe(0)
     expect(Egress.summary().requests).toBe(4)
     expect(Egress.events({ blocked: true }).map((event) => event.source)).toEqual(["model-catalog"])

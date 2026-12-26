@@ -1,0 +1,113 @@
+/*
+ * The card a run leaves in the conversation when it stopped at one of its limits (SessionTools board, view=docks2).
+ * What it says and what it does are components/budget-stop.tsx, which this file only draws: a title with two bars, the
+ * reason, then the buttons and the note beside them. Every selector starts with html[data-shell="signature"], so the
+ * old shell never sees a rule from here.
+ */
+
+html[data-shell="signature"] [data-budget-stop] {
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  background: transparent;
+  font: 400 13px/20px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-budget-stop],
+html[data-shell="signature"] [data-budget-stop] * {
+  text-rendering: auto;
+}
+/* The old card's line on the left. */
+html[data-shell="signature"] [data-budget-stop]::before {
+  display: none;
+}
+
+html[data-shell="signature"] [data-budget-stop] > div {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0 10px;
+}
+html[data-shell="signature"] [data-budget-stop] > div > :is(strong, p) {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-budget-stop] > div > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-budget-stop] > div > strong::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: var(--vxs-text-2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.25 3v6M7.75 3v6' stroke='%23000' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E")
+    center / 12px 12px no-repeat;
+}
+html[data-shell="signature"] [data-budget-stop] > div > p {
+  margin-top: 4px;
+}
+html[data-shell="signature"] [data-budget-stop] > div > p[role="alert"] {
+  color: var(--vxs-failed);
+}
+
+/* The buttons, and the note after them: on one line where there is room. */
+html[data-shell="signature"] [data-budget-stop] > div > div {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-budget-stop] > div > div:not(:has(*)) {
+  display: none;
+}
+html[data-shell="signature"] [data-budget-stop] > div > div ~ p {
+  flex: 1 1 200px;
+  margin-top: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* The buttons are the old shell's, drawn as the recipes draw theirs (ui/signature/recipes/button.css). */
+html[data-shell="signature"] [data-budget-stop] [data-component="button"] {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  font: 500 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+  cursor: default;
+}
+html[data-shell="signature"] [data-budget-stop] [data-component="button"][data-variant="ghost"] {
+  border-width: 0;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-budget-stop] [data-component="button"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-budget-stop] [data-component="button"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-budget-stop] [data-component="button"]:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+@layer base {
+  html[data-shell="signature"] [data-budget-stop] [data-component="button"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}

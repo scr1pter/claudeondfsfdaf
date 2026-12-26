@@ -5,9 +5,13 @@ import { arch, platform } from "node:os"
 import { dirname, join } from "node:path"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 
 // Bug reports are sent from the main process so the packaged renderer, which
 // runs on a custom protocol, never has to reach the network itself.
+// No zero data retention agreement covers what a report says, so `hold` is asked
+// right before every request and a report only goes once the engine says zero
+// data retention is off (zdr-hold.ts).
 const API = (process.env.VECTOR_SUPPORT_API_URL || "https://vectordev.ai/api/support").replace(/\/$/, "")
 
 export type BugReportInput = { message: string; email?: string }
@@ -59,7 +63,11 @@ export function reportHash(id: string) {
   return createHash("sha256").update(id).digest("hex").slice(0, 16)
 }
 
-export async function sendBugReport(input: BugReportInput, deps: ReportDependencies = {}): Promise<BugReportResult> {
+export async function sendBugReport(
+  input: BugReportInput,
+  hold: () => Promise<ZdrCopy.Hold | undefined>,
+  deps: ReportDependencies = {},
+): Promise<BugReportResult> {
   const message = String(input?.message ?? "").trim()
   if (!message) return { delivered: false, error: "Describe the bug before sending the report." }
   const body = JSON.stringify({
@@ -68,10 +76,12 @@ export async function sendBugReport(input: BugReportInput, deps: ReportDependenc
     version: deps.version ?? app.getVersion(),
     platform: platform(),
     arch: arch(),
-    channel: process.env.VECTOR_CHANNEL || "prod",
+    // Compiled in: an installed app has no such variable, so Vector Beta's reports would say "prod".
+    channel: import.meta.env.VECTOR_CHANNEL || "prod",
   })
   // Vector Local's `support-report` source: off until the person allows it, so a report is never sent unlabelled.
-  const post = (token?: string) =>
+  const post = async (token?: string) =>
+    (await hold().catch(() => "unknown" as const)) ??
     Egress.fetch(
       "support-report",
       `${API}/bug-report`,
@@ -89,7 +99,9 @@ export async function sendBugReport(input: BugReportInput, deps: ReportDependenc
   // longer accepts (expired or revoked) never costs the report: it is sent again without one.
   const token = await deps.token?.().catch(() => undefined)
   let response = await post(token)
-  if (token && !(response instanceof Error) && response.status === 401) response = await post()
+  if (token && typeof response !== "string" && !(response instanceof Error) && response.status === 401)
+    response = await post()
+  if (typeof response === "string") return { delivered: false, error: ZdrCopy.outside("bug-report", response) }
 
   if (response instanceof EgressGuard.EgressBlocked) {
     // Only Vector Local's own-services rule gives way to allowing Support reports. Web access None, a policy still

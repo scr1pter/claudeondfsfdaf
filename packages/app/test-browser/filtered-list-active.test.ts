@@ -22,6 +22,28 @@ function setup(keepActive?: boolean) {
 }
 
 describe("useFilteredList active row", () => {
+  test("the arrow keys and Enter reach only the rows that are drawn", async () => {
+    const chosen: string[] = []
+    const { list, dispose } = createRoot((dispose) => ({
+      dispose,
+      list: useFilteredList<Row>({
+        items: () => rows("alpha", "beta", "gamma"),
+        key: (row) => row.id,
+        limit: 2,
+        onSelect: (row) => chosen.push(row?.id ?? ""),
+      }),
+    }))
+    await settle()
+    expect(list.flat().map((row) => row.id)).toEqual(["alpha", "beta"])
+    // Up from the first row is the last one the list shows.
+    list.onKeyDown(new KeyboardEvent("keydown", { key: "ArrowUp" }))
+    expect(list.active()).toBe("beta")
+    list.onKeyDown(new KeyboardEvent("keydown", { key: "ArrowDown" }))
+    list.onKeyDown(new KeyboardEvent("keydown", { key: "Enter" }))
+    expect(chosen).toEqual(["alpha"])
+    dispose()
+  })
+
   test("rows arriving under the same filter keep the row the user moved to while it is listed", async () => {
     const { list, setLate, dispose } = setup(true)
     await settle()

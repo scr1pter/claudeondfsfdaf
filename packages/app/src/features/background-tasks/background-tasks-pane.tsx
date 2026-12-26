@@ -43,12 +43,15 @@ import type { Task } from "@vectordevai/schema/task"
 import { renderable } from "@vectordevai/session-ui/message-part"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useNavigate, useParams } from "@solidjs/router"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
+import { createTwice } from "@/utils/confirm-twice"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
-import { taskCost, taskSpend } from "./task-board-model"
+import { readyForReview, taskCost, taskSpend } from "./task-board-model"
 import { ComputerCard } from "./computer-card"
 import { cardModel, holderRun } from "./computer-card-model"
 import { ComputerWatch } from "./computer-watch"
@@ -58,30 +61,10 @@ import { useLanguage } from "@/context/language"
 import { ConnectTaskRows } from "@/features/connect/task-rows-section"
 
 const MAX_ROWS = 12
-/** How long a first click on Merge or Discard stays armed, as the workspace controls' confirmTwice. */
+/** How long a first click on Merge or Discard stays armed, about as the workspace controls' confirmTwice. */
 const CONFIRM_MS = 4_000
 
-/** Destructive controls confirm inline: the first click arms the button, a second within 4 s runs it. */
-function createConfirm() {
-  const [armed, setArmed] = createSignal<string>()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(timer))
-  return {
-    armed,
-    run(key: string, action: () => void) {
-      clearTimeout(timer)
-      if (armed() === key) {
-        setArmed(undefined)
-        action()
-        return
-      }
-      setArmed(key)
-      timer = setTimeout(() => setArmed(undefined), CONFIRM_MS)
-    },
-  }
-}
-
-const failureText = (error: unknown) =>
+export const failureText = (error: unknown) =>
   error instanceof Error ? error.message : "The action could not be completed. Partial work has been kept."
 
 function bytes(value: number) {
@@ -111,11 +94,11 @@ function shellStatus(status: string, t: TaskTranslate) {
   return known ? t(`backgroundTasks.shells.status.${known}`) : status
 }
 
-const domKey = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "_")
-const cardDomID = (cardKey: string) => `vector-bg-tasks-card-${domKey(cardKey)}`
-const phaseDomID = (cardKey: string, phaseKey: string) => `${cardDomID(cardKey)}-p-${domKey(phaseKey)}`
+export const domKey = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "_")
+export const cardDomID = (cardKey: string) => `vector-bg-tasks-card-${domKey(cardKey)}`
+export const phaseDomID = (cardKey: string, phaseKey: string) => `${cardDomID(cardKey)}-p-${domKey(phaseKey)}`
 
-function focusLauncher() {
+export function focusLauncher() {
   document.querySelector<HTMLElement>("[data-vector-bg-tasks-launch]")?.focus()
 }
 
@@ -136,18 +119,23 @@ export function BackgroundTasksPane() {
 function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const sdk = useSDK()
+  const permission = usePermission()
   const dialog = useDialog()
   const race = () => {
     const sessionID = tasks.rootID()
     if (!sessionID || !tasks.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
+    const settle = () => permission.settle(sessionID, directory)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
     )
   }
   const pane = backgroundTasksPane
   const language = useLanguage()
-  const [finishedOpen, setFinishedOpen] = createSignal(false)
+  // Folded until its title is pressed, or while something in it waits for a review.
+  const [finishedShown, setFinishedOpen] = createSignal<boolean>()
+  const finishedOpen = () => finishedShown() ?? tasks.finished().some(readyForReview)
   const [announcement, setAnnouncement] = createSignal("")
   const [cardOpen, setCardOpen] = createStore<Record<string, boolean>>({})
   const [phaseOpen, setPhaseOpen] = createStore<Record<string, boolean>>({})
@@ -369,7 +357,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
   // with it; the pane's title takes focus instead of the page.
   const clearFinished = () => {
     tasks.clearFinished()
-    setFinishedOpen(false)
+    setFinishedOpen(undefined)
     requestAnimationFrame(() => {
       const current = document.activeElement
       if (!current || current === document.body)
@@ -555,15 +543,17 @@ function Pane(props: { tasks: BackgroundTasks }) {
                     <ChevronIcon />
                   </button>
                 </h3>
-                <button
-                  type="button"
-                  class="vector-bg-tasks-icon-btn"
-                  aria-label="Clear finished tasks"
-                  title="Clear finished tasks"
-                  onClick={clearFinished}
-                >
-                  <TrashIcon />
-                </button>
+                <Show when={!tasks.finished().every(readyForReview)}>
+                  <button
+                    type="button"
+                    class="vector-bg-tasks-icon-btn"
+                    aria-label="Clear finished tasks"
+                    title="Clear finished tasks"
+                    onClick={clearFinished}
+                  >
+                    <TrashIcon />
+                  </button>
+                </Show>
               </div>
               <Show when={finishedOpen()}>
                 <ul id="vector-bg-tasks-finished" class="vector-bg-tasks-cards" aria-label="Finished tasks">
@@ -615,6 +605,7 @@ function CardView(props: {
   const canStop = () =>
     props.card.agents.some((agent) => isLive(agent.status) && (agent.task?.controls.stop ?? !!agent.sessionID))
   const waiting = () => props.card.agents.find((agent) => agent.status === "waiting" && agent.sessionID)
+  const review = () => readyForReview(props.card)
   const mixed = () => new Set(props.card.agents.map((agent) => agent.status)).size > 1
   const agentCount = () => countAgents(props.card.agents)
 
@@ -662,7 +653,7 @@ function CardView(props: {
           when={props.card.live}
           fallback={
             <span class="vector-bg-tasks-card-status" data-status={props.card.status}>
-              {statusWord(props.card.status)}
+              {props.card.status === "done" && review() ? "Ready to review" : statusWord(props.card.status)}
             </span>
           }
         >
@@ -694,6 +685,20 @@ function CardView(props: {
             >
               Needs you
             </button>
+          )}
+        </Show>
+        <Show when={review()}>
+          {(agent) => (
+            <Show when={props.tasks.canOpenAgent(agent())}>
+              <button
+                type="button"
+                class="vector-bg-tasks-attention"
+                aria-label={`Review ${agent().title}`}
+                onClick={() => props.tasks.openAgent(agent())}
+              >
+                Review
+              </button>
+            </Show>
           )}
         </Show>
         <time class="vector-bg-tasks-time">{formatDuration(elapsedMs(props.card, props.tasks.now()))}</time>
@@ -828,13 +833,13 @@ function PhaseView(props: {
   )
 }
 
-function agentTooltip(agent: TaskAgent) {
+export function agentTooltip(agent: TaskAgent) {
   const kind = agent.kind === "specialist" ? `${agent.label} · ${KIND_LABEL.specialist}` : KIND_LABEL.subagent
   const detail = agent.status === "failed" && agent.error ? ` · ${agent.error}` : ""
   return `${agent.title} (${kind})${detail}`
 }
 
-function modelTooltip(agent: TaskAgent) {
+export function modelTooltip(agent: TaskAgent) {
   if (!agent.model) return agent.effort
   const name = agent.model.variant ? `${agent.model.name} · ${agent.model.variant}` : agent.model.name
   return agent.effort && agent.effort !== "default" ? `${name} · ${agent.effort} effort` : name
@@ -948,7 +953,8 @@ function AgentTable(props: { name: string; agents: readonly TaskAgent[]; tasks: 
   )
 }
 
-function AgentDetails(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
+/** Also drawn by the Signature pane (signature/screens/tasks), which restyles it. */
+export function AgentDetails(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
   const [state, setState] = createStore<{
     talk: boolean
     expanded: boolean
@@ -1279,7 +1285,7 @@ function WorktreeRow(props: {
   tasks: BackgroundTasks
   t: TaskTranslate
 }) {
-  const confirm = createConfirm()
+  const confirm = createTwice(CONFIRM_MS)
   const [state, setState] = createStore<{
     reviewing: boolean
     loading: boolean
@@ -1355,7 +1361,8 @@ function WorktreeRow(props: {
             data-action="merge"
             data-armed={confirm.armed() === key("merge") ? "" : undefined}
             disabled={state.busy !== undefined}
-            onClick={merge}
+            onKeyDown={oneKey}
+            onClick={oneClick(merge)}
           >
             {state.busy === "merge"
               ? props.t("backgroundTasks.worktree.merging")
@@ -1370,7 +1377,8 @@ function WorktreeRow(props: {
             data-action="discard"
             data-armed={confirm.armed() === key("discard") ? "" : undefined}
             disabled={state.busy !== undefined}
-            onClick={discard}
+            onKeyDown={oneKey}
+            onClick={oneClick(discard)}
           >
             {state.busy === "discard"
               ? props.t("backgroundTasks.worktree.discarding")

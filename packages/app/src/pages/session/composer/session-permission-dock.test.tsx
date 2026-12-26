@@ -1,10 +1,12 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test, vi } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test, vi } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2"
 import { Hands } from "@vectordevai/schema/hands"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { dict } from "../../../i18n/en"
 import type { SessionPermissionDock } from "./session-permission-dock"
+import type { SessionQuestionDock } from "./session-question-dock"
 import type { createSessionComposerController } from "./session-composer-state"
 
 // Bun does not run Vite's Solid JSX transform. Compile these real UI components with the same installed
@@ -30,16 +32,23 @@ const t = (key: string, params?: Record<string, string | number | boolean>) =>
 mock.module("@/context/language", () => ({ useLanguage: () => ({ t }) }))
 
 let Dock: typeof SessionPermissionDock
+let QuestionDock: typeof SessionQuestionDock
+let query: typeof import("@tanstack/solid-query")
 let createController: typeof createSessionComposerController
 let contexts: ReturnType<typeof controllerContexts>
 const cleanups: (() => void)[] = []
+const toasts: { title?: string; description?: string }[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "permission dock Solid DOM fixture",
     setup(build) {
       build.onLoad(
-        { filter: /(?:session-permission-dock|dock-prompt|dock-surface|button|icon)\.tsx$/ },
+        {
+          filter:
+            /(?:session-permission-dock|session-question-dock|dock-prompt|dock-surface|button|icon|tooltip)\.tsx$/,
+        },
         async (args) => ({
           contents:
             babel.transformSync(await Bun.file(args.path).text(), {
@@ -57,13 +66,18 @@ beforeAll(async () => {
   })
   mock.module("@solidjs/router", () => ({ useParams: () => ({ id: "session" }) }))
   mock.module("@/context/sdk", () => ({ useSDK: () => () => contexts.sdk }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({ scope: "server" }) }))
   mock.module("@/context/sync", () => ({ useSync: () => () => contexts.sync }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => contexts.server }))
   mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
-  mock.module("@/utils/toast", () => ({ showToast: () => undefined }))
+  mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => toasts.push(toast) }))
+  // The dock takes a workflow's plan from today's dialog file, which also opens the new design's dialog.
+  mock.module("@/signature/screens/workflows/dialogs/workflow", () => ({ WorkflowDialog: () => null }))
   Dock = (await import("./session-permission-dock")).SessionPermissionDock
+  QuestionDock = (await import("./session-question-dock")).SessionQuestionDock
+  query = await import("@tanstack/solid-query")
   createController = (await import("./session-composer-state")).createSessionComposerController
-})
+}
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
@@ -132,6 +146,7 @@ function mount(request = app(), onDecide?: (reply: "once" | "always" | "reject")
           get request() {
             return state.request
           },
+          repository: "acme",
           get responding() {
             return state.responding
           },
@@ -167,9 +182,9 @@ describe("Hands permission dock", () => {
   test("renders the app identity and fixed copy without stealing focus or exposing patterns", () => {
     const view = mount()
     expect(document.activeElement).toBe(view.composer)
-    expect(view.host.querySelector('[role="heading"]')?.textContent).toBe(`Allow ${Hands.NAME} to use Notes?`)
+    expect(view.host.querySelector('[role="heading"]')?.textContent).toBe(`Allow ${Hands.NAME} to use “Notes”?`)
     expect(view.host.textContent).toContain("From Apple Inc.")
-    expect(view.host.textContent).toContain("You mentioned Notes in your message.")
+    expect(view.host.textContent).toContain("You mentioned “Notes” in your message.")
     expect(view.host.textContent).toContain("The agent says: “Summarize the meeting.”")
     expect(view.host.textContent).not.toContain("window:42:0")
     expect(view.host.textContent).not.toContain(appKey)
@@ -322,6 +337,127 @@ describe("Hands permission dock", () => {
     expect(view.replies).toEqual(["once"])
   })
 
+  test("a read of a link says which file it leads to", () => {
+    const ask = { ...app("link"), permission: "read", patterns: ["notes.txt", ".env"], always: ["*"] }
+    const hints = (metadata: PermissionRequest["metadata"]) =>
+      Array.from(
+        mount({ ...ask, metadata }).host.querySelectorAll('[data-slot="permission-hint"]'),
+        (hint) => hint.textContent,
+      )
+    expect(hints({ link: { name: "notes.txt", target: ".env" } })).toContain("notes.txt is a link to .env")
+    expect(hints({}).join()).not.toContain("is a link to")
+  })
+
+  test("a command's question shows the whole command and its folder, not the parts its rules match", () => {
+    const command = "cd lib && [[ 'a[$(touch f)]' -eq 0 ]] && ls"
+    const ask = { ...app(), permission: "bash", patterns: ["ls"], always: ["ls *"] }
+    const view = mount({ ...ask, metadata: { command, workdir: "src" } })
+    expect(view.host.querySelector("pre")?.textContent).toContain(command)
+    expect(view.host.textContent).toContain("src")
+    expect(view.host.querySelector('[data-slot="permission-patterns"]')).toBeNull()
+  })
+
+  test("a command after computer use says why it asks, and never shows the engine's marker", () => {
+    const patterns = ["git push", `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git push`]
+    const reason = PermissionPolicy.AFTER_SCREEN_COMMAND_REASON
+    const ask = { ...app(), permission: "bash", patterns, always: [] }
+    const view = mount({ ...ask, metadata: { command: "git push", reason } })
+    expect(view.host.textContent).toContain(reason)
+    expect(view.host.textContent).not.toContain("#after-screen")
+    const bare = mount({ ...ask, metadata: {} })
+    expect([...bare.host.querySelectorAll("pre")].map((line) => line.textContent)).toEqual(["git push"])
+  })
+
+  test("a browser action that asks every time shows what it would do in the engine's words", () => {
+    const pattern = "https://shop.example.com:click:#buy"
+    const ask = { ...app("buy"), permission: "browser_sensitive", patterns: [pattern], always: [] }
+    const metadata = { action: "click", description: "Click “Buy now” on shop.example.com" }
+    const view = mount({ ...ask, metadata })
+    expect(view.host.querySelector('[data-slot="permission-hint"]')?.textContent).toBe(metadata.description)
+    expect(view.host.textContent).toContain(pattern)
+    expect(view.button("Allow always")).toBeUndefined()
+    // Only this ask's description is the engine's sentence; any other permission keeps its fixed text.
+    const other = mount({ ...app("other"), permission: "bash", patterns: ["ls"], always: [], metadata })
+    expect(other.host.textContent).not.toContain("Buy now")
+  })
+
+  test("an edit's question shows its diff, or the command that writes the file, and others show neither", () => {
+    const patch = (metadata: Record<string, unknown>, permission = "edit") =>
+      mount({ ...app(), permission, patterns: ["notes.txt"], always: ["*"], metadata }).host.querySelector(
+        '[data-component="connect-permission-patch"]',
+      )?.textContent
+    expect(patch({ filepath: "notes.txt", diff: "-before\n+after" })).toBe("Changes to apply-before\n+after")
+    expect(patch({ command: "echo hi > notes.txt" })).toBe("Commandecho hi > notes.txt")
+    expect(patch({ diff: "-a\r\n+a\u202Eb\r\n" })).toBe("Changes to apply-a\n+a\\u{202e}b\n")
+    expect(patch({ command: "echo a\u200Bb > notes.txt" })).toBe("Commandecho a\\u{200b}b > notes.txt")
+    // One file's patch starts at its first line: the question names the file already. Files that differ stay named.
+    const lines = "@@ -1,1 +1,1 @@\n-before\n+after"
+    const headed = (from: string, to: string) => `Index: ${from}\n=====\n--- ${from}\n+++ ${to}\n${lines}`
+    expect(patch({ diff: headed("/w/notes.txt", "/w/notes.txt") })).toBe(`Changes to apply${lines}`)
+    const moved = headed("/w/notes.txt", "/w/other.txt")
+    expect(patch({ diff: moved })).toBe(`Changes to apply${moved}`)
+    const both = `${headed("/w/a", "/w/a")}\n${headed("/w/b", "/w/b")}`
+    expect(patch({ diff: both })).toBe(`Changes to apply${both}`)
+    expect(patch({ filepath: "notes.txt" })).toBeUndefined()
+    expect(patch({ command: "echo hi", diff: "+x" }, "bash")).toBeUndefined()
+  })
+
+  test("a command shows the characters that would hide or reorder part of it, and new lines as they are", () => {
+    const view = mount({
+      ...app(),
+      permission: "bash",
+      patterns: ['echo "a\u202Egnp.exe"', "echo x\u200By\nls", "echo \u001B[2J"],
+      always: ["echo *"],
+      metadata: {},
+    })
+    expect([...view.host.querySelectorAll("pre")].map((line) => line.textContent)).toEqual([
+      'echo "a\\u{202e}gnp.exe"',
+      "echo x\\u{200b}y\nls",
+      "echo \\u{1b}[2J",
+    ])
+  })
+
+  test("Allow always says what it saves, where and until when, to a screen reader and to the keyboard", () => {
+    const view = mount({
+      ...app(),
+      permission: "bash",
+      patterns: ["git status"],
+      always: ["git status *"],
+      metadata: {},
+    })
+    const button = view.button("Allow always")
+    const words =
+      "Allows git status with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file."
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(words)
+    const shown = () => document.querySelector('[data-component="tooltip"]')?.textContent
+    expect(shown()).toBeUndefined()
+    button.matches = (selector) => selector === ":focus-visible"
+    button.dispatchEvent(new FocusEvent("focus"))
+    expect(shown()).toBe(words)
+    // An open tooltip would keep the focus from the tests after this one.
+    button.dispatchEvent(new FocusEvent("blur"))
+    vi.runAllTimers()
+  })
+
+  test("a command line that counts as a whole is shown whole, and so is what Allow always saves", () => {
+    const line = "git status && touch f > g"
+    const view = mount({
+      ...app(),
+      permission: "bash",
+      patterns: ["git status", "touch f"],
+      always: [line],
+      metadata: { command: line, exact: line },
+    })
+    expect([...view.host.querySelectorAll("pre")].map((pre) => pre.textContent)).toEqual([line])
+    const words = view.button("Allow always").getAttribute("aria-describedby")!
+    expect(document.getElementById(words)?.textContent).toBe(`Allows exactly ${line} in acme until Vector quits.`)
+  })
+
+  test("a tool without a description shows its name", () => {
+    const tool = mount({ ...app(), permission: "notes_delete_all", patterns: ["*"], always: ["*"], metadata: {} })
+    expect(tool.host.querySelector("code")?.textContent).toBe("notes_delete_all")
+  })
+
   test("another tool's permission that shares the computer_ prefix keeps the ordinary dock", () => {
     // A plugin tool can ask any id, and an MCP server named "computer use" asks `computer_use_<tool>` with empty
     // metadata (mcp/catalog.ts toolName); the engine refuses a server named "computer" itself.
@@ -373,6 +509,11 @@ function controllerContexts(request = app()) {
     sync: { data, set: () => undefined },
     server: { session: { data: { todo: {} } } },
   }
+}
+
+/** Lets the engine's answer to a decide() arrive. */
+async function settled() {
+  for (const _ of Array.from({ length: 10 })) await Promise.resolve()
 }
 
 function controller(request = app()) {
@@ -456,6 +597,15 @@ describe("terminal and sandbox permission dock", () => {
       metadata: { action: "rename", id: "pty_1", title: "zsh", rename: "dev server" },
     })
     expect(rename.host.textContent).toContain("Rename it to “dev server”")
+    const hidden = mount({
+      ...app("rename-hidden"),
+      permission: "terminal",
+      patterns: ["other:pty_1"],
+      always: ["other:pty_1"],
+      metadata: { action: "rename", id: "pty_1", title: "z\u202Esh", rename: "dev\u200B server" },
+    })
+    expect(hidden.host.textContent).toContain("Terminal: z\\u{202e}sh (pty_1)")
+    expect(hidden.host.textContent).toContain("Rename it to “dev\\u{200b} server”")
   })
 
   test("an ask to run outside the shell sandbox shows the command and the reason, not the bare platform", () => {
@@ -540,6 +690,40 @@ describe("Hands permission controller", () => {
     expect(view.modern).not.toHaveBeenCalled()
   })
 
+  test("an answered question takes no second answer, the next one takes its own", async () => {
+    const bash = (id: string) => ({ ...app(id), permission: "bash" })
+    const view = controller(bash("first"))
+    view.state.decide("once", "first")
+    await settled()
+    // The engine has the answer; its word that the question is settled is still on its way.
+    view.state.decide("always", "first")
+    expect(view.legacy).toHaveBeenCalledTimes(1)
+
+    view.setData("permission", "session", [bash("second")])
+    view.state.decide("reject", "second")
+    expect(view.legacy).toHaveBeenLastCalledWith({
+      sessionID: "session",
+      permissionID: "second",
+      response: "reject",
+    })
+  })
+
+  test("a question someone answered elsewhere says so, without the engine's own words", async () => {
+    toasts.length = 0
+    const view = controller({ ...app("late"), permission: "bash" })
+    const failure = (status: number, message: string) => new Error(message, { cause: { status } })
+    view.legacy.mockImplementationOnce(() => Promise.reject(failure(404, "Permission request not found: per_late")))
+    view.state.decide("once", "late")
+    await settled()
+    view.legacy.mockImplementationOnce(() => Promise.reject(failure(500, "The engine is busy")))
+    view.state.decide("once", "late")
+    await settled()
+    expect(toasts).toEqual([
+      { title: "That was already answered" },
+      { title: "Request failed", description: "The engine is busy" },
+    ])
+  })
+
   test("another tool's computer_ permission blocks the composer and answers like any ordinary ask", async () => {
     const view = controller({ ...app("mcp"), permission: "computer_screenshot", metadata: {} })
     expect(view.state.computerPending()).toBe(false)
@@ -548,5 +732,49 @@ describe("Hands permission controller", () => {
     await Promise.resolve()
     expect(view.legacy).toHaveBeenCalledWith({ sessionID: "session", permissionID: "mcp", response: "once" })
     expect(view.modern).not.toHaveBeenCalled()
+  })
+})
+
+describe("question dock", () => {
+  test("Enter and Escape that end a word of an input method leave the own answer open", () => {
+    contexts = controllerContexts()
+    const reject = mock(() => Promise.resolve({ data: true }))
+    Object.assign(contexts.sdk.client, { question: { reject } })
+    const host = document.createElement("div")
+    document.body.append(host)
+    const request: QuestionRequest = {
+      id: "question",
+      sessionID: "session",
+      questions: [{ header: "Name", question: "What is it called?", options: [{ label: "Vector", description: "" }] }],
+    }
+    cleanups.push(
+      web.render(
+        () =>
+          solid.createComponent(query.QueryClientProvider, {
+            client: new query.QueryClient(),
+            get children() {
+              return solid.createComponent(QuestionDock, { request, onSubmit: () => undefined })
+            },
+          }),
+        host,
+      ),
+    )
+    const field = () => host.querySelector("textarea")
+    host.querySelector<HTMLButtonElement>('[data-custom="true"]')!.click()
+    vi.advanceTimersByTime(1)
+    field()!.value = "にほん"
+    field()!.dispatchEvent(new InputEvent("input", { bubbles: true }))
+    // Safari has ended the word by then and marks its key with the code 229.
+    for (const mark of [{ isComposing: true }, { keyCode: 229 }])
+      for (const value of ["Enter", "Escape"]) {
+        const event = new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...mark })
+        field()!.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(field())
+      }
+    expect(reject).not.toHaveBeenCalled()
+    key(field()!, "Enter")
+    expect(field()).toBeNull()
+    expect(host.querySelector('[data-custom="true"]')?.textContent).toContain("にほん")
   })
 })

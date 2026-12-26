@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Queue } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Queue } from "effect"
 import { Config } from "@vectordevai/core/config"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -91,6 +91,43 @@ const waitForOutput = (output: Queue.Queue<string>, text: string) =>
   )
 
 describe("pty", () => {
+  // A saved setting gives a location new services while its running terminals stay in the ones that opened them.
+  ptyTest("a location's later services reach a terminal its earlier ones opened, and another location's do not", () =>
+    Effect.gen(function* () {
+      const services = Effect.fnUntraced(function* (directory: string) {
+        const layer = AppNodeBuilder.build(LayerNode.group([Pty.node, EventV2.node]), [
+          [Config.node, configLayer],
+          [Location.node, Layer.succeed(Location.Service, location({ directory: AbsolutePath.make(directory) }))],
+        ])
+        return Context.get(yield* Layer.build(Layer.fresh(layer)), Pty.Service)
+      })
+      const earlier = yield* services("/tmp")
+      const later = yield* services("/tmp")
+      const elsewhere = yield* services("/")
+      const info = yield* earlier.create({ command: "/bin/cat", args: [], cwd: "/tmp" })
+
+      expect(yield* later.get(info.id)).toEqual(info)
+      yield* later.write(info.id, "still here\n")
+      const read = Effect.gen(function* () {
+        while (!(yield* later.read(info.id)).output.includes("still here")) yield* Effect.sleep("10 millis")
+      })
+      yield* read.pipe(Effect.timeout("5 seconds"))
+      expect(String(yield* elsewhere.get(info.id).pipe(Effect.flip))).toContain("Pty.NotFoundError")
+      expect(String(yield* elsewhere.remove(info.id).pipe(Effect.flip))).toContain("Pty.NotFoundError")
+
+      const ended = yield* Deferred.make<{ exitCode?: number }>()
+      const attachment = yield* later.attach(info.id, {
+        onData: () => {},
+        onEnd: (event) => Deferred.doneUnsafe(ended, Effect.succeed(event)),
+      })
+      attachment.activate()
+      yield* later.remove(info.id)
+      expect(yield* Deferred.await(ended).pipe(Effect.timeout("5 seconds"))).toEqual({})
+      expect(yield* earlier.list()).toEqual([])
+      expect(String(yield* earlier.get(info.id).pipe(Effect.flip))).toContain("Pty.NotFoundError")
+    }),
+  )
+
   ptyTest("a late pre-spawn refusal after delayed configuration creates no native terminal", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()
@@ -244,6 +281,8 @@ describe("pty", () => {
         VECTOR_MCP_AUTH_KEY: "synthetic-mcp-key",
         VECTOR_BROWSER_BRIDGE_TOKEN: "synthetic-bridge-token",
         VECTOR_PTY_TEST_USER_VALUE: "kept-from-process",
+        // `cd -` leads to a folder this terminal has been in, not to one Vector was in.
+        OLDPWD: "/usr",
       }
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -265,7 +304,7 @@ describe("pty", () => {
           args: [
             "sh",
             "-c",
-            'printf "leak=%s%s%s%s%s|user=%s|input=%s|path=%s|term=%s|marker=%s|END\\n" "$VECTOR_CREDENTIAL_KEY" "$VECTOR_SERVER_PASSWORD" "$VECTOR_SERVER_GUEST_PASSWORD" "$VECTOR_MCP_AUTH_KEY" "$VECTOR_BROWSER_BRIDGE_TOKEN" "$VECTOR_PTY_TEST_USER_VALUE" "$VECTOR_PTY_TEST_INPUT_VALUE" "${PATH:+set}" "$TERM" "$VECTOR_TERMINAL"; cat',
+            'printf "leak=%s%s%s%s%s%s|user=%s|input=%s|path=%s|term=%s|marker=%s|END\\n" "$VECTOR_CREDENTIAL_KEY" "$VECTOR_SERVER_PASSWORD" "$VECTOR_SERVER_GUEST_PASSWORD" "$VECTOR_MCP_AUTH_KEY" "$VECTOR_BROWSER_BRIDGE_TOKEN" "$OLDPWD" "$VECTOR_PTY_TEST_USER_VALUE" "$VECTOR_PTY_TEST_INPUT_VALUE" "${PATH:+set}" "$TERM" "$VECTOR_TERMINAL"; cat',
           ],
           cwd: "/tmp",
           env: { VECTOR_PTY_TEST_INPUT_VALUE: "kept-from-input", VECTOR_CLOUD_TOKEN: "synthetic-cloud-token" },

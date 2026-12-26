@@ -22,6 +22,9 @@ const MARK = "VECTOR_ACCEPTANCE_PROCESS"
 // Where the children's HTTP clients (Bun's fetch, npm and bun install, git, curl) send anything not on loopback: a
 // closed port, so a spec that reaches for the internet fails at once instead of passing only where it is reachable.
 const DEAD_PROXY = "http://127.0.0.1:9"
+// Where each run's temporary folder is made. On Linux not in /tmp: the shell sandbox gives a command an empty /tmp of
+// its own, so a HOME in it is not the read-only one a user's command sees.
+const temporary = process.platform === "linux" ? "/var/tmp" : os.tmpdir()
 
 // Every process the setup started, until it exits, with the command that started it. Module state: setup, restarts and
 // teardown share this one process.
@@ -39,7 +42,7 @@ export default async function globalSetup(config: FullConfig) {
   await reapStale()
   await rm(logs, { recursive: true, force: true })
   await mkdir(logs, { recursive: true })
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "vector-acceptance-")))
+  const root = await realpath(await mkdtemp(path.join(temporary, "vector-acceptance-")))
   const run = { root, runner: { pid: process.pid, started: startedAt(process.pid) } }
   remember(run)
   const base = await isolatedEnv(root)
@@ -213,6 +216,9 @@ async function start(config: FullConfig, run: Run, base: Record<string, string>)
     if (survivors.length)
       throw new Error(`Processes the engine started outlived SIGKILL:\n${survivors.map(describe).join("\n")}`)
     await restoreFolder(configs, snapshot)
+    // An engine killed in the middle of a write leaves the lock it held, and the next one waits a minute for that lock
+    // to turn stale. Nobody holds one now: the engine and all it started are gone.
+    await clearLocks(path.join(run.root, "xdg"))
     const restarted = launchEngine(engine.port, change)
     current.engine = restarted.child
     await ready(`${engineURL}/global/health`, restarted, 120_000)
@@ -392,7 +398,7 @@ async function reapStale() {
   // Only a folder this harness makes: the record is a file on disk, and this stops what works in the folder it names
   // and deletes it.
   if (
-    path.dirname(stale.root) !== (await realpath(os.tmpdir())) ||
+    path.dirname(stale.root) !== (await realpath(temporary)) ||
     !path.basename(stale.root).startsWith("vector-acceptance-")
   )
     return
@@ -537,6 +543,18 @@ async function restoreFolder(folder: string, snapshot: Map<string, Buffer>) {
   )
 }
 
+// Every lock under `folder`: a folder named by the hash of its key (core/src/util/flock.ts), with a `.breaker` beside it
+// while one engine clears another's stale lock. They are in no single place: the sign-ins' is beside their file in the
+// data folder, the teams' in a `locks` folder there, and most of the others in one in the state folder.
+async function clearLocks(folder: string) {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory() && /^[0-9a-f]{40}\.lock(\.breaker)?$/.test(entry.name))
+      .map((entry) => rm(path.join(entry.parentPath, entry.name), { recursive: true, force: true })),
+  )
+}
+
 async function freePort() {
   const server = net.createServer()
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -642,7 +660,8 @@ async function warm(url: string, config: FullConfig) {
   const deadline = Date.now() + 300_000
   await page.goto(url, { waitUntil: "commit", timeout: 300_000 })
   await page
-    .locator("[data-vector-home]")
+    // Home is today's design; the new one shows its frame.
+    .locator("[data-vector-home], [data-vxs-shell]")
     .first()
     .waitFor({ timeout: Math.max(deadline - Date.now(), 1) })
   await browser.close()

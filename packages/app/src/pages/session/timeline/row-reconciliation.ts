@@ -1,19 +1,27 @@
+import type { PartGroup } from "@vectordevai/session-ui/message-part-group"
 import { TimelineRow } from "./timeline-row"
 
 type ContextRow = Extract<TimelineRow.TimelineRow, { _tag: "AssistantPart" }>
 type PriorContext = { index: number; row: ContextRow }
+
+type Growing = Extract<PartGroup, { type: "context" | "edits" | "browser" }>
+
+/** Groups that take in new members while the turn runs, also before their first: parallel calls end in any order. */
+const grows = (group: PartGroup): group is Growing =>
+  group.type === "context" || group.type === "edits" || group.type === "browser"
 
 export function reuseTimelineRows(previous: TimelineRow.TimelineRow[] | undefined, rows: TimelineRow.TimelineRow[]) {
   if (!previous?.length) return rows
   const byKey = new Map(previous.map((row) => [TimelineRow.key(row), row] as const))
   const contextByPart = new Map<string, PriorContext>()
   previous.forEach((row, index) => {
-    if (row._tag !== "AssistantPart" || row.group.type !== "context") return
-    row.group.refs.forEach((ref) => contextByPart.set(`${row.userMessageID}:${ref.partID}`, { index, row }))
+    if (row._tag !== "AssistantPart" || !grows(row.group)) return
+    const type = row.group.type
+    row.group.refs.forEach((ref) => contextByPart.set(`${type}:${row.userMessageID}:${ref.partID}`, { index, row }))
   })
   const reserved = new Map<string, number>()
   rows.forEach((row, index) => {
-    if (row._tag !== "AssistantPart" || row.group.type !== "context") return
+    if (row._tag !== "AssistantPart" || !grows(row.group)) return
     const key = TimelineRow.key(row)
     if (byKey.has(key) && !reserved.has(key)) reserved.set(key, index)
   })
@@ -35,9 +43,10 @@ function stabilizeContextKey(
   rowIndex: number,
   claimed: Set<string>,
 ) {
-  if (row._tag !== "AssistantPart" || row.group.type !== "context") return row
+  if (row._tag !== "AssistantPart" || !grows(row.group)) return row
+  const type = row.group.type
   const existing = row.group.refs.reduce<PriorContext | undefined>((result, ref) => {
-    const candidate = contextByPart.get(`${row.userMessageID}:${ref.partID}`)
+    const candidate = contextByPart.get(`${type}:${row.userMessageID}:${ref.partID}`)
     if (!candidate) return result
     const key = TimelineRow.key(candidate.row)
     if (claimed.has(key)) return result
