@@ -13,7 +13,9 @@ import { Hands } from "@vectordevai/schema/hands"
 import { signature, type VxsKey } from "@/signature/i18n"
 import type { SettingsPageDefinition } from "@/signature/registry/settings-pages"
 import { findSettings } from "@/signature/screens/palette/model"
+import { provideSettingsFacts } from "@/signature/settings/facts"
 import { filterSettingsRows, settingsRow, settingsRows } from "@/signature/settings/search-index"
+import { createRoot } from "solid-js"
 
 // The pages reach the registries, which Vite fills from the file names. Nothing here needs what they hold.
 Bun.plugin({
@@ -107,13 +109,25 @@ async function titles(file: string) {
   return [...source.matchAll(TITLE)].map((match) => match[1] ?? match[2]).filter((key) => !STATES.has(key))
 }
 
-test("every row, section and page title of every page is found by typing it", async () => {
-  const files = [...new Bun.Glob("*.tsx").scanSync(PAGES)]
-  const pages = await Promise.all(
+const files = [...new Bun.Glob("*.tsx").scanSync(PAGES)]
+const pageFiles = () =>
+  Promise.all(
     files
       .filter((file) => file.endsWith(".page.tsx"))
       .map(async (file): Promise<SettingsPageDefinition> => (await import(PAGES + file)).default),
   )
+
+/** What Settings says when this person has these pages and parts. */
+async function having<Result>(available: (page: string) => boolean, read: () => Result | Promise<Result>) {
+  const end = createRoot((dispose) => {
+    provideSettingsFacts({ available })
+    return dispose
+  })
+  return Promise.resolve(read()).finally(end)
+}
+
+test("every row, section and page title of every page is found by typing it", async () => {
+  const pages = await pageFiles()
   const rows = settingsRows(pages)
   const wanted = (
     await Promise.all(
@@ -128,13 +142,48 @@ test("every row, section and page title of every page is found by typing it", as
   // The reading of the files still works.
   expect(wanted.length).toBeGreaterThan(120)
   const listed = Object.entries(LISTED).flatMap(([page, list]) => (list ?? []).map((title) => ({ page, title })))
-  const lost = [...wanted, ...listed].flatMap((item) => {
-    const nav = filterSettingsRows(rows, pages, item.title, t).flatMap((group) => group.pages.map((row) => row.id))
-    const palette = findSettings(rows, pages, item.title, t).map((row) => row.rest.split("/")[0])
-    return [
-      ...(nav.includes(settingsRow(item.page, rows)) ? [] : [`navigation: ${item.page}: ${item.title}`]),
-      ...(palette.includes(item.page) ? [] : [`palette: ${item.page}: ${item.title}`]),
-    ]
-  })
+  const lost = await having(
+    () => true,
+    () =>
+      [...wanted, ...listed].flatMap((item) => {
+        const nav = filterSettingsRows(rows, pages, item.title, t).flatMap((group) => group.pages.map((row) => row.id))
+        const palette = findSettings(rows, pages, item.title, t).map((row) => row.rest.split("/")[0])
+        return [
+          ...(nav.includes(settingsRow(item.page, rows)) ? [] : [`navigation: ${item.page}: ${item.title}`]),
+          ...(palette.includes(item.page) ? [] : [`palette: ${item.page}: ${item.title}`]),
+        ]
+      }),
+  )
   expect(lost).toEqual([])
+})
+
+// Most people have no Codium plan, and an engine without the staged parts. Search leads them to nothing that is not
+// drawn: every one of these is a section or a row that its page leaves out then.
+test("nothing is found that its page does not draw for this person", async () => {
+  const pages = await pageFiles()
+  const rows = settingsRows(pages)
+  const absent: [part: string, page: string, title: VxsKey][] = [
+    ["connectedTools", "subagents", "vxs.settings.playbooks.tools"],
+    ["connectedTools", "playbooks", "vxs.settings.playbooks.tools"],
+    ["reviewSettings", "subagents", "vxs.settings.page.review"],
+    ["reviewSettings", "review", "vxs.settings.page.review"],
+    ["reviewSettings", "review", "vxs.settings.review.model"],
+    ["reviewMemory", "memory", "vxs.brain.section.review"],
+    ["codiumModels", "models", "vxs.settings.models.codium"],
+    ["phoneAlerts", "notifications", "vxs.settings.notifications.phone"],
+    ["phoneAlerts", "notifications", "vxs.settings.notifications.quiet"],
+    ["githubAgents", "github", "vxs.settings.github.bindings"],
+    ["githubAgents", "github", "vxs.settings.github.runs"],
+    ["githubAgents", "github", "vxs.settings.github.brain"],
+  ]
+  const at = (page: string, title: VxsKey) =>
+    findSettings(rows, pages, t(title), t).some((row) => row.title === t(title) && row.rest.split("/")[0] === page)
+  for (const [part, page, title] of absent) {
+    const seen = (has: boolean) =>
+      having(
+        (name) => has || name !== part,
+        () => at(page, title),
+      )
+    expect([part, page, title, await seen(true), await seen(false)]).toEqual([part, page, title, true, false])
+  }
 })

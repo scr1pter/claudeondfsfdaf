@@ -5,7 +5,6 @@ import {
   DEFAULT_QUIET_HOURS,
   PHONE_ALERT_EVENTS,
   PHONE_ALERT_WHEN,
-  phoneAlertsOffered,
   QUIET_TIMES,
   timeLabel,
 } from "@/components/settings-v2/notifications-model"
@@ -16,9 +15,9 @@ import { signatureSample } from "../../data/sample"
 import { usePlatform } from "@/context/platform"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
+import { settingsShown } from "../facts"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
 import { settingsEntry } from "../search-index"
-import { usePlanStatus } from "./plan-status"
 import "./notifications.page.css"
 
 // Today's choices the board does not draw: they come last, so what the board draws stays where it is.
@@ -72,9 +71,8 @@ function NotificationsPage() {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const settings = useSettings()
-  const plan = usePlanStatus()
   const sample = () => signatureSample().settings?.pages?.phoneAlerts === true
-  const offered = () => sample() || phoneAlertsOffered(plan())
+  const offered = () => settingsShown("phoneAlerts")
   // Which events go to the phone is chosen only on a computer that can send them.
   const sends = () => sample() || !!platform.phoneAlerts
   // This computer sends alerts once a phone is paired with it, whether or not Vector Remote is on
@@ -92,7 +90,7 @@ function NotificationsPage() {
     <SettingsPage
       eyebrow={ctx.t("vxs.settings.notifications.eyebrow")}
       title={ctx.t("vxs.settings.notifications.title")}
-      subtitle={ctx.t("vxs.settings.notifications.subtitle")}
+      subtitle={ctx.t(offered() ? "vxs.settings.notifications.subtitle.phone" : "vxs.settings.notifications.subtitle")}
     >
       <SettingsSection
         title="vxs.settings.notifications.here"
@@ -207,6 +205,8 @@ function NotificationsPage() {
   )
 }
 
+const phone = () => settingsShown("phoneAlerts")
+
 export default defineSettingsPage({
   ...settingsEntry("notifications"),
   component: NotificationsPage,
@@ -223,27 +223,36 @@ export default defineSettingsPage({
       row: "vxs.settings.notifications.sound",
       keywords: ["mute", "sounds"],
     },
-    { section: "vxs.settings.notifications.phone", keywords: ["push"] },
+    { section: "vxs.settings.notifications.phone", keywords: ["push"], visible: phone },
     {
       section: "vxs.settings.notifications.phone",
       row: "vxs.settings.notifications.event.finished",
       keywords: ["done"],
+      visible: phone,
     },
     {
       section: "vxs.settings.notifications.phone",
       row: "vxs.settings.notifications.event.needsYou",
       keywords: ["permission", "question", "waiting"],
+      visible: phone,
     },
     {
       section: "vxs.settings.notifications.phone",
       row: "vxs.settings.notifications.event.runGuard",
       keywords: ["limit"],
+      visible: phone,
     },
-    { section: "vxs.settings.notifications.phone", row: "vxs.settings.notifications.event.usage", keywords: ["80%"] },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.usage",
+      keywords: ["80%"],
+      visible: phone,
+    },
     {
       section: "vxs.settings.notifications.phone",
       row: "vxs.settings.notifications.quiet",
       keywords: ["do not disturb", "from", "until", "night"],
+      visible: phone,
     },
     {
       section: "vxs.settings.notifications.advanced",

@@ -1,4 +1,5 @@
 ---
+import { release121 } from "../../data/vector-releases"
 import DocsPage from "../../layouts/DocsPage.astro"
 
 export const prerender = true
@@ -56,10 +57,11 @@ export const prerender = true
           <h2 id="sign-in">Sign in</h2>
           <p>
             Vector opens on Home with <strong>Getting started</strong>, a short list of first steps that Vector ticks off
-            as you do them. Signing in to Vector is what makes the free models work.
+            as you do them. Signing in to Vector is what makes the free models work. {release121.since} it opens on a
+            new session, and the first steps stand in the card <strong>Get set up</strong>.
           </p>
           <ol class="steps">
-            <li><span>1</span><div><strong>Start signing in</strong><p>Next to Connect a model, choose <strong>Start free</strong>. You can also choose <strong>Sign in to Vector</strong> in the message box, or in Settings → Account.</p></div></li>
+            <li><span>1</span><div><strong>Start signing in</strong><p>Next to Connect a model, choose <strong>Start free</strong>. {release121.since} the button is <strong>Sign in to Vector</strong>. You can also choose <strong>Sign in to Vector</strong> in the message box, or in Settings → Account.</p></div></li>
             <li><span>2</span><div><strong>Finish in your browser</strong><p>Your web browser opens vectordev.ai. Log in with the account you downloaded Vector with, if it asks. The page then says Continue in Vector.</p></div></li>
             <li><span>3</span><div><strong>Go back to Vector</strong><p>Your browser asks whether it may open Vector. Allow it, and Vector finishes signing you in. If nothing happens, choose <strong>Open Vector</strong> on the page. The link works once and expires after five minutes, so after that, start again from Vector.</p></div></li>
           </ol>
@@ -80,7 +82,7 @@ export const prerender = true
 
           <h2 id="run-a-first-task">Run a first task</h2>
           <ol class="steps">
-            <li><span>1</span><div><strong>Open a folder</strong><p>On Home, choose <strong>Open repository</strong> and pick the folder Vector should work in. A folder of code is called a repository. To start from nothing, make an empty folder with that window's New Folder button and choose it.</p></div></li>
+            <li><span>1</span><div><strong>Open a folder</strong><p>On Home, choose <strong>Open repository</strong> and pick the folder Vector should work in. {release121.since} choose <strong>Open a folder…</strong> in a new session. A folder of code is called a repository. To start from nothing, make an empty folder with that window's New Folder button and choose it.</p></div></li>
             <li><span>2</span><div><strong>Answer the trust question, if it comes</strong><p>A folder with Vector settings of its own asks <strong>Trust this repository?</strong> once. Choose Trust this repository only for a folder you know. <strong>Not now</strong> leaves its settings off, and you can trust it later.</p></div></li>
             <li><span>3</span><div><strong>Ask for something safe</strong><p>Choose <strong>New session</strong>, type your request in the message box, and press Enter. A good first request asks Vector to look and explain without changing anything.</p></div></li>
           </ol>

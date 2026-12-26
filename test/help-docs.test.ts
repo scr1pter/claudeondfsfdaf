@@ -13,3 +13,22 @@ test("the Help assistant describes Settings as it is in every build", () => {
     expect(text.toLowerCase()).not.toContain(removed)
   expect(text).not.toMatch(/project/i)
 })
+
+// Every build asks the same assistant. The old sidebar's list of workspaces, its Connections group, its house icon and
+// Home are only in builds up to 1.99.120.
+test("a place that is only in older builds says so, after the place it has now", () => {
+  const older = /list of workspaces|Connections|house icon|Home\b/
+  const moved = PRODUCT_DOCUMENTATION.filter((doc) => older.test(doc.where))
+  expect(moved.map((doc) => doc.title).toSorted()).toEqual([
+    "Agent tabs",
+    "MCP",
+    "New session",
+    "Overview",
+    "Scheduled runs",
+    "Work with multiple agents",
+  ])
+  for (const doc of moved) {
+    expect(doc.where).toContain("Desktop versions up to 1.99.120:")
+    expect(doc.where.split("Desktop versions up to 1.99.120:")[0]).not.toMatch(older)
+  }
+})

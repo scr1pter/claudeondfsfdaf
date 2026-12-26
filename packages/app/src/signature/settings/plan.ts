@@ -1,15 +1,16 @@
-// Which plan pages this account has: Roadmap vote, Remote, Production and Vector everywhere. vectordev.ai still decides
-// every action; this only says whether the page shows.
+// Which plan pages this account has: Roadmap vote, Remote, Production and Vector everywhere, and the parts phone alerts
+// and GitHub agents. vectordev.ai still decides every action; this only says whether they show.
 import { createSignal, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { everywhereOffered } from "@/components/settings-v2/everywhere-model"
+import { phoneAlertsOffered } from "@/components/settings-v2/notifications-model"
 import { remoteTab } from "@/components/settings-v2/remote-model"
 import { roadmapTab } from "@/components/settings-v2/roadmap-model"
 import type { Platform } from "@/context/platform"
 import { opsTab } from "@/features/cloud/ops/ops-model"
 import { newestRead, onCodiumChange } from "@/vector-account"
 
-const NONE = { roadmap: false, remote: false, production: false, everywhere: false }
+const NONE = { roadmap: false, remote: false, production: false, everywhere: false, alerts: false, agents: false }
 
 /**
  * Reads the plan at once, after signing in, out or as someone else, and with `refresh`. A read that fails (offline) says
@@ -37,6 +38,8 @@ export function createSettingsPlan(platform: Pick<Platform, "vectorAccount" | "r
       remote: Boolean(platform.remote) && remoteTab(status, local),
       production: Boolean(platform.ops) && opsTab(status),
       everywhere: Boolean(platform.remote) && everywhereOffered(status),
+      alerts: phoneAlertsOffered(status),
+      agents: status?.listed?.includes("github-agents") === true,
     })
   }
   /** Whether this is someone else than before. */

@@ -2,7 +2,8 @@
 export const settingsNotifications = {
   "vxs.settings.notifications.eyebrow": "Notifications",
   "vxs.settings.notifications.title": "Alerts",
-  "vxs.settings.notifications.subtitle":
+  "vxs.settings.notifications.subtitle": "Desktop notifications and sounds.",
+  "vxs.settings.notifications.subtitle.phone":
     "Desktop notifications and sounds, and alerts on your phone when your plan includes them.",
   "vxs.settings.notifications.here": "On this computer",
   "vxs.settings.notifications.here.text": "Notifications and sounds stay on this computer.",

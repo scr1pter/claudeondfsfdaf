@@ -50,6 +50,7 @@ import { useCodiumRing } from "../../data/codium-ring"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { defineSettingsPage } from "../../registry/settings-pages"
+import { settingsShown } from "../facts"
 import { useSettingsRepository } from "../page-data"
 import { SettingsPage, SettingsSection, SettingsSwitch } from "../parts"
 import { settingsEntry } from "../search-index"
@@ -1314,7 +1315,11 @@ export default defineSettingsPage({
   ...settingsEntry("models"),
   component: ModelsPage,
   search: [
-    { section: "vxs.settings.models.codium", keywords: ["codium", "plan", "picker", "auto", "usage"] },
+    {
+      section: "vxs.settings.models.codium",
+      keywords: ["codium", "plan", "picker", "auto", "usage"],
+      visible: () => settingsShown("codiumModels"),
+    },
     { section: "vxs.settings.models.providers", keywords: ["api", "key", "custom", "picker", "show", "hide"] },
     { section: "vxs.settings.models.local", keywords: ["server", "offline", "network", "reachable"] },
     {

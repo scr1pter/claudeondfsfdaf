@@ -1,6 +1,6 @@
 ---
 import DocsPage from "../../layouts/DocsPage.astro"
-import { release113 } from "../../data/vector-releases"
+import { release113, release121 } from "../../data/vector-releases"
 
 export const prerender = true
 ---
@@ -84,7 +84,8 @@ export const prerender = true
           <p>
             Every agent in the workspace on one board: <strong>Running</strong>, <strong>Needs you</strong> and
             <strong>Done</strong>. Open it from the workspace rail. Switch to a list for a denser view of the same
-            three groups.
+            three groups. {release121.since} choose <strong>More</strong> in the sidebar, then
+            <strong>Agent Dashboard</strong>.
           </p>
           <ul class="feature-list">
             <li><strong>Needs you</strong><span>Merges failed with needs-review, including a finished run that reported an error. Both are stopped and waiting on a person.</span></li>

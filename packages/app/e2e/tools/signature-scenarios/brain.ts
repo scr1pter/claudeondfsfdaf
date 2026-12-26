@@ -34,6 +34,8 @@ const DAY = 86_400_000
 const ago = (days: number) => NOW - days * DAY - 60_000
 const directory = "/Users/you/vector"
 type Options = Parameters<typeof settingsScenario>[0] & {
+  /** False: the engine as most people have it, without the staged review settings. */
+  reviews?: boolean
   held?: boolean
   guest?: boolean
   empty?: boolean
@@ -1260,7 +1262,10 @@ export default function scenario(options: Options = {}): Scenario {
         vectorscopeReviewMemoryControls: true,
         vectorscopeReviewMemoryContext: true,
       },
-      globalConfig: { ...mock.globalConfig, experimental: { ...mock.globalConfig?.experimental, vectorscope: true } },
+      globalConfig: {
+        ...mock.globalConfig,
+        experimental: { ...mock.globalConfig?.experimental, vectorscope: options.reviews !== false },
+      },
     } as Scenario["mock"],
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)

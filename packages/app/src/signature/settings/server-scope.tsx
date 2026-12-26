@@ -31,7 +31,7 @@ const ON_SERVER = new Set([
 ])
 
 /** The task's server when it is not the window's; undefined as well once it was removed (SettingsServerGate). */
-function useOtherServer() {
+export function useOtherServer() {
   const bridge = useFrameContext().bridge
   const server = useServer()
   return () => {

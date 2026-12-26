@@ -120,7 +120,7 @@ export const settingsCatalogue = [
     order: 210,
     glyph: "settings-agents",
     keywords:
-      "subagents and subagent specialists explore review test debug security performance workflows playbooks limits parallel connected tools",
+      "subagents and subagent specialists explore review test debug security performance workflows playbooks limits parallel",
   },
   {
     id: "playbooks",

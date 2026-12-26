@@ -23,7 +23,8 @@ const session = (id: string, title: string) => ({
 
 type Call = { port: string; method: string; path: string; directory?: string }
 
-async function open(page: Page) {
+/** `reviews`: the server whose engine has the staged review settings. */
+async function open(page: Page, reviews?: string) {
   const calls: Call[] = []
   page.on("request", (request) => {
     const url = new URL(request.url())
@@ -46,11 +47,19 @@ async function open(page: Page) {
     baseURL: test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   }
   const permission = (action: string) => ({ permission: { browser: action } })
+  const staged = (port: string) => ({
+    capabilities: { vectorscopeReviewMemoryControls: port === reviews, vectorscopeSettings: port === reviews },
+    globalConfig: {
+      ...permission(port === windowPort ? "allow" : "deny"),
+      experimental: { vectorscope: port === reviews },
+    },
+  })
   await mockVectorServer(page, {
     ...config,
     serverPort: windowPort,
     sessions: [session("ses_here", "Session here")],
     globalConfig: permission("allow"),
+    ...(reviews ? staged(windowPort) : {}),
   })
   // The other server differs in what its Browser page shows: its switch is off.
   await mockVectorServer(page, {
@@ -58,6 +67,7 @@ async function open(page: Page) {
     serverPort: "4197",
     sessions: [session("ses_there", "Session there")],
     globalConfig: permission("deny"),
+    ...(reviews ? staged("4197") : {}),
   })
   await answerMemory(page)
   await answerMemory(page, "4197")
@@ -155,6 +165,46 @@ test("over a session on another server, every page reads and saves there", async
   await pick(page, "Environment & servers")
   await expect(settings(page).getByText("build-box").first()).toBeVisible()
   await expect(settings(page).getByText(note)).toHaveCount(0)
+})
+
+for (const [port, has] of [
+  ["4197", true],
+  [windowPort, false],
+] as const)
+  test(`review memory ${has ? "is there" : "is not there"} with its settings on ${has ? "the session's" : "only the window's"} engine`, async ({
+    page,
+  }) => {
+    await open(page, port)
+    await page.goto(there)
+    await ready(page)
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+    await pick(page, "Memory")
+    await expect(settings(page).getByRole("textbox", { name: "New memory" })).toBeVisible()
+    await expect(settings(page).getByText("Review memory for this repository")).toHaveCount(has ? 1 : 0)
+    // The palette opens the same page, and finds the same parts.
+    await page.keyboard.press("ControlOrMeta+k")
+    const found = page.getByRole("dialog", { name: "Search" })
+    await found.getByRole("combobox").fill("review memory")
+    await expect(found.getByRole("option", { name: /Review memory for this repository/ })).toHaveCount(has ? 1 : 0)
+  })
+
+test("Settings and Search open at once over a session whose server does not answer", async ({ page }) => {
+  await open(page)
+  // It takes the connection and never says what it can do or how it is set.
+  await page.route(
+    (url) => url.port === "4197" && /^\/(?:experimental\/capabilities|global\/config)$/.test(url.pathname),
+    () => {},
+  )
+  await page.goto(there)
+  await ready(page)
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await expect(settings(page).getByRole("button", { name: "Back to Vector" })).toBeVisible()
+  await pick(page, "Environment & servers")
+  await expect(settings(page).getByText("build-box").first()).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+k")
+  const found = page.getByRole("dialog", { name: "Search" })
+  await found.getByRole("combobox").fill("vectorscope")
+  await expect(found.getByRole("option", { name: /Default models/ }).first()).toBeVisible()
 })
 
 test("the session's server is removed while Settings is open: its pages say so and nothing is saved", async ({

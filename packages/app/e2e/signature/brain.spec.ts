@@ -292,6 +292,23 @@ test("memory: use in reviews asks before it changes", async ({ page }) => {
   await expect(control).toBeChecked()
 })
 
+test("memory: without the staged review settings there is no switch for them, and Search does not lead to one", async ({
+  page,
+}) => {
+  await open(page, { reviews: false })
+  await expect(entry(page, "Release notes live in docs/vector/release/")).toBeVisible()
+  await expect(brain(page).getByRole("textbox", { name: "New memory" })).toBeVisible()
+  await expect(brain(page).getByText("Review memory for this repository")).toHaveCount(0)
+  await expect(brain(page).getByRole("switch", { name: "Use in reviews" })).toHaveCount(0)
+  await page.keyboard.press("Meta+k")
+  await page.getByRole("dialog", { name: "Search" }).getByRole("combobox").fill("vectorscope")
+  const found = page.getByRole("dialog", { name: "Search" }).getByRole("option")
+  await expect(found.first()).toBeVisible()
+  // The jobs of Default models and Vector Local name Vectorscope for everyone.
+  await expect(found.filter({ hasText: "Default models" }).first()).toBeVisible()
+  await expect(found.filter({ hasText: /Review memory|Settings › (Memory|Agents$|Vectorscope)/ })).toHaveCount(0)
+})
+
 test("memory: a file you import waits for your review, and a backup of it can be exported", async ({ page }) => {
   await open(page)
   await brain(page)

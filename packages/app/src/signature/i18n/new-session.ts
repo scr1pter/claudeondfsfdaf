@@ -25,7 +25,7 @@ export const newSession = {
   "vxs.new.setup.waiting": ", waiting for the browser",
   "vxs.new.setup.locked": ", available after steps 1 and 2",
   "vxs.new.setup.model.title": "Connect a model",
-  "vxs.new.setup.model.detail": "Use your Codium plan, free models, your own key or models you host.",
+  "vxs.new.setup.model.detail": "Use free models, your own key or models you host.",
   "vxs.new.setup.model.signIn": "Sign in to Vector",
   "vxs.new.setup.model.ownKey": "Use my own API key",
   "vxs.new.setup.model.host": "Models I host",
