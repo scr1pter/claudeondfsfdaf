@@ -1179,6 +1179,30 @@ func runServerTests() throws -> Int {
   }
 
   try test {
+    for responsible in [true, false] {
+      var work: [() -> Void] = [], replies = 0, reads = 0, blocked = 0
+      var server: Dispatcher!
+      server = Dispatcher(responsible: responsible, architecture: "arm64", operatingSystem: "virtual test OS",
+        send: { if $0.value["ok"]?.boolValue == true, $0.value["permissions"]?["screen"] ?? $0.value["screen"] == .string("granted") { replies += 1 } },
+        event: { _ in }, permissions: {
+          reads += 1
+          let free = DispatchSemaphore(value: 0)
+          DispatchQueue.global(qos: .userInteractive).async { _ = server.sessionSnapshot(); free.signal() }
+          if free.wait(timeout: .now() + .seconds(2)) != .success { blocked += 1 }
+          return ["screen": .string("granted")]
+        }, execute: { work.append($0) }, deliver: { $0() })
+      let ops: [(String, [String: JSONValue])] = [("hello", ["protocol": .object(["min": .integer(1), "max": .integer(1)])]),
+        ("permissions.status", [:])] + (responsible ? [] : [("permissions.request", ["service": .string("screen")])])
+      for (index, op) in ops.enumerated() {
+        server.receive(try Request(id: index + 1, op: op.0, args: op.1))
+        while !work.isEmpty { work.removeFirst()() }
+      }
+      try serverExpect(reads == ops.count && replies == ops.count && blocked == 0,
+                       "a question about rights never holds the lock that a held key or click needs")
+    }
+  }
+
+  try test {
     let fake = ServerFixture(initialAvailability: .unknown)
     let begin = try fake.begin()
     try serverExpect(fake.result(begin)?["ok"]?.boolValue == true, "initial unknown metadata does not break grant-free session negotiation")

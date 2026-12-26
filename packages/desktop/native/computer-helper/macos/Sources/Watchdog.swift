@@ -202,15 +202,19 @@ final class WatchdogService {
     /// Called outside EventTapMonitor's locks. A metadata-only enabled bit cannot manufacture a fresh pulse.
     func observeTap(_ status: EventTapStatus) {
         let current = session(), time = now()
+        var arrived = false
         let actions = locked { () -> [() -> Void] in
             guard started, !closed else { return [] }
             bind(current, time: time)
+            arrived = status.installed && status.generation != tap?.generation
             var actions: [() -> Void] = []
             accept(status, time: time, actions: &actions)
             evaluate(time: time, actions: &actions)
             return actions
         }
         actions.forEach { $0() }
+        // A task waits for the proof that its tap works, so a tap that was just made is asked at once.
+        if arrived { tick() }
     }
 
     func hint(_ hint: WatchdogHint) {
@@ -383,7 +387,8 @@ final class WatchdogService {
         if !status.installed || !status.enabled {
             pulse = nil; challenge = nil; cancelChallenge?(); cancelChallenge = nil
             if disabledSince == nil { disabledSince = time }
-            if recoveryRequestedAt == nil || age(time, recoveryRequestedAt!) >= 250_000_000 {
+            // Without a task there is no tap to bring back, whatever the person switches in System Settings meanwhile.
+            if bound != nil, recoveryRequestedAt == nil || age(time, recoveryRequestedAt!) >= 250_000_000 {
                 // A denied installation also needs retries. Rate-limit status→recover→status callbacks.
                 recoveryRequestedAt = time
                 actions.append { [weak self] in

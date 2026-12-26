@@ -17,6 +17,7 @@ private final class PermissionTestState {
     var postEventResult = false
     var resetResult = true
     var epoch = 1
+    var session: ServerSession?
     var insideFence = false
     var sideEffectsInsideFence = 0
     var reads: [String: Int] = [:]
@@ -93,7 +94,7 @@ private final class PermissionFixture {
         let state = state
         let epoch = state.epoch
         return OperationContext(
-            session: nil,
+            session: state.session,
             isCurrent: { state.epoch == epoch },
             withCurrent: { body in
                 guard state.epoch == epoch else { return false }
@@ -188,13 +189,13 @@ func runPermissionsTests() throws -> Int {
         try permissionCheck(fake.prompts("screen") == 0, "Admission queues work without synchronously requesting access")
         fake.queue.drain()
         try permissionCheck(fake.prompts("screen") == 1 && fake.prompts("accessibility") == 0 && fake.prompts("postEvent") == 0,
-                            "Screen Recording is attempted at most once per worker and service")
+                            "Clicks that wait at the same time share one question")
         try permissionCheck(fake.state.results.count == 2, "Every explicit call receives a current status")
         try permissionCheck(try fake.success()["screen"] == .string("denied"),
                             "A request API's return value cannot optimistically override a still-false preflight")
         fake.request()
         fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 1, "Repeated clicks direct the user to Settings without another OS request")
+        try permissionCheck(fake.prompts("screen") == 2, "A later click asks again, because the person may have dismissed the first question")
         try permissionCheck(fake.state.sideEffectsInsideFence == 0,
                             "A potentially blocking system request must not hold the dispatcher's phase lock")
     }
@@ -267,7 +268,7 @@ func runPermissionsTests() throws -> Int {
             try permissionCheck(fake.state.results.count == 2 && fake.failure(0) == "failed" && fake.failure(1) == "failed",
                                 "Request and reset accept only the exact screen/accessibility argument shape")
             try permissionCheck(fake.state.prompts.isEmpty && fake.state.commands.isEmpty && fake.state.reads.isEmpty,
-                                "Malformed arguments are rejected before preflights, prompts, reset or latch mutation")
+                                "Malformed arguments are rejected before preflights, prompts or reset")
         }
     }
 
@@ -304,34 +305,25 @@ func runPermissionsTests() throws -> Int {
 
     try test {
         let fake = PermissionFixture()
-        fake.request("screen")
-        fake.request("accessibility")
-        fake.queue.drain()
+        fake.state.session = ServerSession(id: "native-test", revision: 0, mode: "background", paused: true, approved: [],
+            vectorPids: [], vectorWindowIds: [], overlayWindowIds: [], escStops: false, stopChord: "Command+Shift+Escape")
         fake.reset("accessibility")
-        fake.queue.drain()
-        fake.request("screen")
-        fake.request("accessibility")
-        fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 1 && fake.prompts("accessibility") == 2 && fake.prompts("postEvent") == 2,
-                            "A successful explicit reset re-arms only its selected service")
         fake.reset("screen")
         fake.queue.drain()
-        fake.request("screen")
+        try permissionCheck(fake.failure(0) == "busy" && fake.failure(1) == "busy" && fake.state.commands.isEmpty,
+                            "No right is taken away under a running task, not even a paused one")
+        fake.state.session = nil
+        fake.reset("accessibility")
         fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 2, "The explicitly reset Screen Recording service may be asked again")
+        try permissionCheck(fake.state.commands.count == 1 && fake.failure(2) == nil, "Once the task ended the same reset goes through")
     }
 
     try test {
         let fake = PermissionFixture()
-        fake.request()
-        fake.queue.drain()
         fake.state.resetResult = false
         fake.reset()
         fake.queue.drain()
-        try permissionCheck(fake.failure(fake.state.results.count - 1) == "failed", "An unsuccessful tccutil result is a wire failure")
-        fake.request()
-        fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 1, "A failed reset does not clear the process's previous prompt attempt")
+        try permissionCheck(fake.failure() == "failed", "An unsuccessful tccutil result is a wire failure")
     }
 
     try test {
@@ -343,7 +335,17 @@ func runPermissionsTests() throws -> Int {
                             "A cancelled queued request performs no preflight or OS request")
         fake.request()
         fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 1, "Cancellation before reservation does not consume the next current attempt")
+        try permissionCheck(fake.prompts("screen") == 1, "Cancellation before the question does not consume the next current attempt")
+    }
+
+    try test {
+        let fake = PermissionFixture()
+        fake.request()
+        fake.state.epoch += 1
+        fake.request()
+        fake.queue.drain()
+        try permissionCheck(fake.failure() == "changed" && fake.prompts("screen") == 1,
+                            "A request that waited behind a cancelled one still asks its question")
     }
 
     try test {
@@ -358,8 +360,8 @@ func runPermissionsTests() throws -> Int {
         fake.state.onAccessibilityRequest = nil
         fake.request("accessibility")
         fake.queue.drain()
-        try permissionCheck(fake.prompts("accessibility") == 1 && fake.prompts("postEvent") == 0,
-                            "A partially attempted service stays latched until explicit successful reset or worker replacement")
+        try permissionCheck(fake.prompts("accessibility") == 2 && fake.prompts("postEvent") == 1,
+                            "A new click after a cancelled one asks both questions again")
     }
 
     try test {
@@ -386,30 +388,15 @@ func runPermissionsTests() throws -> Int {
         fake.queue.drain()
         try permissionCheck(fake.state.commands.isEmpty && fake.failure(fake.state.results.count - 1) == "changed",
                             "A queued reset cancelled before execution cannot invoke tccutil")
-        fake.request()
-        fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 1, "Cancelling a reset never silently re-arms its service")
     }
 
     try test {
         let fake = PermissionFixture()
-        fake.request()
-        fake.queue.drain()
-        fake.state.onReset = {
-            fake.state.epoch += 1
-            fake.request()
-        }
+        fake.state.onReset = { fake.state.epoch += 1 }
         fake.reset()
         fake.queue.drain()
-        try permissionCheck(fake.state.commands.count == 1 && fake.failure(1) == "changed",
-                            "A reset finishing after its operation epoch changed cannot clear a successor's latch")
-        try permissionCheck(fake.prompts("screen") == 1, "A current queued request cannot repeat a prompt after stale reset completion")
-        fake.state.onReset = nil
-        fake.reset()
-        fake.queue.drain()
-        fake.request()
-        fake.queue.drain()
-        try permissionCheck(fake.prompts("screen") == 2, "A subsequent current explicit reset can still re-arm the service")
+        try permissionCheck(fake.state.commands.count == 1 && fake.failure() == "changed",
+                            "A reset finishing after its operation epoch changed is never reported as current")
     }
 
     try test {
@@ -421,11 +408,7 @@ func runPermissionsTests() throws -> Int {
         fake.request()
         fake.queue.drain()
         try permissionCheck(fake.prompts("screen") == 1 && fake.state.results.count == 2,
-                            "The request latch is reserved before a synchronous request callback can re-enter")
-        let replacement = PermissionFixture()
-        replacement.request()
-        replacement.queue.drain()
-        try permissionCheck(replacement.prompts("screen") == 1, "A fresh worker's service has an independent explicit-attempt latch")
+                            "A request that arrives while the question is on the screen joins it")
     }
 
     try test {
@@ -472,7 +455,7 @@ func runPermissionsTests() throws -> Int {
         fake.reset("screen")
         fake.queue.drain()
         try permissionCheck(fake.state.commands.count == 1 && fake.failure(1) != nil,
-                            "A successful reset returning after worker close cannot publish success or re-arm prompting")
+                            "A successful reset returning after worker close cannot publish success")
         fake.state.onReset = nil
         fake.request("screen")
         fake.queue.drain()

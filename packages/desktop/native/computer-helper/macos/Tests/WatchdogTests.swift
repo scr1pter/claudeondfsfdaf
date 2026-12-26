@@ -243,6 +243,18 @@ func runWatchdogTests() throws -> Int {
                           "Installation failure retries without a status-callback spin, never invents a probe and fails closed by one second")
     }
     try test {
+        let fake = WatchdogFixture(); let task = fake.state.current; fake.state.current = nil
+        fake.state.tap = EventTapStatus(generation: 1, installed: false, enabled: false)
+        fake.start(healthy: false); fake.state.advance(5000)
+        fake.service.observeTap(fake.state.status()); fake.state.drain()
+        try watchdogCheck(fake.state.recoveries == 0 && fake.state.probes.isEmpty && fake.state.detection.isEmpty,
+                          "Without a task nothing asks for a tap, however long there is none")
+        fake.state.current = task; fake.state.tap = EventTapStatus(generation: 2, installed: true, enabled: true)
+        fake.automaticReplies(); fake.service.observeTap(fake.state.status())
+        try watchdogCheck(fake.service.foregroundReady(fake.state.current!) && fake.state.probes.count == 1 && fake.state.pauseReasons.isEmpty,
+                          "A tap that was just made is asked for its proof at once")
+    }
+    try test {
         let fake = WatchdogFixture(); fake.start(); fake.automaticReplies()
         fake.sample(WatchdogNativeState(locked: nil, consoleActive: false, screensaver: false, secureInput: false, holder: nil))
         try watchdogCheck(fake.service.availability() == .unknown && !fake.state.lockEvents.contains(true) &&

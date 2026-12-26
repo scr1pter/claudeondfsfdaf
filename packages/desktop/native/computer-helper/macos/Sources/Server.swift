@@ -435,9 +435,12 @@ final class Dispatcher {
   }
 
   private func start(_ request: Request, _ registration: Registration?, _ token: UUID) {
+    // macOS can take its time with this answer, and a held key or click waits for whoever has the lock.
+    let asks = ["hello", "permissions.status"].contains(request.op) || request.op == "permissions.request" && !responsible
+    let rights = asks ? permissions() : [:]
     let context: OperationContext? = locked {
       guard active?.token == token, !closed else { return nil }
-      if builtin(request) {
+      if builtin(request, rights: rights) {
         forget(request.id)
         active = nil
         pump()
@@ -671,7 +674,7 @@ final class Dispatcher {
     }
   }
 
-  private func builtin(_ request: Request) -> Bool {
+  private func builtin(_ request: Request, rights: [String: JSONValue] = [:]) -> Bool {
     switch request.op {
     case "hello":
       guard Set(request.args.keys) == ["protocol"], let range = request.args["protocol"]?.objectValue,
@@ -686,14 +689,14 @@ final class Dispatcher {
         "protocol": .object(["min": .integer(Int64(Identity.protocolMin)), "max": .integer(Int64(Identity.protocolMax))]),
         "helper": .object(["version": .string(Identity.helperVersion), "platform": .string("macos"), "arch": .string(architecture), "os": .string(operatingSystem)]),
         "features": .object(features().mapValues(JSONValue.bool)),
-        "permissions": .object(permissions()),
+        "permissions": .object(rights),
         "limits": .object(["maxFrameBytes": .integer(Int64(maxFrameBytes))]),
         "responsible": .bool(responsible),
       ]))
       return true
     case "permissions.status":
       guard request.args.isEmpty else { fail(request, "failed", "Invalid permission status arguments."); return true }
-      reply(.success(id: request.id, fields: permissions()))
+      reply(.success(id: request.id, fields: rights))
       return true
     case "permissions.request" where !responsible:
       // A helper that does not own attribution may report status, but never enter an OS prompt handler.
@@ -702,7 +705,7 @@ final class Dispatcher {
         fail(request, "failed", "Invalid permission request arguments.")
         return true
       }
-      reply(.success(id: request.id, fields: permissions()))
+      reply(.success(id: request.id, fields: rights))
       return true
     case "session.begin":
       guard responsible else { fail(request, "responsible_missing", "The helper does not own its OS permissions."); return true }

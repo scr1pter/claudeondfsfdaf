@@ -34,14 +34,15 @@ struct PermissionResetCommand: Equatable {
     let timeoutMs: Int
 }
 
-/// One service per verified worker owns its prompt attempts. Only explicit request/reset handlers mutate them.
+/// Asks macOS only when a person asked for it. Requests that wait at the same time share one question.
 final class PermissionService {
     private let lock = NSLock()
     private let helperBundleId: String?
     private let operations: PermissionOperations
     private let execute: (@escaping () -> Void) -> Void
     private let resetProcess: ((PermissionResetCommand) -> Bool)?
-    private var attempted: Set<String> = []
+    /// How often each service was asked. A request that sees this grow while it waits has had its question.
+    private var asked: [String: Int] = [:]
     private var closed = false
     private var resetChildren: Set<pid_t> = []
 
@@ -91,35 +92,26 @@ final class PermissionService {
     ) {
         guard let service = Self.service(args) else { completion(.failure(Self.invalidArguments)); return }
         guard responsible else { completeStatus(context, completion); return }
+        let before = askedCount(service)
         execute { [self] in
-            var first = false
-            var open = false
-            // Reserve a single explicit attempt with the epoch fence, without holding the dispatcher lock
-            // across a framework call that may wait for the owner's response to a system prompt.
-            guard context.withCurrent({
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                guard !self.closed else { return }
-                open = true
-                first = self.attempted.insert(service).inserted
-            }), open else { completion(.failure(Self.changed)); return }
-            if first {
-                guard current(context) else { completion(.failure(Self.changed)); return }
+            // No dispatcher lock is held across a framework call that may wait for the person's answer.
+            guard current(context) else { completion(.failure(Self.changed)); return }
+            if askedCount(service) == before {
                 if service == "screen" {
                     if !operations.screenStatus() {
                         guard current(context) else { completion(.failure(Self.changed)); return }
-                        _ = operations.requestScreen()
+                        ask(service, operations.requestScreen)
                     }
                 } else {
                     if !operations.accessibilityStatus() {
                         guard current(context) else { completion(.failure(Self.changed)); return }
-                        _ = operations.requestAccessibility()
+                        ask(service, operations.requestAccessibility)
                     }
                     // A cancelled or timed-out Accessibility prompt must never cause a delayed second prompt.
                     guard current(context) else { completion(.failure(Self.changed)); return }
                     if !operations.postEventStatus() {
                         guard current(context) else { completion(.failure(Self.changed)); return }
-                        _ = operations.requestPostEvent()
+                        ask(service, operations.requestPostEvent)
                     }
                 }
             }
@@ -136,6 +128,11 @@ final class PermissionService {
             completion(.failure(ServerFailure(code: "responsible_missing", message: "The helper does not own its OS permissions.")))
             return
         }
+        // A running task's tap stands on this right, and taking it away under a tap can stop all input of the computer.
+        guard context.session == nil else {
+            completion(.failure(ServerFailure(code: "busy", message: "Stop Vector Hands before you reset its access.")))
+            return
+        }
         guard let helperBundleId, Identity.channels.contains(where: { $0.helperBundleId == helperBundleId }) else {
             completion(.failure(ServerFailure(code: "failed", message: "The helper's own permission identity is unavailable.")))
             return
@@ -150,15 +147,6 @@ final class PermissionService {
                 completion(.failure(ServerFailure(code: "failed", message: "The helper's permission reset did not complete.")))
                 return
             }
-            // D21 clears its saved attempt only after this succeeds. A stale reset cannot clear a successor.
-            var committed = false
-            guard context.withCurrent({
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                guard !self.closed else { return }
-                self.attempted.remove(service)
-                committed = true
-            }), committed else { completion(.failure(Self.changed)); return }
             completeStatus(context, completion)
         }
     }
@@ -170,6 +158,19 @@ final class PermissionService {
         guard args.count == 1, let service = args["service"]?.stringValue,
               service == "screen" || service == "accessibility" else { return nil }
         return service
+    }
+
+    private func askedCount(_ service: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked[service, default: 0]
+    }
+
+    private func ask(_ service: String, _ prompt: () -> Bool) {
+        _ = prompt()
+        lock.lock()
+        defer { lock.unlock() }
+        asked[service, default: 0] += 1
     }
 
     private func completeStatus(_ context: OperationContext, _ completion: Dispatcher.Completion) {

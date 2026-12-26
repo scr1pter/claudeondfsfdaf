@@ -43,7 +43,7 @@ private final class EventTapFixture {
     lazy var backend = EventTapBackend(start: { sample, status in
         self.received = sample; self.changed = status
         status(EventTapStatus(generation: 1, installed: self.installed, enabled: self.enabled))
-    }, execute: { body in
+    }, bind: { _ in }, execute: { body in
         if self.queued { self.tasks.append(body) } else { body() }
     }, recover: {
         self.recovery += 1
@@ -91,6 +91,55 @@ private final class EventTapFixture {
         current?.paused = false; current?.escStops = esc
         monitor.refreshSession()
     }
+}
+
+/// Everything macOS does for the tap, played by hand: no test installs a real one.
+private final class EventTapNativeFixture {
+    final class Port {
+        var working = true
+        var ended = 0
+    }
+    var ports: [Port] = []
+    var rights = EventTapRights(accessibility: true, postEvent: true)
+    var questions = 0
+    var noticeWorks = true
+    var clock: UInt64 = 1_000_000_000
+    var notice: (() -> Void)?
+    var checks: [Int: (milliseconds: Int, body: () -> Void)] = [:]
+    var nextCheck = 0
+    var queued = false
+    var loop: [() -> Void] = []
+    var loopRuns = false
+    var exits = 0
+    var order: [String] = []
+    var statuses: [EventTapStatus] = []
+    var onCreate: (() -> Void)?
+    var onEnd: (() -> Void)?
+    var onEvent: (() -> Void)?
+    lazy var native = NativeEventTap(system: EventTapSystem(create: { _ in
+        let port = Port(); self.ports.append(port); self.onCreate?()
+        return EventTapPort(working: { port.working }, end: { port.ended += 1; self.order.append("end"); self.onEnd?() })
+    }, rights: { self.questions += 1; return self.rights }, notice: { heard in
+        guard self.noticeWorks else { return nil }
+        self.notice = heard; return { self.notice = nil }
+    }, every: { milliseconds, body in
+        self.nextCheck += 1; let id = self.nextCheck; self.checks[id] = (milliseconds, body)
+        return { self.checks[id] = nil }
+    }, startLoop: { self.loopRuns = true }, onLoop: { body in
+        if self.queued { self.loop.append(body) } else { body() }
+    }, stopLoop: { self.loopRuns = false }, publish: { $0() }, now: { self.clock }, exit: { self.exits += 1 }))
+    lazy var backend = EventTapBackend(start: native.start, bind: native.bind, execute: native.execute, recover: native.recover,
+        probe: native.probe, close: native.close, cursor: { .zero },
+        chord: { EventTapChord.parse($0, layout: "synthetic-layout", code: EventTapFixture.code) })
+
+    var standing: Int { ports.filter { $0.ended == 0 }.count }
+    func start() {
+        native.start({ _ in self.onEvent?(); return false }, { status in
+            self.statuses.append(status); self.order.append(status.installed ? "there" : "gone")
+        })
+    }
+    func check(_ milliseconds: Int) { checks.values.filter { $0.milliseconds == milliseconds }.forEach { $0.body() } }
+    func drain() { while !loop.isEmpty { loop.removeFirst()() } }
 }
 
 func runEventTapTests() throws -> Int {
@@ -327,6 +376,124 @@ func runEventTapTests() throws -> Int {
         try eventTapCheck(!f.monitor.status().installed && f.monitor.features() == declared, "The first hello must name detection and Stop before the tap is installed or permission is granted.")
         f.start(); f.monitor.close()
         try eventTapCheck(!f.monitor.status().enabled && f.monitor.features() == declared, "Declared features are facts about the build and cannot stand in for live detection.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.start(); f.native.recover(); f.notice?(); f.native.recover(); f.native.bind(nil)
+        try eventTapCheck(f.loopRuns && f.ports.isEmpty && f.checks.isEmpty, "Without a task no tap is made, whatever is asked or switched.")
+        let task = UUID(); f.native.bind(task); f.native.bind(task); f.native.recover()
+        try eventTapCheck(f.ports.count == 1 && f.standing == 1 && f.statuses.last?.enabled == true, "A task gets exactly one tap, and a notice before it does not count.")
+        f.native.bind(UUID())
+        try eventTapCheck(f.ports.count == 1 && f.standing == 1, "A task that follows at once keeps the working tap.")
+        let before = f.statuses.last!.generation; f.order = []
+        f.native.bind(nil)
+        try eventTapCheck(f.ports[0].ended == 1 && f.order == ["end", "gone"] && f.checks.isEmpty, "The end of the task ends the tap first and tells of it afterwards.")
+        try eventTapCheck(f.statuses.last!.generation > before && f.statuses.last!.enabled == false, "The end is a state of its own, so no older answer can stand for it.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.start(); f.native.bind(UUID())
+        let questions = f.questions; f.order = []
+        f.notice?(); f.notice?()
+        try eventTapCheck(f.ports[0].ended == 1 && f.order == ["end", "gone"] && f.questions == questions, "The notice ends the tap once and asks nothing, although macOS still answers yes.")
+        for _ in 0..<20 { f.native.recover(); f.check(100); f.check(250); f.clock += 10_000_000_000 }
+        try eventTapCheck(f.ports.count == 1, "Nothing brings a tap back for the task that lost it.")
+        f.native.bind(UUID())
+        try eventTapCheck(f.ports.count == 2 && f.standing == 1 && f.statuses.last?.enabled == true, "The next task may have a new one.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.start(); f.native.bind(UUID())
+        f.check(250)
+        try eventTapCheck(f.standing == 1, "The check leaves a rightful tap alone.")
+        f.rights = EventTapRights(accessibility: false, postEvent: true); f.check(250); f.native.recover()
+        try eventTapCheck(f.standing == 0 && f.ports.count == 1, "A lost Accessibility right ends the tap even when no notice came.")
+        f.rights = EventTapRights(accessibility: true, postEvent: true); f.native.bind(UUID())
+        f.rights = EventTapRights(accessibility: true, postEvent: false); f.check(250)
+        try eventTapCheck(f.standing == 0 && f.ports.count == 2, "So does the right to send events, which macOS takes away together with it.")
+        f.native.bind(UUID()); f.check(250)
+        try eventTapCheck(f.standing == 1, "A right that was missing from the start is no loss.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.rights = EventTapRights(accessibility: false, postEvent: false); f.start(); f.native.bind(UUID())
+        try eventTapCheck(f.ports.isEmpty && f.statuses.last?.installed == false, "Without the right no tap is made and none is claimed.")
+        f.rights = EventTapRights(accessibility: true, postEvent: true); f.native.recover()
+        try eventTapCheck(f.standing == 1, "A right that macOS answers late still counts for the task that waits for it.")
+        let deaf = EventTapNativeFixture(); deaf.noticeWorks = false; deaf.start(); deaf.native.bind(UUID()); deaf.native.recover()
+        try eventTapCheck(deaf.ports.isEmpty, "Without the notice that takes a tap down there is no tap.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.start(); f.native.bind(UUID())
+        f.ports[0].working = false; f.native.renew()
+        try eventTapCheck(f.ports[0].ended == 1 && f.ports.count == 2 && f.standing == 1, "A tap that macOS switched off ends, and one new tap follows.")
+        f.clock += 59_000_000_000; f.native.renew(); f.native.recover()
+        try eventTapCheck(f.ports.count == 2 && f.standing == 0, "The second time within a minute there is none until the next task.")
+        f.native.bind(UUID()); f.native.renew()
+        try eventTapCheck(f.ports.count == 4 && f.standing == 1, "The next task starts afresh.")
+        f.clock += 60_000_000_000; f.ports[3].working = false; f.native.recover()
+        try eventTapCheck(f.ports[3].ended == 1 && f.ports.count == 5 && f.standing == 1, "After a quiet minute a new one may follow again, and asking for recovery never switches the old one on.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.queued = true; f.start(); f.native.bind(UUID()); f.drain()
+        let sample = EventTapSample(kind: .keyDown, keyCode: 0)
+        f.onEvent = { f.clock += 500_000_000; f.check(100) }
+        _ = f.native.answer(sample)
+        try eventTapCheck(f.standing == 1, "An answer within half a second is in time.")
+        f.onEvent = { f.clock += 500_000_001; f.check(100); f.order.append("still held") }
+        f.order = []; _ = f.native.answer(sample)
+        try eventTapCheck(f.order == ["end", "gone", "still held"], "An event held for longer ends the tap while the answer is still missing.")
+        f.drain()
+        try eventTapCheck(f.ports.count == 2 && f.standing == 1, "One new tap follows once the loop is free again.")
+        f.clock += 5_000_000_000; f.check(100)
+        try eventTapCheck(f.standing == 1, "Time without an event is not held against the tap.")
+        f.native.execute { f.clock += 500_000_001; f.check(100) }; f.drain()
+        try eventTapCheck(f.standing == 0, "Other work that occupies the loop holds events back just the same.")
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.start(); f.native.bind(UUID())
+        f.onEvent = { f.native.close(); f.order.append("still held") }
+        f.order = []
+        try eventTapCheck(!f.native.answer(EventTapSample(kind: .keyDown, keyCode: 53)) && f.order == ["end", "still held"],
+            "Closing never waits for a held event, and the event passes through.")
+        f.native.close(); f.native.bind(UUID()); f.native.recover(); f.native.renew()
+        try eventTapCheck(f.ports.count == 1 && f.ports[0].ended == 1 && !f.loopRuns && f.notice == nil && f.checks.isEmpty, "Closed stays closed.")
+    }
+    try test {
+        for interruption in ["notice", "end", "close"] {
+            let f = EventTapNativeFixture(); f.start()
+            f.onCreate = { if interruption == "notice" { f.notice?() } else if interruption == "end" { f.native.bind(nil) } else { f.native.close() } }
+            f.native.bind(UUID())
+            try eventTapCheck(f.ports.count == 1 && f.standing == 0 && f.checks.isEmpty && !f.order.contains("there"),
+                "A tap that is no longer wanted when macOS hands it over ends at once and is never claimed.")
+        }
+    }
+    try test {
+        let f = EventTapNativeFixture(); f.start(); f.native.bind(UUID())
+        f.onEnd = { f.check(2000) }; f.native.bind(nil)
+        try eventTapCheck(f.exits == 1, "When macOS does not take the tap back within two seconds, the end of the process does it.")
+        f.onEnd = nil; f.native.bind(UUID()); f.native.bind(nil); f.check(2000)
+        try eventTapCheck(f.exits == 1 && f.checks.isEmpty, "A tap that ended in time leaves the process alone.")
+    }
+    try test {
+        let f = EventTapFixture(), tap = EventTapNativeFixture(), begun = f.current
+        f.current = nil; f.backend = tap.backend; f.start()
+        try eventTapCheck(tap.ports.isEmpty && !f.monitor.status().installed, "A helper without a task has no tap.")
+        f.current = begun; f.monitor.refreshSession()
+        try eventTapCheck(tap.standing == 1 && f.monitor.status().enabled && f.monitor.status().bindingReady, "The task's begin makes one.")
+        let sent = f.monitor.handle(EventTapSample(kind: .pointer, point: CGPoint(x: 1, y: 0)))
+        try eventTapCheck(!sent && f.order == ["input"], "The new tap measures from where the task began, so a tremble takes nothing over.")
+        f.fresh(mode: "background", esc: false); f.fresh()
+        try eventTapCheck(tap.ports.count == 1 && tap.standing == 1, "A change within the task keeps the tap.")
+        f.current = nil; f.monitor.refreshSession()
+        try eventTapCheck(tap.standing == 0 && !f.monitor.status().installed, "The task's end takes it down.")
+        f.monitor.recover()
+        try eventTapCheck(tap.ports.count == 1, "Recovery makes none without a task.")
+    }
+    try test {
+        let f = EventTapFixture(), tap = EventTapNativeFixture()
+        f.backend = tap.backend; f.start(); tap.queued = true
+        f.current = nil; f.monitor.refreshSession()
+        try eventTapCheck(tap.standing == 0, "The task's end takes the tap down although the loop is busy.")
+        let g = EventTapFixture(), last = EventTapNativeFixture()
+        g.backend = last.backend; g.start(); g.monitor.release()
+        try eventTapCheck(last.standing == 0 && !last.loopRuns, "The end of the process can give input back before anything else.")
     }
     return groups
 }

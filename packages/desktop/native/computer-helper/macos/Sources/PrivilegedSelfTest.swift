@@ -418,7 +418,7 @@ private final class PrivilegedRuntime {
                 self?.observe(sample)
                 return callback(sample)
             }, status)
-        }, execute: native.execute, recover: native.recover, probe: native.probe, close: native.close,
+        }, bind: native.bind, execute: native.execute, recover: native.recover, probe: native.probe, close: native.close,
             cursor: native.cursor, chord: native.chord)
         return EventTapMonitor(session: { [weak self] in self?.dispatcher.sessionSnapshot() }, input: { [weak self] event, session, takeover in
             guard let self else { return false }
@@ -582,6 +582,7 @@ private final class PrivilegedRuntime {
     var interrupted: Bool { lock.lock(); defer { lock.unlock() }; return physical || cancelled }
     func cancel() {
         lock.lock(); cancelled = true; lock.unlock()
+        tap.release()
         dispatcher.close(reason: "self-test-cancel")
         _ = input.releaseAll()
     }

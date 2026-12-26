@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Dispatch
 import Foundation
+import notify
 
 struct EventTapStatus: Equatable {
     let generation: UInt64
@@ -91,6 +92,8 @@ struct EventTapChord: Equatable {
 
 struct EventTapBackend {
     let start: (@escaping (EventTapSample) -> Bool, @escaping (EventTapStatus) -> Void) -> Void
+    /// The task that may have a tap, named by its run epoch. Nil takes the tap down at once, from any thread.
+    let bind: (UUID?) -> Void
     let execute: (@escaping () -> Void) -> Void
     let recover: () -> Void
     let probe: (UInt64) -> Void
@@ -100,7 +103,7 @@ struct EventTapBackend {
 
     static var system: EventTapBackend {
         let native = NativeEventTap()
-        return EventTapBackend(start: native.start, execute: native.execute, recover: native.recover,
+        return EventTapBackend(start: native.start, bind: native.bind, execute: native.execute, recover: native.recover,
             probe: native.probe, close: native.close, cursor: { CGEvent(source: nil)?.location }, chord: { raw in
                 guard let before = InputNative.keyboardFingerprint(),
                       let chord = EventTapChord.parse(raw, layout: before, code: InputNative.physicalKeyCode,
@@ -160,6 +163,8 @@ final class EventTapMonitor {
     /// Safe in the authority notification path: native cursor/layout work is queued on the tap loop.
     func refreshSession() {
         let current = session()
+        // Without a task there is no tap. Taking it down never waits for the loop, which a held callback can occupy.
+        if current == nil { backend.bind(nil) }
         lock.lock()
         guard !closed else { lock.unlock(); return }
         let ticket = UUID(); configuration = ticket
@@ -183,6 +188,9 @@ final class EventTapMonitor {
             if changed, let point, Self.finite(point) { self.pointer = (anchor: point, last: point) }
             let value = self.latest
             self.lock.unlock(); self.statusChanged(value)
+            // The chord comes first, so a slow keyboard layout never holds the first key. A session that ends in
+            // between has its own refresh queued behind this one.
+            self.backend.bind(current?.runEpoch)
         }
     }
 
@@ -218,6 +226,9 @@ final class EventTapMonitor {
         if changed { statusChanged(value) }
     }
 
+    /// Gives input back and nothing else, so the end of the process can begin with it. It waits for no other lock.
+    func release() { backend.close() }
+
     func close() {
         lock.lock()
         guard !closed else { lock.unlock(); return }
@@ -230,7 +241,8 @@ final class EventTapMonitor {
     private func observe(_ value: EventTapStatus) {
         lock.lock()
         guard !closed, value.generation >= latest.generation else { lock.unlock(); return }
-        if value.generation != latest.generation || !value.installed || !value.enabled {
+        // Only a tap that was there can lose track. The first one of a task goes on from where the task began.
+        if latest.installed, latest.enabled, value.generation != latest.generation || !value.installed || !value.enabled {
             consumedEscape.removeAll(); escapeSequence &+= 1; pointer = nil
         }
         let observed = EventTapStatus(generation: value.generation, installed: value.installed, enabled: value.enabled,
@@ -325,121 +337,237 @@ final class EventTapMonitor {
     private static func finite(_ point: CGPoint) -> Bool { point.x.isFinite && point.y.isFinite && abs(point.x) <= 1_000_000 && abs(point.y) <= 1_000_000 }
 }
 
-/// Active (not listen-only) HID tap. Creating this object does nothing; only a verified worker calls start.
-private final class NativeEventTap {
+struct EventTapRights: Equatable {
+    let accessibility: Bool
+    let postEvent: Bool
+}
+
+/// One tap in the path of all input. It comes switched on and can only end: there is no way to switch it on again.
+struct EventTapPort {
+    let working: () -> Bool
+    let end: () -> Void
+}
+
+struct EventTapSystem {
+    /// Runs on the tap's own loop and leaves the tap served there. Nil when macOS refuses one.
+    let create: (NativeEventTap) -> EventTapPort?
+    let rights: () -> EventTapRights
+    /// macOS's notice that rights changed, heard on a queue of its own. Nil when it cannot be heard.
+    let notice: (@escaping () -> Void) -> (() -> Void)?
+    /// Each repeating check has its own queue, so one that waits for macOS holds up no other.
+    let every: (Int, @escaping () -> Void) -> (() -> Void)
+    let startLoop: () -> Void
+    let onLoop: (@escaping () -> Void) -> Void
+    let stopLoop: () -> Void
+    let publish: (@escaping () -> Void) -> Void
+    let now: () -> UInt64
+    let exit: () -> Void
+
+    static var system: EventTapSystem {
+        let thread = EventTapThread()
+        let statuses = DispatchQueue(label: "ai.vector.computer.tap-status", qos: .userInteractive)
+        return EventTapSystem(create: NativeEventTap.create,
+            rights: { EventTapRights(accessibility: AXIsProcessTrusted(), postEvent: CGPreflightPostEventAccess()) },
+            notice: { heard in
+                var token: Int32 = 0
+                let queue = DispatchQueue(label: "ai.vector.computer.tap-notice", qos: .userInteractive)
+                guard notify_register_dispatch("com.apple.tcc.access.changed", &token, queue, { _ in heard() }) == 0 else { return nil }
+                let registered = token
+                return { _ = notify_cancel(registered) }
+            },
+            every: { milliseconds, body in
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "ai.vector.computer.tap-check", qos: .userInteractive))
+                timer.schedule(deadline: .now() + .milliseconds(milliseconds), repeating: .milliseconds(milliseconds))
+                timer.setEventHandler(handler: body)
+                timer.resume()
+                return { timer.cancel() }
+            },
+            startLoop: thread.start, onLoop: thread.perform, stopLoop: thread.stop,
+            publish: { statuses.async(execute: $0) }, now: { DispatchTime.now().uptimeNanoseconds }, exit: { Darwin._exit(1) })
+    }
+}
+
+/// The active (not listen-only) HID tap of the running task, and every way in which it ends.
+///
+/// macOS holds each key and click of the whole computer until this tap answers. When the right behind it is taken away,
+/// macOS refuses the answers and leaves the tap in the path, so nothing arrives anywhere until the tap is gone. So it is
+/// there only while a task is, it goes at the first sign and from any thread, and a tap that ended stays ended.
+final class NativeEventTap {
     private let lock = NSLock()
-    private var thread: Thread?
-    private var loop: CFRunLoop?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
-    private var keepAlive: CFRunLoopTimer?
+    private let system: EventTapSystem
     private var callback: ((EventTapSample) -> Bool)?
     private var changed: ((EventTapStatus) -> Void)?
-    private var pending: [() -> Void] = []
-    private var generation: UInt64 = 0
+    private var unobserve: (() -> Void)?
+    private var started = false
     private var closed = false
+    private var task: UUID?
+    /// No further tap for this task. Only the next one, which begins with a person's action, clears it.
+    private var spent = false
+    private var renewedAt: UInt64?
+    private var port: EventTapPort?
+    private var granted = EventTapRights(accessibility: false, postEvent: false)
+    private var checks: [() -> Void] = []
+    /// Since when the loop has been busy. While it is, macOS holds every event back.
+    private var heldSince: UInt64?
+    private var generation: UInt64 = 0
+
+    init(system: EventTapSystem = .system) { self.system = system }
 
     func start(_ callback: @escaping (EventTapSample) -> Bool, _ changed: @escaping (EventTapStatus) -> Void) {
         lock.lock()
-        guard !closed, thread == nil else { lock.unlock(); return }
-        self.callback = callback; self.changed = changed
-        let thread = Thread { [self] in run() }
-        thread.name = "Vector Hands physical input"; thread.qualityOfService = .userInteractive
-        self.thread = thread; lock.unlock(); thread.start()
+        guard !closed, !started else { lock.unlock(); return }
+        started = true; self.callback = callback; self.changed = changed; lock.unlock()
+        let stop = system.notice { [weak self] in self?.withdraw() }
+        lock.lock(); let keep = !closed; if keep { unobserve = stop }; lock.unlock()
+        guard keep else { stop?(); return }
+        system.startLoop()
     }
-    func execute(_ body: @escaping () -> Void) {
+
+    func bind(_ task: UUID?) {
         lock.lock()
-        guard !closed else { lock.unlock(); return }
-        guard let loop else {
-            if pending.count < 16 { pending.append(body) }
-            lock.unlock(); return
-        }
+        guard !closed, self.task != task else { lock.unlock(); return }
+        self.task = task; spent = false; renewedAt = nil
+        let taken = task == nil ? take() : nil
         lock.unlock()
-        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, body)
-        CFRunLoopWakeUp(loop)
+        end(taken)
+        if task != nil { recover() }
     }
-    func recover() { execute { [weak self] in self?.enable() } }
+
+    func execute(_ body: @escaping () -> Void) {
+        lock.lock(); let active = !closed; lock.unlock()
+        if active { system.onLoop { [weak self] in self?.hold(body) } }
+    }
+
+    func recover() {
+        execute { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); let current = self.port; self.lock.unlock()
+            guard let current else { self.install(); return }
+            if current.working() { self.publish() } else { self.renew() }
+        }
+    }
+
     func probe(_ challenge: UInt64) { execute { [weak self] in self?.publish(challenge) } }
+
     func close() {
         lock.lock()
         guard !closed else { lock.unlock(); return }
-        closed = true; generation &+= 1; callback = nil; changed = nil; pending.removeAll()
-        let loop = self.loop; lock.unlock()
-        if let loop { CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) { CFRunLoopStop(loop) }; CFRunLoopWakeUp(loop) }
+        closed = true; task = nil; callback = nil; changed = nil
+        let taken = take(), stop = unobserve; unobserve = nil; lock.unlock()
+        end(taken)
+        system.stopLoop(); stop?()
     }
-    private func run() {
-        let loop = CFRunLoopGetCurrent()
+
+    /// Called on the loop while macOS holds the event. True keeps the event from every app.
+    func answer(_ sample: EventTapSample) -> Bool {
+        lock.lock(); let callback = self.callback; lock.unlock()
+        return hold { callback?(sample) == true }
+    }
+
+    /// The tap held input for too long, by macOS's measure or by ours. One new tap may follow, at most once a minute.
+    func renew() {
+        let time = system.now()
         lock.lock()
-        guard !closed else { thread = nil; callback = nil; changed = nil; lock.unlock(); return }
-        self.loop = loop; generation &+= 1
-        let work = pending; pending.removeAll(); lock.unlock()
-        // Keep the dedicated loop available even if initial AX preflight or tap installation fails.
-        // A later verified grant/recovery can retry without inventing successful installation.
-        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.25,
-            0.25, 0, 0) { _ in }
-        if let timer { CFRunLoopAddTimer(loop, timer, .commonModes) }
-        lock.lock(); keepAlive = timer; lock.unlock()
-        defer {
-            lock.lock(); let tap = self.tap; let source = self.source; let changed = self.changed
-            generation &+= 1; let retired = generation
-            self.tap = nil; self.source = nil; self.loop = nil; thread = nil; callback = nil; self.changed = nil; keepAlive = nil
-            lock.unlock()
-            if let timer { CFRunLoopTimerInvalidate(timer) }
-            if let source { CFRunLoopRemoveSource(loop, source, .commonModes) }
-            if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
-            changed?(EventTapStatus(generation: retired, installed: false, enabled: false))
-        }
-        install()
-        work.forEach { $0() }
-        lock.lock(); let active = !closed; lock.unlock()
-        if active { CFRunLoopRun() }
+        guard let taken = take() else { lock.unlock(); return }
+        let again = renewedAt.map { time >= $0 && time - $0 >= 60_000_000_000 } ?? true
+        if again { renewedAt = time } else { spent = true }
+        lock.unlock()
+        end(taken)
+        if again { recover() }
     }
+
+    /// A right changed. Whose it was is not asked first: macOS can go on answering yes to a program that has lost it.
+    private func withdraw() {
+        lock.lock(); spent = true; let taken = take(); lock.unlock()
+        end(taken)
+    }
+
     private func install() {
-        lock.lock(); let active = !closed; let existing = tap; lock.unlock()
-        guard active else { return }
-        if let existing, CFMachPortIsValid(existing) { enable(); return }
+        lock.lock()
+        let task = self.task
+        // Without the notice nothing would take the tap down in time, so then there is none.
+        let wanted = task != nil && !closed && !spent && port == nil && unobserve != nil
+        lock.unlock()
+        guard wanted else { publish(); return }
+        let rights = system.rights()
+        guard rights.accessibility, let made = system.create(self) else { publish(); return }
+        lock.lock()
+        // The notice, the end of the task or a close can have come while macOS was making it.
+        guard !closed, !spent, self.task == task, port == nil else { lock.unlock(); end(made); return }
+        port = made; granted = rights; generation &+= 1
+        checks = [system.every(100) { [weak self] in self?.checkLoop() }, system.every(250) { [weak self] in self?.checkRights() }]
+        lock.unlock()
+        publish()
+    }
+
+    private func hold<T>(_ work: () -> T) -> T {
+        lock.lock(); heldSince = system.now(); lock.unlock()
+        defer { lock.lock(); heldSince = nil; lock.unlock() }
+        return work()
+    }
+
+    private func checkLoop() {
+        let time = system.now()
+        lock.lock(); let late = heldSince.map { time >= $0 && time - $0 > 500_000_000 } == true; lock.unlock()
+        if late { renew() }
+    }
+
+    private func checkRights() {
+        let rights = system.rights()
+        lock.lock(); let lost = port != nil && (!rights.accessibility || granted.postEvent && !rights.postEvent); lock.unlock()
+        if lost { withdraw() }
+    }
+
+    /// With the lock held. From here on the tap counts as gone, and the caller has to end it.
+    private func take() -> EventTapPort? {
+        guard let taken = port else { return nil }
+        port = nil; generation &+= 1
+        checks.forEach { $0() }; checks = []
+        return taken
+    }
+
+    /// Without the lock and before anybody hears of it: whoever listens can wait for a lock while all input is held.
+    private func end(_ taken: EventTapPort?) {
+        guard let taken else { return }
+        // The end of the process frees input too, so a macOS that does not answer here cannot keep it.
+        let giveUp = system.every(2000, system.exit)
+        taken.end()
+        giveUp()
+        publish()
+    }
+
+    private func publish(_ challenge: UInt64? = nil) {
+        lock.lock(); let port = self.port, generation = self.generation, changed = self.changed; lock.unlock()
+        guard let changed else { return }
+        let status = EventTapStatus(generation: generation, installed: port != nil, enabled: port?.working() == true, challenge: challenge)
+        system.publish { changed(status) }
+    }
+
+    static func create(_ native: NativeEventTap) -> EventTapPort? {
         // An active default tap uses Accessibility. No listen-only preflight or request API is called.
-        guard AXIsProcessTrusted() else { publish(); return }
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .mouseMoved, .leftMouseDragged,
             .rightMouseDragged, .otherMouseDragged, .leftMouseDown, .leftMouseUp, .rightMouseDown,
             .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
-            eventsOfInterest: mask, callback: Self.receive, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { publish(); return }
+        guard let loop = CFRunLoopGetCurrent(),
+              let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+                eventsOfInterest: mask, callback: receive, userInfo: Unmanaged.passUnretained(native).toOpaque()) else { return nil }
         guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            CFMachPortInvalidate(tap); publish(); return
+            CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap); return nil
         }
-        lock.lock()
-        guard !closed else { lock.unlock(); CFMachPortInvalidate(tap); return }
-        let oldTap = self.tap; let oldSource = self.source
-        self.tap = tap; self.source = source; generation &+= 1
-        let loop = self.loop; lock.unlock()
-        if let loop, let oldSource { CFRunLoopRemoveSource(loop, oldSource, .commonModes) }
-        if let oldTap { CFMachPortInvalidate(oldTap) }
-        guard let loop else { CFMachPortInvalidate(tap); publish(); return }
         CFRunLoopAddSource(loop, source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        publish()
+        return EventTapPort(working: { CFMachPortIsValid(tap) && CGEvent.tapIsEnabled(tap: tap) }, end: {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            CFRunLoopRemoveSource(loop, source, .commonModes)
+        })
     }
-    private func enable() {
-        lock.lock(); let tap = self.tap; let active = !closed; lock.unlock()
-        guard active else { return }
-        guard let tap, CFMachPortIsValid(tap) else { install(); return }
-        if AXIsProcessTrusted() { CGEvent.tapEnable(tap: tap, enable: true) }
-        publish()
-    }
-    private func publish(_ challenge: UInt64? = nil, disabled: Bool = false) {
-        lock.lock(); let tap = self.tap; let callback = changed; let generation = self.generation; let active = !closed; lock.unlock()
-        let installed = active && tap != nil && tap.map { CFMachPortIsValid($0) } == true
-        callback?(EventTapStatus(generation: generation, installed: installed,
-            enabled: installed && !disabled && AXIsProcessTrusted() && tap.map { CGEvent.tapIsEnabled(tap: $0) } == true, challenge: challenge))
-    }
+
     private static let receive: CGEventTapCallBack = { _, type, event, context in
         guard let context else { return Unmanaged.passUnretained(event) }
         let native = Unmanaged<NativeEventTap>.fromOpaque(context).takeUnretainedValue()
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            native.publish(disabled: true); native.enable(); return Unmanaged.passUnretained(event)
-        }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { native.renew(); return Unmanaged.passUnretained(event) }
         let kind: EventTapKind
         switch type {
         case .keyDown: kind = .keyDown
@@ -462,7 +590,55 @@ private final class NativeEventTap {
             if code >= 0 && code <= Int64(UInt16.max) { sample.keyCode = UInt16(code) }
             sample.repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         }
-        native.lock.lock(); let callback = native.closed ? nil : native.callback; native.lock.unlock()
-        return callback?(sample) == true ? nil : Unmanaged.passUnretained(event)
+        return native.answer(sample) ? nil : Unmanaged.passUnretained(event)
+    }
+}
+
+/// The thread whose run loop serves the tap. It is there from the start; the tap is not.
+private final class EventTapThread {
+    private let lock = NSLock()
+    private var loop: CFRunLoop?
+    private var pending: [() -> Void] = []
+    private var started = false
+    private var stopped = false
+
+    func start() {
+        lock.lock()
+        guard !stopped, !started else { lock.unlock(); return }
+        started = true; lock.unlock()
+        let thread = Thread { [self] in run() }
+        thread.name = "Vector Hands physical input"; thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+    func perform(_ body: @escaping () -> Void) {
+        lock.lock()
+        guard !stopped else { lock.unlock(); return }
+        guard let loop else {
+            if pending.count < 16 { pending.append(body) }
+            lock.unlock(); return
+        }
+        lock.unlock()
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, body)
+        CFRunLoopWakeUp(loop)
+    }
+    func stop() {
+        lock.lock()
+        guard !stopped else { lock.unlock(); return }
+        stopped = true; pending.removeAll()
+        let loop = self.loop; lock.unlock()
+        if let loop { CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) { CFRunLoopStop(loop) }; CFRunLoopWakeUp(loop) }
+    }
+    private func run() {
+        guard let loop = CFRunLoopGetCurrent() else { return }
+        // A run loop with nothing in it returns at once, and most of the time there is no tap.
+        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.25,
+            0.25, 0, 0) { _ in }
+        if let timer { CFRunLoopAddTimer(loop, timer, .commonModes) }
+        lock.lock()
+        self.loop = loop
+        let active = !stopped, work = pending; pending.removeAll(); lock.unlock()
+        work.forEach { $0() }
+        if active { CFRunLoopRun() }
+        if let timer { CFRunLoopTimerInvalidate(timer) }
     }
 }

@@ -315,6 +315,8 @@ private final class HelperServer {
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(750)) {
             Darwin._exit(code == 0 ? 1 : code)
         }
+        // Everything below may wait, and until the tap is gone the whole computer waits with it.
+        eventTap.release()
         let finished = DispatchGroup()
         finished.enter()
         DispatchQueue.global(qos: .userInitiated).async {
