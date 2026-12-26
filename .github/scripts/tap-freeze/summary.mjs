@@ -57,8 +57,10 @@ const results = runs.map((run) => {
     ...phases.map((item) => ({ at: item.at, event: `===== ${item.phase}` })),
   ].filter((item) => item.at >= since("denied") - 1).sort((a, b) => a.at - b.at)
     .map(({ at, ...item }) => ({ t: Math.round(at - since("revoked")), ...item }))
+  // A task that has its right loses the proof of its tap for no reason a person could see, and pauses.
+  const lost = story.filter((item) => item.t < 0 && item.name === "input_detection" && item.alive === false).length
   const gone = taps.find((item) => item.at >= since("revoked") && item.state === "none")
-  return { run, rows, names, story, goneAfter: gone ? gone.at - since("revoked") : null }
+  return { run, rows, names, story, lost, goneAfter: gone ? gone.at - since("revoked") : null }
 })
 
 const show = (value) => (value === null ? "-" : value === Infinity ? "never" : `${Math.round(value)} ms`)
@@ -68,7 +70,7 @@ const text = [
   ...results.flatMap((result) => result.rows.map((row) =>
     `| ${result.run} | ${row.phase} | ${row.posted} | ${row.quick} | ${row.lost} | ${show(row.middle)} | ${show(row.longest)} | ${show(row.firstLate)} | ${show(row.lastLate)} | ${row.counted ?? "-"} | ${row.states.join(" > ")} | ${row.frozen === null ? "not measured" : row.frozen ? "FROZEN" : "free"} |`)),
   "",
-  ...results.map((result) => `- ${result.run}: tap gone ${show(result.goneAfter)} after the start of revoked; ${result.names.join(", ") || "no messages of the owner of the tap"}`),
+  ...results.map((result) => `- ${result.run}: tap gone ${show(result.goneAfter)} after the start of revoked; proof lost ${result.lost}x before; ${result.names.join(", ") || "no messages of the owner of the tap"}`),
   "",
   ...readdirSync(out).filter((name) => /\.(stale|fresh)\.json$/.test(name)).sort()
     .map((name) => `- ${name}: ${readFileSync(path.join(out, name), "utf8").trim()}`),
@@ -93,6 +95,7 @@ const checks = readdirSync(out).filter((name) => name.endsWith(".control.jsonl")
   .flatMap((name) => lines(path.join(out, name)).filter((item) => item.event === "check").map((item) => ({ ...item, run: name.slice(0, -14) })))
 for (const item of checks) console.log(`${item.run}: ${item.ok ? "ok" : "NOT OK"} ${item.name} (${item.found})`)
 
+const starts = readdirSync(out).filter((name) => name.endsWith(".detect.jsonl")).map((name) => ({ name, items: lines(path.join(out, name)) }))
 const find = (run) => results.find((item) => item.run === run)
 const row = (run, phase) => find(run)?.rows.find((item) => item.phase === phase)
 const later = ["denied", "granted", "restarted", "begun", "revoked", "again", "ended"]
@@ -114,6 +117,8 @@ const problems = [
     .map((run) => `${run}: the tap or held input outlived the right.`),
 ]
 problems.push(
+  ...list("control").flatMap((run) => starts.filter((item) => item.name.startsWith(`${run}-`) && !item.items.some((entry) => entry.event === "proven"))
+    .map((item) => `${item.name}: this start never proved a tap.`)),
   ...list("control").filter((run) => checks.filter((item) => item.run.startsWith(`${run}-`) && item.ok).length !== 8).map((run) => `${run}: a person's hand did not do all it must.`),
 )
 const reproduced = results.flatMap((item) => item.rows.filter((entry) => entry.phase !== "free" && entry.frozen).map((entry) => `${item.run} (${entry.phase})`))
