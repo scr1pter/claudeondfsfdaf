@@ -1848,6 +1848,24 @@ The shipped helper is not changed, and it has the same limit with no retry. It o
 
 That paragraph describes the source before U60B. On branch `helper-join` this change stands on top of U60B ([status](../design/signature/build/status/u60b.md)), which gave the shipped helper a recovery of its own. A lookup that runs out still fails there, and so does the rest of its step, but the next step starts a new worker: at most four a minute, and at most four old threads that still wait for an app. The Stop driver does not use that rule and the shipped helper does not use the driver's retry. `uia_native.h` says why the two stay apart.
 
+### Both causes measured (26 December 2026)
+
+The required Stop failed on pull request 236 in three of its runs: twice at the first lookup (`uia-root-element` and `uia-security-current`, `no_ui_tree`) and once at the last check before the click (`post`, `core_failure:changed`). A temporary workflow ran the same step on 16 fresh Windows machines, six times each, with time stamps in the driver ([measured run](https://github.com/scr1pter/claudeondfsfdaf/actions/runs/51912664607)). 13 of the 96 tries failed. Both causes lie outside the shipped helper and outside Electron's own code:
+
+1. **The first question on a fresh machine.** On 12 of the 16 machines the first `ElementFromHandleBuildCache` of the first try needed a second lookup: it took 38 ms to 1,018 ms. No later try on the same machine did. In that time Windows loads its accessibility part from disk, in the driver and in the process that owns the window. The window's own thread was asked every 15 ms and answered within 15 ms, except in those moments.
+2. **The driver counted its own search.** `refresh_stop` started its 50 ms before a complete second search for the button. The time from there to the click was 42 ms in the middle of all passing tries, on a clock that moves in steps of 15.6 ms, and up to 60 ms in the failing ones. All 13 failures were of this kind. The shipped helper starts its 50 ms after the search, at its last look at the element (`WindowsUiaObserver::pointer` and `focused`).
+
+What changed, in the driver only:
+
+- **A client of its own asks the window first** (`connect_accessibility`), after the driver has proved whose window it is and before the first observation. Its answer is thrown away, it proves nothing and it sends no input. It ends no later than 8 seconds before the driver's deadline. The first observation, its three retries and its 50 ms per lookup are as before.
+- **The 50 ms until the click count from a last look at the button.** The complete second search is still made after the last pointer move and must still find the same root, the same element and the same name. Then the driver takes a last look and counts from its start: it reads the button's facts and name again and asks again which element is at the point, and all of it must be as in the first observation (`same_button`, the name and `hit`). The question at the point proves by itself that the element lies in the window. The limit is still 50 ms, at both places before the click. Between that last look and the click only the comparison of the root and the button with the first observation is older than 50 ms, and it compares identities.
+
+The same measurement of the changed driver is recorded in the pull request.
+
+The shipped helper is not changed. A click or a key for a named element repeats several lookups between its last look and the event: the element, its root, its membership, its facts and its name. How much of the 50 ms they need on a slow computer has not been measured. A refusal there is `changed`, after which nothing is sent and the agent looks at the screen again.
+
+Point 8 of the first HF-7 entry refused a warm-up because no sample showed that the time was the cause. These samples do. The Windows source digest changes; no measured Mac input does, so `helperVersion` stays.
+
 ## Native helper changes for the release (24 December 2026)
 
 Helper `1.0.17`. The Mac sources and `blocklist.json` are measured inputs, so the version was raised first; `macos/identity.lock.json` still holds the measurement of `1.0.16`. The enforced lock step therefore fails on purpose until a Mac machine has measured `1.0.17` and its candidate is committed unchanged. Nothing here was compiled by MSVC or Swift, or run on either system, when it was written.
