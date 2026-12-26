@@ -188,6 +188,25 @@ for (const [port, has] of [
     await expect(found.getByRole("option", { name: /Review memory for this repository/ })).toHaveCount(has ? 1 : 0)
   })
 
+test("Settings and Search open at once over a session whose server does not answer", async ({ page }) => {
+  await open(page)
+  // It takes the connection and never says what it can do or how it is set.
+  await page.route(
+    (url) => url.port === "4197" && /^\/(?:experimental\/capabilities|global\/config)$/.test(url.pathname),
+    () => {},
+  )
+  await page.goto(there)
+  await ready(page)
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await expect(settings(page).getByRole("button", { name: "Back to Vector" })).toBeVisible()
+  await pick(page, "Environment & servers")
+  await expect(settings(page).getByText("build-box").first()).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+k")
+  const found = page.getByRole("dialog", { name: "Search" })
+  await found.getByRole("combobox").fill("vectorscope")
+  await expect(found.getByRole("option", { name: /Default models/ }).first()).toBeVisible()
+})
+
 test("the session's server is removed while Settings is open: its pages say so and nothing is saved", async ({
   page,
 }) => {

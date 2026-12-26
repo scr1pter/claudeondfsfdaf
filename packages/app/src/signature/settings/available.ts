@@ -28,20 +28,26 @@ export function useSettingsAvailable() {
     const connection = other()
     return connection ? global.ensureServerCtx(connection).sync : serverSync?.()
   }
+  // Both are read once they are there: read earlier they wait for the engine, and one that does not answer would blank
+  // the whole Settings place and the Search palette.
+  const flags = () => {
+    const sync = engine()
+    return sync?.capabilitiesRead() ? sync.capabilities() : undefined
+  }
   // The review settings are staged: the engine's owner turns them on in the settings file.
-  const reviews = () => engine()?.globalConfig()?.experimental?.vectorscope === true
+  const reviews = () => engine()?.data.config.experimental?.vectorscope === true
 
   const available = (page: string) => {
     if (page === "everywhere") return everywhere()
     if (page === "roadmap" || page === "remote" || page === "production") return plan[page]
     if (page === "spend") return !!spendLimitsApi()
     if (page === "account") return !!platform.vectorAccount
-    // The engine says whether it has zero data retention (its capability flag); there is no page without a server.
-    if (page === "zdr") return engine()?.capabilities().zeroDataRetention === true
+    // The engine says whether it has zero data retention; there is no page without a server.
+    if (page === "zdr") return flags()?.zeroDataRetention === true
     if (page === "hands") return !!platform.computer
-    if (page === "reviewSettings") return reviews() && engine()?.capabilities().vectorscopeSettings === true
-    if (page === "reviewMemory") return reviews() && engine()?.capabilities().vectorscopeReviewMemoryControls === true
-    if (page === "connectedTools") return engine()?.capabilities().connections === true
+    if (page === "reviewSettings") return reviews() && flags()?.vectorscopeSettings === true
+    if (page === "reviewMemory") return reviews() && flags()?.vectorscopeReviewMemoryControls === true
+    if (page === "connectedTools") return flags()?.connections === true
     if (page === "codiumModels") return engine()?.data.provider.connected.includes(ModelPlanStatus.PROVIDER_ID) === true
     if (page === "phoneAlerts") return plan.alerts
     if (page === "githubAgents") return plan.agents
