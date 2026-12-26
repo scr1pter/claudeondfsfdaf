@@ -1,4 +1,5 @@
 ---
+import { release121 } from "../../data/vector-releases"
 import DocsPage from "../../layouts/DocsPage.astro"
 
 export const prerender = true
@@ -16,6 +17,8 @@ export const prerender = true
           <p>
             Open <strong>Plugins</strong> or <strong>Connections</strong> from the workspace rail. Add only services you
             trust, confirm the permissions they request, and verify the connection before depending on it in a task.
+            {release121.since} choose <strong>More</strong> in the sidebar, then <strong>Plugins</strong> or
+            <strong>MCP</strong>.
           </p>
           <p class="note">
             A listed integration is not automatically connected. It becomes available only after its

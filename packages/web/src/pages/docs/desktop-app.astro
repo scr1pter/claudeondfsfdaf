@@ -1,6 +1,6 @@
 ---
 import DocsPage from "../../layouts/DocsPage.astro"
-import { release113 } from "../../data/vector-releases"
+import { release113, release121 } from "../../data/vector-releases"
 
 export const prerender = true
 ---
@@ -73,6 +73,12 @@ export const prerender = true
           <p>
             The slim rail down the left edge is the app's top-level navigation: Home, Agents, Search, Agent Dashboard, Browser, Pull Requests, Plugins, Connections and Settings, with a help cluster for Docs, Best practices, Changelog, Diagnostics, Support and Send feedback.
           </p>
+          <p>
+            {release121.since} there is no rail and no Home. The sidebar lists your repositories and their sessions under
+            <strong>New session</strong>, <strong>Search</strong>, <strong>Automations</strong>,
+            <strong>Artifacts</strong>, <strong>Vectorscope</strong> and <strong>More</strong>, which holds the Agent
+            Dashboard, MCP and Plugins. The switch at the top goes between Agent and Editor.
+          </p>
           <ul class="feature-list">
             <li><strong>Command palette</strong><span>Searches every action by category and runs it without the mouse, and some actions live only here, such as adding the current file selection to the prompt context. Shortcuts are editable in Settings → Keyboard shortcuts, which can also reset them to their defaults.</span></li>
             <li><strong>Chat search</strong><span>A search overlay finds sessions and messages across the workspace, so you can return to a conversation without scrolling the sidebar. It closes on Escape.</span></li>
@@ -127,7 +133,7 @@ export const prerender = true
           <ol class="steps">
             <li><span>1</span><div><strong>Start the server with a password</strong><p>On the other machine, set <code>VECTOR_SERVER_PASSWORD</code> from a protected secret source, and <code>VECTOR_SERVER_USERNAME</code> if you want a username other than <code>vector</code>. Then run <code>vector serve</code> with a <code>--port</code> and the <code>--hostname</code> to listen on. Read the rules below before it listens beyond loopback.</p></div></li>
             <li><span>2</span><div><strong>Add it in Settings</strong><p>In Settings → Environment &amp; servers, choose <strong>Add server</strong>. Enter the server address with its port, such as <code>http://192.168.1.20:4096</code>, an optional name, and under <strong>Authentication</strong> the username and password the server was started with. Vector checks the address as you type and adds the server only once it answers.</p></div></li>
-            <li><span>3</span><div><strong>Work on it</strong><p>With more than one server, Home lists each one under <strong>Agents</strong> with its repositories, and <strong>Open repository</strong> beside a server lets you pick a folder on that machine. <strong>Set as default</strong> in a server's menu opens the app on that server the next time it starts, and <strong>Remove default</strong> goes back to the app's own engine.</p></div></li>
+            <li><span>3</span><div><strong>Work on it</strong><p>With more than one server, Home lists each one under <strong>Agents</strong> with its repositories, and <strong>Open repository</strong> beside a server lets you pick a folder on that machine. {release121.since} the sidebar lists each one with its repositories, and <strong>Open a folder…</strong> in its + menu lets you pick one there. <strong>Set as default</strong> in a server's menu opens the app on that server the next time it starts, and <strong>Remove default</strong> goes back to the app's own engine.</p></div></li>
           </ol>
           <p>
             Each server in the list shows whether it answers, its version and its username. Its menu also has

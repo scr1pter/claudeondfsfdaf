@@ -1,4 +1,5 @@
 ---
+import { release121 } from "../../data/vector-releases"
 import DocsPage from "../../layouts/DocsPage.astro"
 
 export const prerender = true
@@ -9,6 +10,7 @@ export const prerender = true
           <p>
             An automation is one task Vector runs again and again on a schedule. Open <strong>Automations</strong> from
             the home screen, write the task, choose the repositories it runs in, and pick how often it repeats.
+            {release121.since} <strong>Automations</strong> is in the sidebar.
           </p>
           <ul class="feature-list">
             <li><strong>Across repositories</strong><span>One task and one schedule, in every repository you select. Each run reports back separately.</span></li>
