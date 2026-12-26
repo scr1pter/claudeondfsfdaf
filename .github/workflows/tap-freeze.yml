@@ -1,0 +1,102 @@
+name: tap-freeze
+
+# Takes the Accessibility right away under an active event tap and measures whether the Mac's input goes on. Temporary:
+# it runs only for the branch mac-freeze, on GitHub's disposable Macs, and never reaches the default branch.
+on:
+  push:
+    branches: [mac-freeze]
+    paths:
+      - .github/workflows/tap-freeze.yml
+      - .github/scripts/tap-freeze/**
+      - packages/desktop/native/computer-helper/**
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tap-freeze-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        # GitHub names its machine with macOS 27 after its Xcode.
+        host: [macos-15-intel, macos-26, xcode-27]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      # A run of test.yml on main whose Mac helper, version 1.0.19, is measured as it is.
+      BEFORE_RUN: "51950063720"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Say what this Mac is and what it allows
+        timeout-minutes: 1
+        run: bash .github/scripts/tap-freeze/run.sh facts
+      - name: Build the lab
+        timeout-minutes: 4
+        run: bash .github/scripts/tap-freeze/run.sh build
+      # The harmless ones first: a freeze that outlives its cause would spoil whatever comes after it.
+      - name: Listening only
+        timeout-minutes: 2
+        run: bash .github/scripts/tap-freeze/run.sh lab listen delete
+      - name: Active, given back on macOS's notice without asking
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          bash .github/scripts/tap-freeze/run.sh lab notice delete
+          bash .github/scripts/tap-freeze/run.sh lab notice switch
+      - name: Active, given back when asking says no
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: bash .github/scripts/tap-freeze/run.sh lab guarded delete
+      - name: The helper as it is today
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/before/helper"
+          gh run download "$BEFORE_RUN" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/before" \
+            --pattern 'computer-helper-darwin-pr-*' --pattern 'computer-helper-darwin-tests-pr-*'
+          for file in "$RUNNER_TEMP"/before/computer-helper-darwin-*/*.tar; do tar -xpf "$file" -C "$RUNNER_TEMP/before/helper"; done
+          bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" idle
+          bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" session
+      - name: Active, never touched again
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: bash .github/scripts/tap-freeze/run.sh lab bare delete
+      - name: Active, switched on again as today
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          bash .github/scripts/tap-freeze/run.sh lab helper delete
+          bash .github/scripts/tap-freeze/run.sh lab helper switch
+      - name: The checks of today's helper that need real rights
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash .github/scripts/tap-freeze/run.sh helper before "$RUNNER_TEMP/before/helper" privileged
+      - name: Put the measurements together
+        if: ${{ always() }}
+        timeout-minutes: 1
+        run: node .github/scripts/tap-freeze/summary.mjs --free=lab-listen-delete,lab-notice-delete,lab-notice-switch
+      - name: Keep the measurements
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tap-freeze-${{ matrix.host }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tap-freeze/*.jsonl
+            ${{ runner.temp }}/tap-freeze/*.json
+          if-no-files-found: warn
+          retention-days: 7
