@@ -1,10 +1,11 @@
 // Starts the real helper the way desktop main does: its verified caller, one duplex channel on descriptor 3. It says
 // hello and asks for the rights twice a second. SIGUSR2 begins a foreground task in session mode; in idle mode there is none.
+// detect begins five paused tasks one after the other, as desktop main begins each, and measures until the tap is proven.
 import { spawn } from "node:child_process"
 import { appendFileSync, writeFileSync } from "node:fs"
 
 const [caller, mode, file] = process.argv.slice(2)
-if (process.env.GITHUB_ACTIONS !== "true" || !caller || !["idle", "session"].includes(mode) || !file) process.exit(2)
+if (process.env.GITHUB_ACTIONS !== "true" || !caller || !["idle", "session", "detect"].includes(mode) || !file) process.exit(2)
 writeFileSync(file, "")
 const log = (event, more = {}) => appendFileSync(file, `${JSON.stringify({ at: Date.now(), event, ...more })}\n`)
 
@@ -46,25 +47,41 @@ channel.on("data", (bytes) => {
       rights = now
       continue
     }
+    if (mode === "detect") detect(op, message)
     log("message", { op, name: message.event, ok: message.ok, code: message.code, alive: message.alive, reason: message.reason })
   }
 })
 
 let tasks = 0
+let begun = 0
+const begin = (paused) =>
+  send("session.begin", {
+    sessionId: `tap-freeze-${++tasks}`, phaseRevision: 0, mode: "foreground", paused, approved: [], vectorPids: [],
+    vectorWindowIds: [], overlayWindowIds: [], escStops: !paused, stopChord: "Control+Alt+Shift+Escape", heartbeatMs: 2000,
+  })
+function detect(op, message) {
+  if (op === "hello" || op === "session.end") {
+    if (tasks === 5) return finish()
+    begun = performance.now()
+    begin(true)
+  }
+  if (message.event !== "input_detection" || !message.alive || !begun) return
+  log("proven", { task: tasks, ms: Math.round(performance.now() - begun) })
+  begun = 0
+  send("session.end")
+}
 send("hello", { protocol: { min: 1, max: 1 } })
 setInterval(() => send("permissions.status"), 500)
 process.on("SIGUSR2", () => {
   log("begin", { mode })
   if (mode !== "session") return
-  send("session.begin", {
-    sessionId: `tap-freeze-${++tasks}`, mode: "foreground", approved: [], vectorPids: [], vectorWindowIds: [],
-    overlayWindowIds: [], escStops: true, stopChord: "Control+Alt+Shift+Escape", heartbeatMs: 2000,
-  })
+  begin(false)
   if (tasks === 1) setInterval(() => send("heartbeat"), 1000)
 })
 
-setTimeout(() => {
+function finish() {
   channel.destroy()
   child.kill("SIGKILL")
   process.exit(0)
-}, 60_000)
+}
+setTimeout(finish, mode === "detect" ? 20_000 : 60_000)

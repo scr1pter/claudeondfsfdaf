@@ -16,7 +16,7 @@ const runs = readdirSync(out).filter((name) => name.endsWith(".phases.jsonl")).m
 const results = runs.map((run) => {
   const phases = lines(path.join(out, `${run}.phases.jsonl`))
   const meter = lines(path.join(out, `${run}.meter.jsonl`))
-  const holder = lines(path.join(out, `${run}.holder.jsonl`))
+  const holder = ["first", "holder"].flatMap((name) => lines(path.join(out, `${run}.${name}.jsonl`)))
   // Whether a Vector tap stands in the path, at each change of the list that WindowServer keeps.
   const taps = meter.filter((item) => item.event === "taps").map((item) => {
     const tap = item.taps.find((entry) => entry.place === 0 && /^(TapHolder|VectorComputer)$/.test(entry.name))
@@ -82,9 +82,12 @@ for (const result of results) {
 }
 writeFileSync(path.join(out, "summary.json"), JSON.stringify(results, (_, value) => (value === Infinity ? "never" : value), 2))
 
+for (const name of readdirSync(out).filter((name) => name.endsWith(".detect.jsonl")).sort())
+  console.log(`${name}: from the begin of a task to the proof of its tap: ${lines(path.join(out, name)).filter((item) => item.event === "proven").map((item) => `${item.ms} ms`).join(", ") || "never"}`)
+
 const find = (run) => results.find((item) => item.run === run)
 const row = (run, phase) => find(run)?.rows.find((item) => item.phase === phase)
-const later = ["denied", "granted", "begun", "revoked", "again", "ended"]
+const later = ["denied", "granted", "restarted", "begun", "revoked", "again", "ended"]
 const problems = [
   ...results.filter((item) => item.rows.find((entry) => entry.phase === "free")?.frozen !== false)
     .map((item) => `${item.run}: no input arrived before any tap was there, so this run proves nothing.`),
@@ -95,7 +98,7 @@ const problems = [
     .map((run) => `${run}: the input froze, or it was not measured.`),
   ...list("tapless").filter((run) => later.some((phase) => row(run, phase)?.states.join() !== "none"))
     .map((run) => `${run}: an active tap was there without a task.`),
-  ...list("session").filter((run) => ["denied", "granted"].some((phase) => row(run, phase)?.states.join() !== "none"))
+  ...list("session").filter((run) => ["denied", "granted", "restarted"].some((phase) => row(run, phase)?.states.join() !== "none"))
     .map((run) => `${run}: an active tap was there before the task began.`),
   ...list("session").filter((run) => !row(run, "begun")?.states.includes("on"))
     .map((run) => `${run}: the task had no tap, so this run proves nothing.`),

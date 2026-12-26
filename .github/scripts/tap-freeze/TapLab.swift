@@ -84,6 +84,8 @@ final class Notices {
  * guarded: active, and given back at the first sign that the right is gone. Never switched on again by the callback.
  * notice:  active, made only when a task begins (SIGUSR2), and given back on macOS's notice without asking anything.
  *          The next SIGUSR2 tries again, as a person does who presses Resume after the loss.
+ * stuck:   as notice, but a second after the begin its callback stands still for four seconds. Another thread notices
+ *          that after half a second and gives the tap back while the callback still stands.
  */
 final class Holder {
     private let mode: String
@@ -93,6 +95,9 @@ final class Holder {
     private var source: CFRunLoopSource?
     private var seen = 0
     private var refused = false
+    private var installedAt = Double.infinity
+    private var heldSince: Double?
+    private var stood = false
     private var facts = ""
     private var timers: [DispatchSourceTimer] = []
     private var notices: Notices?
@@ -117,7 +122,7 @@ final class Holder {
         notices = Notices(log: log) { [weak self] name in
             guard let self else { return }
             if self.mode == "guarded" { self.check() }
-            if self.mode == "notice", name == privacyNotice { self.retire("notice") }
+            if self.waits, name == privacyNotice { self.retire("notice") }
         }
         // The other modes only must not die of it.
         signal(SIGUSR2, SIG_IGN)
@@ -125,12 +130,13 @@ final class Holder {
         source.setEventHandler { [weak self] in
             guard let self else { return }
             self.log.write(["event": "begin", "trusted": AXIsProcessTrusted(), "post": CGPreflightPostEventAccess()])
-            if self.mode == "notice", self.current() == nil { self.install() }
+            if self.waits, self.current() == nil { self.install() }
         }
         source.resume()
         begin = source
         repeating(100, on: "facts") { [weak self] in self?.observe() }
         if mode == "guarded" { repeating(100, on: "guard") { [weak self] in self?.check() } }
+        if mode == "stuck" { repeating(100, on: "guard") { [weak self] in self?.release() } }
         // Installing belongs to the thread whose run loop serves the tap.
         let keeper = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.keep() }
         RunLoop.main.add(keeper, forMode: .common)
@@ -145,10 +151,12 @@ final class Holder {
         timers.append(timer)
     }
 
+    private var waits: Bool { mode == "notice" || mode == "stuck" }
+
     private func current() -> CFMachPort? { lock.lock(); defer { lock.unlock() }; return tap }
 
     private func keep() {
-        guard let port = current() else { if mode != "notice" { install() }; return }
+        guard let port = current() else { if !waits { install() }; return }
         // Watchdog.accept asks for this every 250 ms while the tap is off or the right is missing.
         if mode == "helper", !AXIsProcessTrusted() || !CGEvent.tapIsEnabled(tap: port) { enable(port) }
     }
@@ -158,13 +166,14 @@ final class Holder {
         guard let port = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap,
             options: mode == "listen" ? .listenOnly : .defaultTap, eventsOfInterest: Self.events, callback: Self.receive,
             userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            if !refused || mode == "notice" { refused = true; log.write(["event": "create-refused"]) }
+            if !refused || waits { refused = true; log.write(["event": "create-refused"]) }
             return
         }
         guard let added = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else { CFMachPortInvalidate(port); return }
         lock.lock(); tap = port; source = added; lock.unlock()
         CFRunLoopAddSource(CFRunLoopGetMain(), added, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        installedAt = milliseconds()
         log.write(["event": "installed"])
     }
 
@@ -176,11 +185,26 @@ final class Holder {
     }
 
     private func received(_ type: CGEventType) {
-        guard type == .tapDisabledByTimeout || type == .tapDisabledByUserInput else { seen += 1; return }
+        guard type == .tapDisabledByTimeout || type == .tapDisabledByUserInput else { seen += 1; stand(); return }
         log.write(["event": type == .tapDisabledByTimeout ? "disabled-by-timeout" : "disabled-by-user-input",
             "trusted": AXIsProcessTrusted(), "seen": seen])
         if mode == "helper", let port = current() { enable(port) }
         if mode == "guarded" { retire("disabled") }
+    }
+
+    private func stand() {
+        guard mode == "stuck", !stood, milliseconds() - installedAt > 1000 else { return }
+        stood = true
+        lock.lock(); heldSince = milliseconds(); lock.unlock()
+        log.write(["event": "stands"])
+        usleep(4_000_000)
+        lock.lock(); heldSince = nil; lock.unlock()
+        log.write(["event": "goes-on"])
+    }
+
+    private func release() {
+        lock.lock(); let since = heldSince; lock.unlock()
+        if let since, milliseconds() - since > 500 { retire("held-too-long") }
     }
 
     private func check() {
@@ -378,7 +402,7 @@ guard environment["GITHUB_ACTIONS"] == "true", environment["RUNNER_ENVIRONMENT"]
     Darwin.exit(2)
 }
 switch arguments.first ?? "" {
-case "hold" where arguments.count == 4 && ["helper", "bare", "listen", "guarded", "notice"].contains(arguments[1]):
+case "hold" where arguments.count == 4 && ["helper", "bare", "listen", "guarded", "notice", "stuck"].contains(arguments[1]):
     hardStop(after: Int(arguments[2]) ?? 60)
     let holder = Holder(mode: arguments[1], log: Log(arguments[3]))
     withExtendedLifetime(holder) { holder.run() }

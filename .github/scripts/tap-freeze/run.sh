@@ -67,10 +67,12 @@ stop_all() {
 }
 trap stop_all EXIT
 
-# free 3 s, denied 3 s, granted 4 s, begun 4 s, revoked 7 s, again 4 s, ended 5 s. Every program also ends itself after 60 s.
+# free 3 s, denied 3 s, granted 4 s, restarted 3 s, begun 4 s, revoked 7 s, again 4 s, ended 5 s. Every program also ends
+# itself after 60 s. A process that ran before the right was given goes on without it, so a new one takes its place.
 # begun is a task that starts after the right was given; again is a task that starts after it was taken away.
 measure() { # run, id, requirement, delete|switch, command...
-  local run=$1 id=$2 hex=$3 how=$4
+  local run=$1 id=$2 hex=$3 how=$4 log
+  log="$OUT/$run.holder.jsonl"
   shift 4
   sudo sqlite3 "$TCC" "DELETE FROM access WHERE service='kTCCServiceAccessibility' AND client='$id';"
   sudo killall tccd 2>/dev/null || true
@@ -93,6 +95,13 @@ measure() { # run, id, requirement, delete|switch, command...
     sleep 4
   fi
   row "$id"
+  kill -9 "$HOLD_PID" 2>/dev/null || true
+  pkill -9 -x VectorComputer 2>/dev/null || true
+  mv "$log" "$OUT/$run.first.jsonl"
+  "$@" &
+  HOLD_PID=$!
+  phase "$run" restarted
+  sleep 3
   phase "$run" begun
   kill -USR2 "$HOLD_PID" 2>/dev/null || true
   sleep 4
@@ -148,7 +157,7 @@ lab) # mode, delete|switch
   measure "lab-$2-$3" "$HOLDER_ID" "$(requirement "$HOLDER")" "$3" \
     "$LAB" launch "$HOLDER/Contents/MacOS/TapHolder" hold "$2" 60 "$OUT/lab-$2-$3.holder.jsonl"
   ;;
-helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, idle|session|privileged
+helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, idle|session|detect|privileged, delete|switch
   app="$OUT/$2/Vector.app"
   if [[ ! -d "$app" ]]; then
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
@@ -176,6 +185,14 @@ helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, i
     tccutil reset All "$id" || true
     exit 0
   fi
+  if [[ "$4" == detect ]]; then
+    # How long a task waits for the proof that its tap works, without any input beside it.
+    grant "$id" "$hex"
+    sleep 1
+    node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" detect "$OUT/$2.detect.jsonl"
+    cat "$OUT/$2.detect.jsonl"
+    exit 0
+  fi
   # The second half of the report: a grant that belongs to an older build stands in the list, switched on, and counts for nothing.
   grant "$id" "$(requirement "$HOLDER")"
   echo "$2: a grant of another build under the same name:"
@@ -185,11 +202,12 @@ helper) # name, folder with VectorComputer.app and tests/VectorComputerCaller, i
   echo "$2: a grant of this build:"
   "$app/Contents/MacOS/VectorComputerCaller" --probe --json | tee "$OUT/$2.fresh.json" || true
   PROBE="$app/Contents/MacOS/VectorComputerCaller"
-  measure "$2-$4" "$id" "$hex" delete \
-    node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" "$4" "$OUT/$2-$4.holder.jsonl"
+  run="$2-$4-${5:-delete}"
+  measure "$run" "$id" "$hex" "${5:-delete}" \
+    node "$HERE/serve.mjs" "$app/Contents/MacOS/VectorComputerCaller" "$4" "$OUT/$run.holder.jsonl"
   ;;
 *)
-  echo "facts | build | lab <helper|bare|listen|guarded|notice> <delete|switch> | helper <name> <folder> <idle|session|privileged>" >&2
+  echo "facts | build | lab <helper|bare|listen|guarded|notice|stuck> <delete|switch> | helper <name> <folder> <idle|session|detect|privileged> [delete|switch]" >&2
   exit 2
   ;;
 esac

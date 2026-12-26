@@ -100,3 +100,120 @@ jobs:
             ${{ runner.temp }}/tap-freeze/*.json
           if-no-files-found: warn
           retention-days: 7
+
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/desktop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install frozen dependencies without lifecycle scripts
+        timeout-minutes: 10
+        working-directory: .
+        run: |
+          for attempt in 1 2 3; do
+            bun install --frozen-lockfile --ignore-scripts && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - name: Build the helper of this commit
+        timeout-minutes: 12
+        run: bun --no-env-file ./scripts/build-computer-helper.ts --platform darwin --arch universal --channel prod --out native/out/darwin
+      - name: Run its checks that need no right
+        timeout-minutes: 8
+        run: bun --no-env-file ./scripts/computer-helper-selftest-node.ts --platform darwin --bin native/out/darwin/VectorComputer.app/Contents/MacOS/VectorComputer --tests native/out/darwin/tests --privileged off --report "$RUNNER_TEMP/core.json"
+      - name: Say which unit failed
+        if: ${{ failure() }}
+        continue-on-error: true
+        timeout-minutes: 8
+        run: bun --no-env-file ./scripts/computer-helper-unit-diagnostics.ts
+      - name: Pack it for the other Macs
+        env:
+          COPYFILE_DISABLE: "1"
+        run: tar -cpf "$RUNNER_TEMP/helper.tar" --format=ustar --no-xattrs --no-acls --no-fflags -C native/out/darwin VectorComputer.app computer-helper.json tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tap-freeze-helper
+          path: ${{ runner.temp }}/helper.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  repaired:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15-intel, macos-26, xcode-27]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Build the lab
+        timeout-minutes: 5
+        run: |
+          bash .github/scripts/tap-freeze/run.sh facts
+          bash .github/scripts/tap-freeze/run.sh build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tap-freeze-helper
+          path: ${{ runner.temp }}/repaired
+      - name: Without a task
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$RUNNER_TEMP/repaired/helper"
+          tar -xpf "$RUNNER_TEMP/repaired/helper.tar" -C "$RUNNER_TEMP/repaired/helper"
+          bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" idle
+      - name: With a running task
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: |
+          bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" session
+          bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" session switch
+      - name: From the begin of a task to the proof of its tap
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        run: bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" detect
+      - name: A callback that stands still
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: bash .github/scripts/tap-freeze/run.sh lab stuck delete
+      - name: The helper's own checks that need real rights
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash .github/scripts/tap-freeze/run.sh helper after "$RUNNER_TEMP/repaired/helper" privileged
+      - name: Put the measurements together
+        if: ${{ always() }}
+        timeout-minutes: 1
+        run: >-
+          node .github/scripts/tap-freeze/summary.mjs --tapless=after-idle-delete
+          --session=after-session-delete,after-session-switch --free=after-idle-delete,after-session-delete,after-session-switch,lab-stuck-delete
+      - name: Keep the measurements
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tap-freeze-repaired-${{ matrix.host }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tap-freeze/*.jsonl
+            ${{ runner.temp }}/tap-freeze/*.json
+          if-no-files-found: warn
+          retention-days: 7
